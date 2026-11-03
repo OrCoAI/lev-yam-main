@@ -1,6 +1,7 @@
 import type { WeekendReelProps } from "../levyam/schema";
 import type { MomentsProps } from "../levyam/moments/schema";
 import { placeholderQuotes } from "../levyam/team-day/quotes";
+import type { GroupVisitProps } from "../levyam/group-visit/schema";
 import type { StrategyDayProps } from "../levyam/strategy-day/schema";
 import type { TeamDayProps } from "../levyam/team-day/schema";
 
@@ -67,4 +68,23 @@ export const strategyDay: Omit<StrategyDayProps, "hook"> = {
   table: "النقاش: حوالين طاولة وحدة", // [ar-draft]
   circle: "والحديث المهم: بدايرة على الرمل", // [ar-draft]
   cta: { headline: "عم تخططوا ليوم استراتيجية؟", line: "اكتبوا لنا على واتساب", phone: "050-666-9138" }, // [ar-draft]
+};
+
+// group-visit — video/briefs/group-visit.md (the Hebrew lines chosen by the owner at Gate 2,
+// 2026-11-03, written natively in Levantine, not translated word for word). Signed off by the
+// owner, the Arabic reader, 2026-11-03. No-break spaces keep a name or a phrase on one line (§4).
+export const groupVisit: Omit<GroupVisitProps, "hook"> = {
+  lang: "ar",
+  name: "ليف\u00A0يام",
+  place: "قرية الصيادين بجسر\u00A0الزرقاء",
+  story: "هالقرية إلها\u00A0حكاية. بتبلّش\u00A0من\u00A0اسمها.",
+  storyTag: "ليف\u00A0يام · قرية الصيادين",
+  group: { headline: "جايين كمجموعة؟", line: "هاد اللي بيستنّاكم:" },
+  tour: "جولة بقرية\u00A0الصيادين",
+  coffee: "قهوة قبال البحر",
+  stories: { headline: "حكايات عن القرية", line: "الصيادين، التاريخ، التحديات\u00A0والفرص" },
+  fisherman: "حكاية حياة صيادين",
+  together: "زيارتكم، على\u00A0ذوقكم",
+  signoff: "ليف\u00A0يام · قرية الصيادين، جسر\u00A0الزرقاء",
+  cta: { headline: "خلّينا نخطّط لزيارتكم", line: "اكتبوا لنا على واتساب", phone: "050-666-9138" },
 };

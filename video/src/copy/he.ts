@@ -1,6 +1,7 @@
 import type { WeekendReelProps } from "../levyam/schema";
 import type { MomentsProps } from "../levyam/moments/schema";
 import { placeholderQuotes } from "../levyam/team-day/quotes";
+import type { GroupVisitProps } from "../levyam/group-visit/schema";
 import type { StrategyDayProps } from "../levyam/strategy-day/schema";
 import type { TeamDayProps } from "../levyam/team-day/schema";
 
@@ -67,4 +68,25 @@ export const strategyDay: Omit<StrategyDayProps, "hook"> = {
   table: "הדיון: סביב שולחן אחד",
   circle: "והשיחה החשובה: במעגל על החול",
   cta: { headline: "מתכננים יום אסטרטגיה?", line: "כתבו לנו בוואטסאפ", phone: "050-666-9138" },
+};
+
+// FACTS.md (read 2026-11-03): § שירותים "ביקור קבוצתי" (the four options, combined at will, and
+// the stories' topics; no number of people — § המתחם קיבולת), § מיקום והגעה (כפר הדייגים,
+// ג'סר א-זרקא), § זהות (WhatsApp 972506669138, in local form). No one is named on screen; the
+// lines are the owner's, chosen beat by beat at Gate 2 (2026-11-03).
+export const groupVisit: Omit<GroupVisitProps, "hook"> = {
+  lang: "he",
+  name: "לב ים",
+  place: "כפר הדייגים של ג'סר א-זרקא",
+  // No-break spaces keep each phrase on one line (guidelines §4).
+  story: "לכפר הזה יש\u00A0סיפור. הוא\u00A0מתחיל\u00A0בשם.",
+  storyTag: "לב ים · כפר הדייגים",
+  group: { headline: "מגיעים כקבוצה?", line: "הנה מה מחכה לכם:" },
+  tour: "סיור בכפר\u00A0הדייגים",
+  coffee: "קפה מול הים",
+  stories: { headline: "סיפורים על הכפר", line: "הדייגים, ההיסטוריה, האתגרים\u00A0וההזדמנויות" },
+  fisherman: "סיפור חיים של\u00A0דייגים",
+  together: "הביקור שלכם, בהרכבה שלכם",
+  signoff: "לב ים · כפר הדייגים, ג'סר א-זרקא",
+  cta: { headline: "בואו נתכנן את הביקור\u00A0שלכם", line: "כתבו לנו בוואטסאפ", phone: "050-666-9138" },
 };

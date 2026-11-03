@@ -760,7 +760,9 @@
     {
       "id": "2026-10-team-day-06",
       "kind": "image",
-      "renditions": [],
+      "renditions": [
+        "video/public/photos/group-pergola.jpg"
+      ],
       "alt": {
         "he": "קבוצה גדולה יושבת תחת הפרגולה בלב ים, הים ברקע",
         "ar": "مجموعة كبيرة قاعدة تحت البرجولا بليف يام، والبحر وراها"
@@ -832,6 +834,96 @@
       "alt": {
         "he": "שולחן ארוך מול הים בלב ים: דג שלם על הגריל, סלטים ולחם",
         "ar": "طاولة طويلة قبال البحر بليف يام: سمكة كاملة مشوية، سلطات وخبز"
+      },
+      "used_in": [],
+      "people": "adults",
+      "consent": "social",
+      "published": "2026-11"
+    },
+    {
+      "id": "2026-10-beach-07",
+      "kind": "clip",
+      "renditions": [],
+      "used_in": [],
+      "people": "not-recognisable",
+      "consent": "none",
+      "published": "2026-11"
+    },
+    {
+      "id": "2026-10-kitchen-04",
+      "kind": "image",
+      "renditions": [
+        "video/public/photos/coffee-sea.jpg"
+      ],
+      "alt": {
+        "he": "כוס קפה, מים ועוגה על שולחן מול הים בלב ים",
+        "ar": "فنجان قهوة وكاسة مي وقطعة كيك على طاولة قبال البحر بليف يام"
+      },
+      "used_in": [],
+      "people": "none",
+      "consent": "none",
+      "published": "2026-11"
+    },
+    {
+      "id": "2026-11-aerial-11",
+      "kind": "image",
+      "renditions": [
+        "video/public/photos/stream-mouth.jpg"
+      ],
+      "alt": {
+        "he": "מבט אווירי על שפך הנחל והגשר הקטן, צפונית לכפר הדייגים",
+        "ar": "منظر من فوق على مصب الوادي والجسر الزغير، شمال قرية الصيادين"
+      },
+      "used_in": [],
+      "people": "none",
+      "consent": "none",
+      "published": "2026-11",
+      "whatsapp": true
+    },
+    {
+      "id": "2026-11-aerial-05",
+      "kind": "clip",
+      "renditions": [],
+      "used_in": [],
+      "people": "not-recognisable",
+      "consent": "none",
+      "published": "2026-11",
+      "whatsapp": true
+    },
+    {
+      "id": "2026-11-aerial-06",
+      "kind": "clip",
+      "renditions": [],
+      "used_in": [],
+      "people": "none",
+      "consent": "none",
+      "published": "2026-11",
+      "whatsapp": true
+    },
+    {
+      "id": "2026-11-group-visit-02",
+      "kind": "image",
+      "renditions": [
+        "video/public/photos/group-talk.jpg"
+      ],
+      "alt": {
+        "he": "מספרת לקבוצה בחדר המעוטר בבית של לב ים",
+        "ar": "بتحكي للمجموعة بالغرفة المزيّنة ببيت ليف يام"
+      },
+      "used_in": [],
+      "people": "adults",
+      "consent": "social",
+      "published": "2026-11"
+    },
+    {
+      "id": "2026-11-group-visit-03",
+      "kind": "image",
+      "renditions": [
+        "video/public/photos/group-sand.jpg"
+      ],
+      "alt": {
+        "he": "קבוצה מצטלמת יחד על החול בכפר הדייגים",
+        "ar": "مجموعة بتتصوّر سوا على الرمل بقرية الصيادين"
       },
       "used_in": [],
       "people": "adults",

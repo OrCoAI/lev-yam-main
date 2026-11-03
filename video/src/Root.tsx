@@ -1,10 +1,12 @@
 import { Composition, Folder } from "remotion";
-import { ar, moments as momentsAr, strategyDay as strategyDayAr, teamDay as teamDayAr } from "./copy/ar";
-import { he, moments as momentsHe, strategyDay as strategyDayHe, teamDay as teamDayHe } from "./copy/he";
+import { ar, groupVisit as groupVisitAr, moments as momentsAr, strategyDay as strategyDayAr, teamDay as teamDayAr } from "./copy/ar";
+import { groupVisit as groupVisitHe, he, moments as momentsHe, strategyDay as strategyDayHe, teamDay as teamDayHe } from "./copy/he";
 import { PLACEHOLDER_REVIEWS, loadReviews } from "./data";
 import { WeekendReel } from "./levyam/WeekendReel";
 import { MOMENTS_FRAMES, Moments } from "./levyam/moments/Moments";
 import { momentsSchema } from "./levyam/moments/schema";
+import { GROUP_VISIT_FRAMES, GroupVisit } from "./levyam/group-visit/GroupVisit";
+import { groupVisitSchema } from "./levyam/group-visit/schema";
 import { strategyDaySchema } from "./levyam/strategy-day/schema";
 import { STRATEGY_DAY_FRAMES, StrategyDay } from "./levyam/strategy-day/StrategyDay";
 import { weekendReelSchema } from "./levyam/schema";
@@ -246,6 +248,48 @@ export const RemotionRoot: React.FC = () => {
             width={1080}
             height={1920}
             defaultProps={{ ...strategyDayAr, hook: "footage" as const }}
+          />
+        </Folder>
+        <Folder name="GroupVisit">
+          <Composition
+            id="group-visit-he-place"
+            component={GroupVisit}
+            schema={groupVisitSchema}
+            durationInFrames={GROUP_VISIT_FRAMES}
+            fps={30}
+            width={1080}
+            height={1920}
+            defaultProps={{ ...groupVisitHe, hook: "place" as const }}
+          />
+          <Composition
+            id="group-visit-he-story"
+            component={GroupVisit}
+            schema={groupVisitSchema}
+            durationInFrames={GROUP_VISIT_FRAMES}
+            fps={30}
+            width={1080}
+            height={1920}
+            defaultProps={{ ...groupVisitHe, hook: "story" as const }}
+          />
+          <Composition
+            id="group-visit-ar-place"
+            component={GroupVisit}
+            schema={groupVisitSchema}
+            durationInFrames={GROUP_VISIT_FRAMES}
+            fps={30}
+            width={1080}
+            height={1920}
+            defaultProps={{ ...groupVisitAr, hook: "place" as const }}
+          />
+          <Composition
+            id="group-visit-ar-story"
+            component={GroupVisit}
+            schema={groupVisitSchema}
+            durationInFrames={GROUP_VISIT_FRAMES}
+            fps={30}
+            width={1080}
+            height={1920}
+            defaultProps={{ ...groupVisitAr, hook: "story" as const }}
           />
         </Folder>
         <Folder name="SunsetDream-parts">

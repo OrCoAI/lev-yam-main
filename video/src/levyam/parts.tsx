@@ -127,10 +127,12 @@ type ClipProps = {
   // wider than it, shifted by this much. <Video> draws to a canvas, so object-position does nothing.
   readonly x: number;
   readonly playbackRate?: number;
+  // Start this many frames into the file (two beats can play two stretches of one clip).
+  readonly from?: number;
 };
 
 // A muted clip filling the frame, cropped sideways (guidelines §8: muted in v1, premounted).
-export const Clip: React.FC<ClipProps> = ({ name, src, aspect, x, playbackRate = 1 }) => {
+export const Clip: React.FC<ClipProps> = ({ name, src, aspect, x, playbackRate = 1, from }) => {
   const { width, height, fps } = useVideoConfig();
   const w = Math.max(width, height * aspect);
   return (
@@ -140,6 +142,7 @@ export const Clip: React.FC<ClipProps> = ({ name, src, aspect, x, playbackRate =
         src={staticFile(src)}
         muted
         objectFit="cover"
+        trimBefore={from}
         playbackRate={playbackRate}
         premountFor={fps}
         style={{ position: "absolute", top: 0, height, width: w, left: -(w - width) * (x / 100) }}
@@ -247,16 +250,19 @@ export const ZoneBlock: React.FC<TextBlockProps> = (props) => {
   );
 };
 
-// Footage (a photo or a clip) under a bottom scrim, the beat's text at the bottom of the text zone.
-// The scrim reaches well past ZONE's bottom edge (y 1248 ≈ 65% down).
-export const MediaBeat: React.FC<{ readonly media: React.ReactNode; readonly children: React.ReactNode }> = ({
-  media,
-  children,
-}) => (
+// Footage (a photo or a clip) under a scrim, the beat's text at the bottom of the text zone — or
+// at its top (`anchor`), with the scrim following it. The default bottom scrim reaches well past
+// ZONE's bottom edge (y 1248 ≈ 65% down).
+export const MediaBeat: React.FC<{
+  readonly media: React.ReactNode;
+  readonly anchor?: "top" | "bottom";
+  readonly scrim?: number;
+  readonly children: React.ReactNode;
+}> = ({ media, anchor = "bottom", scrim = 85, children }) => (
   <AbsoluteFill>
     {media}
-    <Scrim side="bottom" reach={85} />
-    <ZoneBlock anchor="bottom">{children}</ZoneBlock>
+    <Scrim side={anchor} reach={scrim} />
+    <ZoneBlock anchor={anchor}>{children}</ZoneBlock>
   </AbsoluteFill>
 );
 
@@ -271,18 +277,29 @@ type PhotoCardProps = {
   readonly tilt: number;
   // Local frame the card starts landing; it has landed ENTER frames later.
   readonly start: number;
+  // `src` is a clip: it plays muted (guidelines §8) from the card's first frame — so the footage is
+  // already moving as the card lands — starting `from` frames into the file, as `Clip` does.
+  readonly clip?: boolean;
+  readonly from?: number;
 };
 
 const CARD_BORDER = 26;
 
-// A small or landscape photo as a printed card (guidelines §8: a small source is a card, never
-// stretched full-frame): the photo whole inside the brand's zigzag stamp edge, rising 60 px into
-// place. Cards placed later stack on top of earlier ones.
-export const PhotoCard: React.FC<PhotoCardProps> = ({ src, aspect, width, centerY, tilt, start }) => {
+// A small or landscape photo — or clip — as a printed card (guidelines §8: a small source is a
+// card, never stretched full-frame): the picture whole inside the brand's zigzag stamp edge, rising
+// 60 px into place. Cards placed later stack on top of earlier ones.
+export const PhotoCard: React.FC<PhotoCardProps> = ({ src, aspect, width, centerY, tilt, start, clip = false, from }) => {
   const p = useEnter(start);
-  const { width: frameWidth } = useVideoConfig();
+  const { width: frameWidth, fps } = useVideoConfig();
   const photoHeight = (width - 2 * CARD_BORDER) / aspect;
   const height = photoHeight + 2 * CARD_BORDER;
+  const picture: React.CSSProperties = {
+    position: "absolute",
+    left: CARD_BORDER,
+    top: CARD_BORDER,
+    width: width - 2 * CARD_BORDER,
+    height: photoHeight,
+  };
   return (
     <div
       style={{
@@ -298,17 +315,19 @@ export const PhotoCard: React.FC<PhotoCardProps> = ({ src, aspect, width, center
       }}
     >
       <StampFrame width={width} height={height} color={C.orange} tooth={30} amp={12} />
-      <Img
-        src={staticFile(src)}
-        style={{
-          position: "absolute",
-          left: CARD_BORDER,
-          top: CARD_BORDER,
-          width: width - 2 * CARD_BORDER,
-          height: photoHeight,
-          objectFit: "cover",
-        }}
-      />
+      {clip ? (
+        <Video
+          name={src}
+          src={staticFile(src)}
+          muted
+          trimBefore={from}
+          objectFit="cover"
+          premountFor={fps}
+          style={picture}
+        />
+      ) : (
+        <Img src={staticFile(src)} style={{ ...picture, objectFit: "cover" }} />
+      )}
     </div>
   );
 };

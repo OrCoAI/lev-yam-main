@@ -72,6 +72,8 @@
     "cover":        { "kind": "image", "sizes": [[1080, 1920]], "format": "png", "made_by": "Remotion (npm run render)", "note": "a reel's cover still — headline inside the centre 4:5 crop (GUIDELINES §2)" },
     "wa-status":    { "kind": "image", "sizes": [[1080, 1920]], "format": "jpg", "min_source": [810, 1440], "note": "specs unverified — check the upload once (GUIDELINES §2)" },
     "fb":           { "kind": "image", "sizes": [[1080, 1350]], "format": "jpg", "min_source": [864, 1080] },
-    "gbp":          { "kind": "image", "sizes": [[1200, 900]], "format": "jpg", "min_source": [720, 540], "note": "≥ 720 px, 4:3" }
+    "gbp":          { "kind": "image", "sizes": [[1200, 900]], "format": "jpg", "min_source": [720, 540], "note": "≥ 720 px, 4:3" },
+    "reel-card":    { "kind": "image", "sizes": [[600, 800]], "format": "jpg", "min_source": [600, 800], "note": "a small portrait photo shown whole as a PhotoCard in a reel (GUIDELINES §8) — the card's photo is ≤ 568 wide, so this is a downscale" },
+    "reel-card-clip": { "kind": "video", "sizes": [[848, 476]], "fps": 30, "min_source": [848, 476], "note": "a small landscape clip shown whole as a PhotoCard in a reel (GUIDELINES §8) — a WhatsApp copy decodes at 848 × 478 (even sides: H.264 4:2:0); the card's picture is 898 wide (≈1.06×)" }
   }
 }
