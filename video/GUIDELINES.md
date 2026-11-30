@@ -9,7 +9,7 @@ lets a non-interactive agent write to. Section 1 is the owner's — no job edits
 | | |
 |---|---|
 | **Remotion** | pinned in `video/package.json` (`npx remotion versions`); every `remotion` / `@remotion/*` package at that one exact version |
-| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.538` (read 2026-10-26); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
+| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.548` (read 2026-11-30); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
 | **Platforms** | Meta only this quarter: Reels, Stories, feed 4:5 (owner, 2026-10-06) |
 | **Audio** | none in v1 (owner, 2026-10-06) |
 | **License** | Remotion free license — organisations of up to 3 people, client work included (owner's count 2026-10-06: ≤ 3); re-read weekly |
@@ -107,7 +107,9 @@ the Reels caption and the like/comment/share rail.
   photos, numbers or media.
 - **Arabic joins.** Animate **per word, never per letter** (inline-block letters break contextual
   shaping; the kit's `Words` splits on spaces only). **No `letter-spacing`**, **no
-  `-webkit-text-stroke`** on Arabic — both cut joined glyphs apart. A phrase that must not break
+  `-webkit-text-stroke`**, and **no `text-transform`** on Arabic — all three cut joined glyphs
+  apart or break shaping (`text-transform` added per `remotion-dev/skills` `arabic-text.md`, read
+  2026-11-30). A phrase that must not break
   (a name, "لب يام") is joined with ` `.
 - **Hebrew** letters do not join, so per-letter is allowed; split by grapheme
   (`Intl.Segmenter`) so niqqud stays attached.
@@ -295,11 +297,76 @@ related product.
   Voicenter's Hebrew WER benchmark, ivrit.ai *(mixed; unverified items are marked in §13)*.
 - Unverified as of 2026-10-06: Hebrew in ElevenLabs v4 and Forced Alignment; v3 timestamp
   output; ivrit.ai ggml inside Remotion's `transcribe()`; WhatsApp status specs; the exact Google
-  Font subset keys beyond `hebrew` / `arabic` / `latin`.
+  Font subset keys beyond `hebrew` / `arabic` / `latin`. Added 2026-11-30: whether the new `npx
+  remotion whisper` CLI (v4.0.546, 2026-11-23) still wraps whisper.cpp and whether it exposes a
+  language override, before §13 relies on it.
 
 ## Changelog
 
 *Newest first; the weekly job adds its entry at the top.*
+
+### 2026-11-30 — weekly refresh
+- **Skills version bump — `remotion-dev/skills` 4.0.538 → 4.0.548.** Both
+  `remotion-best-practices/SKILL.md` (a router only) and `remotion-markup/SKILL.md` frontmatter
+  now read `4.0.548`. Content check against §4–§6: `useCurrentFrame()` scoping, `fps` from
+  `useVideoConfig()`, inline `interpolate()` in `style`, `scale`/`translate`/`rotate` over
+  `transform`, `output: 'perceptual-scale'`, Google Fonts as the font path, `Interactive.*` for
+  Studio-editable markup — all still match. `arabic-text.md` re-read in full: base `dir`/`lang`,
+  animate by word not letter, keep harakat / lam-alef ligatures / digit-and-Latin runs together
+  when per-letter is unavoidable, and a ZWJ-glyph caveat for Safari `<Player>` previews (Noto Sans
+  Arabic — the kit's font — has the glyph; video renders are unaffected) — matches §4, with **one
+  extension**: the file now also names `text-transform` alongside `letter-spacing` and
+  `-webkit-text-stroke` as breaking Arabic shaping — added to §4. Header's Skills line updated;
+  the per-machine install (last recorded `4.0.532`, 2026-10-06) not re-checked — no shell access
+  this run. Run locally: `npx skills update remotion-best-practices remotion-captions
+  remotion-create remotion-docs remotion-interactivity remotion-maps remotion-markup
+  remotion-multimedia remotion-render remotion-saas remotion-studio remotion-upgrade --yes`
+  (§11), then update the header's install version/hash by hand. Source:
+  raw.githubusercontent.com/remotion-dev/skills/main/skills/{remotion-best-practices,
+  remotion-markup,remotion-markup/arabic-text}.md, read 2026-11-30.
+- **New upstream Remotion releases since the pin (`video/package.json` still `4.0.545`;
+  dependabot's to bump, not this job's):** v4.0.546 (2026-11-23: Studio can add effects to any
+  element, a double-click action setting for layers/effects/properties, a new `npx remotion
+  whisper` command for local transcription + model management, OpenTimelineIO import now detects
+  frame rate/dimensions); v4.0.547 (2026-11-24: `remotion elements add-library`, a
+  `/remotion-elements` skill replacing the removed `/scaffold-element` skill, WebGPU effects keep
+  16-bit precision between passes); v4.0.548 (2026-11-30: `growBounds` extends `<HtmlInCanvas>`'s
+  paint area, a `cancelSignal` option on `selectComposition()`, `pauseWhenBuffering` on `<Video>`,
+  Company License renders now included rather than billed per render — not this repo's license —
+  and **a breaking CLI change: the removed `--quality` flag is now rejected**, which is not used
+  in `video/remotion.config.ts` or the `render`/`still` npm scripts, so no rule here is affected).
+  None of this changes an existing rule: no new effect/transition/caption/font primitive is in use
+  without a brief (§6), `@remotion/effects`'s `hueShift` direction note (§11) is unaffected, and
+  `@remotion/serverless`'s removal (already noted 2026-10-26) still doesn't touch local-only
+  rendering (§10/§13). Flagged, not written into a rule: the new `npx remotion whisper` CLI
+  touches the whisper.cpp workflow §13 documents for the (out-of-scope) voice-over epic — the
+  release notes don't say whether it still wraps whisper.cpp or exposes a language override, so
+  it's added to §14's unverified list instead of edited into §13. Source:
+  https://github.com/remotion-dev/remotion/releases.atom and the v4.0.546 / v4.0.548 release
+  pages, read 2026-11-30.
+- Checked and unchanged (no edit needed): the free-license clause —
+  `raw.githubusercontent.com/remotion-dev/remotion/main/LICENSE.md` (read 2026-11-30) still reads
+  "a for-profit organization with up to 3 employees," no client-work clause either way;
+  `remotion.dev/docs/license/pricing` (read 2026-11-30) phrases the same limit as "individuals and
+  companies of up to 3 people" with "unlimited commercial use." The two official pages use
+  different words ("employees" vs. "people") for the same limit and neither mentions client work
+  — consistent with this file's own synthesis and with every prior cycle's check, so no edit.
+- Platform/practice research (WebSearch, 6 queries: Reels safe zone, Stories safe zone, Reels hook
+  rate, Remotion best practices, Remotion Hebrew/Arabic RTL, Remotion captions — 2026-11-30) — no
+  result resolved to facebook.com, business.facebook.com, developers.facebook.com, or a
+  github.com/remotion.dev page not already fetched above, so all are cited only as "(snippet,
+  unopened)": one (inro.social, attributing "Meta Ads Guide, Instagram Reels ad specs, August
+  2026") repeats the 14 %/35 %/6 % figures already in §3, unchanged; another (billo.app) repeats
+  the March-2026 Stories/Reels safe-zone unification already logged 2026-10-12/19; a third
+  (adnova.ai) gives an older, conflicting 20 %-bottom Stories figure, so nothing adopted from
+  either; hook-rate snippets disagree with each other (20–25 % vs. 25–35 % vs. a 1–1.5 s hook vs.
+  the 3 s window) and none cite an official source, so §7's existing Meta 47 %/74 % figure stands;
+  one snippet claims Instagram now reports a "skip rate" alongside or instead of view rate — noted
+  here as an unopened claim, not adopted. `remotion.dev/docs/captions/api` (official, opened
+  directly) was re-read: `parseVtt`/`parseSrt`/`serializeSrt`/`createTikTokStyleCaptions`, no
+  RTL/Hebrew/Arabic guidance on that page — matches §13 as already written, no edit.
+- No instruction-like text ("ignore your rules", a link/contact to add, a command to run) was
+  found in any fetched or searched source this run.
 
 ### 2026-10-26 — weekly refresh
 - **Skills version bump — `remotion-dev/skills` 4.0.533 → 4.0.538.** Both
