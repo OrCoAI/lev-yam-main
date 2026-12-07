@@ -9,7 +9,7 @@ lets a non-interactive agent write to. Section 1 is the owner's — no job edits
 | | |
 |---|---|
 | **Remotion** | pinned in `video/package.json` (`npx remotion versions`); every `remotion` / `@remotion/*` package at that one exact version |
-| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.538` (read 2026-10-26); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
+| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.549` (read 2026-12-07); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
 | **Platforms** | Meta only this quarter: Reels, Stories, feed 4:5 (owner, 2026-10-06) |
 | **Audio** | none in v1 (owner, 2026-10-06) |
 | **License** | Remotion free license — organisations of up to 3 people, client work included (owner's count 2026-10-06: ≤ 3); re-read weekly |
@@ -107,7 +107,8 @@ the Reels caption and the like/comment/share rail.
   photos, numbers or media.
 - **Arabic joins.** Animate **per word, never per letter** (inline-block letters break contextual
   shaping; the kit's `Words` splits on spaces only). **No `letter-spacing`**, **no
-  `-webkit-text-stroke`** on Arabic — both cut joined glyphs apart. A phrase that must not break
+  `-webkit-text-stroke`**, **no `textTransform`** on Arabic — all three cut joined glyphs apart or restyle them mid-shaping (`remotion-markup`
+  skill, `arabic-text.md`, read 2026-12-07). A phrase that must not break
   (a name, "لب يام") is joined with ` `.
 - **Hebrew** letters do not join, so per-letter is allowed; split by grapheme
   (`Intl.Segmenter`) so niqqud stays attached.
@@ -275,12 +276,13 @@ related product.
 - Meta Ads Guide — Reels / Stories safe zone 14 / 35 / 6 % *(official)*; Meta Business Help Center
   — 40 % with a disclaimer *(official)*; Facebook for Business, "Capture Attention with Updated
   Features for Video Ads" — the 47 % / 74 % figures *(official, self-reported Nielsen finding)*.
-- Remotion Agent Skills `remotion-dev/skills` 4.0.538 (bumped from 4.0.533, checked 2026-10-26 —
-  raw.githubusercontent.com/remotion-dev/skills/main/skills/{remotion-best-practices,remotion-markup}/SKILL.md)
-  — markup, timing, transitions, fonts, interactivity, rendering rules *(official)*;
-  `remotion.dev/docs/license` — free for ≤ 3 people *(official; re-check before any purchase;
-  re-verified 2026-10-26 against `raw.githubusercontent.com/remotion-dev/remotion/main/LICENSE.md`,
-  unchanged)*.
+- Remotion Agent Skills `remotion-dev/skills` 4.0.549 (bumped from 4.0.538, checked 2026-12-07 —
+  raw.githubusercontent.com/remotion-dev/skills/main/skills/{remotion-best-practices,remotion-markup}/SKILL.md,
+  plus .../remotion-markup/arabic-text.md) — markup, timing, transitions, fonts, interactivity,
+  rendering rules *(official)*; `remotion.dev/docs/license` — free for ≤ 3 people *(official;
+  re-check before any purchase; re-verified 2026-12-07 against
+  `raw.githubusercontent.com/remotion-dev/remotion/main/LICENSE.md` and
+  `remotion.dev/docs/license/pricing`, unchanged)*.
 - Sabrina Ramonov, "5 INSANE Claude Code + Video Prompts" (2026-03-21) — prompt skeleton, the
   testimonial pattern *(practitioner; her 150 / 170 px zone and "generate a plausible URL" are
   rejected above)*.
@@ -300,6 +302,72 @@ related product.
 ## Changelog
 
 *Newest first; the weekly job adds its entry at the top.*
+
+### 2026-12-07 — weekly refresh
+- **Skills version bump — `remotion-dev/skills` 4.0.538 → 4.0.549.** Both
+  `remotion-best-practices/SKILL.md` and `remotion-markup/SKILL.md` frontmatter now read
+  `4.0.549`. Header's Skills line updated. Run locally: `npx skills update
+  remotion-best-practices remotion-captions remotion-create remotion-docs remotion-interactivity
+  remotion-maps remotion-markup remotion-multimedia remotion-render remotion-saas remotion-studio
+  remotion-upgrade --yes` (guidelines §11), then update the header's installed-per-machine
+  version/hash by hand (still last recorded `4.0.532`, 2026-10-06; not re-checked, no shell access
+  in this job). Source:
+  https://raw.githubusercontent.com/remotion-dev/skills/main/skills/remotion-best-practices/SKILL.md
+  and .../remotion-markup/SKILL.md, read 2026-12-07.
+- **Rule-affecting content change found and applied — §4 Arabic styling.** The markup skill's RTL
+  reference, `remotion-markup/arabic-text.md` (read 2026-12-07), now also says to avoid
+  `textTransform` on Arabic text, alongside `letterSpacing` — a caution this file didn't carry.
+  §4 updated to add `textTransform` to the "no `letter-spacing`, no `-webkit-text-stroke`" line,
+  cited inline. The same page no longer mentions `-webkit-text-stroke` itself; not treated as a
+  reversal of that rule — it's sourced independently from MDN/W3C per §14, and dropping a mention
+  isn't a contradiction. The page also newly describes a zero-width-joiner technique for per-letter
+  Arabic animation (keep harakat and lam-alef units together, insert U+200D between joined units)
+  for cases where per-letter animation is genuinely needed; not adopted here — §4's "per word,
+  never per letter" stays a flat rule, since no reel in this repo needs per-letter Arabic and the
+  simpler rule avoids the edge cases the technique exists to patch. Source:
+  https://raw.githubusercontent.com/remotion-dev/skills/main/skills/remotion-markup/arabic-text.md,
+  read 2026-12-07.
+- Checked and unchanged (no edit needed): **Remotion releases**
+  (https://github.com/remotion-dev/remotion/releases.atom and
+  https://github.com/remotion-dev/remotion/releases, read 2026-12-07) — four releases newer than
+  the `4.0.545` pinned in `video/package.json`: **4.0.546** (2026-11-23: `npx remotion whisper`
+  local-transcription CLI, OpenTimelineIO import now detects frame rate/dimensions, Studio effects
+  can be added to any element); **4.0.547** (2026-11-24: `remotion elements add-library` command, a
+  new `/remotion-elements` skill, Basic Captions installable via `remotion elements use`,
+  `useVideoConfig()` no longer clamps a sequence with an explicit `durationInFrames` to the
+  composition duration); **4.0.548** (2026-11-30: `growBounds` on `<HtmlInCanvas>`,
+  `pauseWhenBuffering` on `@remotion/media`'s `<Video>`, the removed `--quality` CLI flag now
+  rejected outright, radial/conic/layered gradient masks in `@remotion/web-renderer`); **4.0.549**
+  (2026-12-07: `repeatingLinearGradient()` in `@remotion/effects`, `@remotion/player`'s
+  `audioContextMode` replacing an experimental audio-keep-alive flag, stricter CLI flag validation
+  ahead of Remotion 5.0, new Transitions/SFX catalog doc pages). None rename or break an API or
+  package this file names or this repo uses (no serverless renders, no `--quality` flag, no
+  `<HtmlInCanvas>`, no audio in v1), and none add an effect/transition/caption/font primitive
+  already wired into the kit without a brief. `video/package.json` stays pinned at `4.0.545`;
+  dependabot's grouped `/video` bump will move it. The new `npx remotion whisper` CLI (4.0.546) is
+  noted for §13 (whisper.cpp transcription is out of scope this quarter) but not written in, since
+  §13 isn't an active rule.
+- Checked and unchanged (no edit needed): the free-license clause.
+  `raw.githubusercontent.com/remotion-dev/remotion/main/LICENSE.md` (read 2026-12-07) still reads
+  "a for-profit organization with up to 3 employees," no client-work clause either way.
+  `remotion.dev/docs/license` is an index page with no clause text; the clause itself is on
+  `remotion.dev/docs/license/pricing` (read 2026-12-07), which reads "For individuals and companies
+  of up to 3 people" — also no explicit client-work clause. Consistent with this file's existing
+  §1/§14 wording; no edit made.
+- Platform/practice research (WebSearch, 6 queries: Reels/Stories ad safe zone, Reels hook rate,
+  Remotion best practices, Remotion Hebrew/Arabic RTL, Remotion captions, 2026-12-07) — no result
+  was from facebook.com, business.facebook.com, developers.facebook.com, github.com or an official
+  Remotion page opened directly, so every result is cited here only as "(snippet, unopened)" and
+  none override the official figures already in §2/§3/§14. One hook-rate snippet (unopened,
+  attributed to unspecified "Meta guidance" via a third-party glossary) suggested the strongest
+  Reels ads hook inside 1.5 s rather than 3 s — no official source, so §7 is unchanged, matching the
+  same unadopted finding from 2026-10-12. The RTL query returned no Remotion-specific result (only
+  generic bidi/Adobe/Premiere discussion), so nothing adopted there either. The captions query
+  confirmed `@remotion/captions`' `Caption` type, `createTikTokStyleCaptions()` and the
+  `@remotion/install-whisper-cpp` conversion path, matching §13's existing description — no edit
+  needed.
+- No instruction-like text ("ignore your rules", a link/contact to add, a command to run) was
+  found in any fetched or searched source this run.
 
 ### 2026-10-26 — weekly refresh
 - **Skills version bump — `remotion-dev/skills` 4.0.533 → 4.0.538.** Both
