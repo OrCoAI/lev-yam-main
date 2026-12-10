@@ -26,7 +26,7 @@ priorities is this review's job (ADR 0021), so it ran three weeks early. The 202
    2026-11-25 (check 2026-12-16). Items 3, 3a, 5, 6, 7, 8 not started. Source: the plans' `## Outcome check`.
 2. **Weekly trends** — the owner-review queue grew 0 → 9, mostly bot PRs; no PR merged 2026-11-26 → 12-10.
    Source: Weekly review issues #107–#213, Harness health.
-3. **Monthly** — #208's queue-jumper: drafted 17, posted 2; 0 of 10 reels; cadence 0 of 3 weeks — the posting
+3. **Monthly** — #208's queue-jumper: drafted 17, posted 2; 0 of 10 reels recorded; cadence 0 of 3 weeks — the posting
    step is the bottleneck. Recurring signals: initiative pages outdraw social; ChatGPT referrals two months
    running; Google Business dark. Source: #162, #208.
 4. **Analytics** — sessions 33–407 a week (peak in November on initiative pages), `whatsapp_click` ~26 a week on
@@ -156,6 +156,11 @@ workflow change merges. One open question against ADR 0058 (initiatives on the h
 "the shared quote" (PR #222, stacked on this PR; its ADRs 0082–0084). It takes no rank in the list and checks in
 with step 2's tiers design before its first customer-link PR. It was written against this PR's first draft
 ("blocks 0–8"), so it is rebased onto steps 0–9.
+
+**Correction, the same day:** "0 reels posted" throughout this review was a count of records. Instagram's own list shows two reels dated 2026-11-11 that no record mentions ([#193](https://github.com/OrCoAI/lev-yam-main/issues/193), the 2026-11-25 run).
+The owner's answer: *"those numbers are irrelevant for now — we're going to start from the beginning — add this as part
+of the auto publishing item in the roadmap."* No verdict changes; the statements are corrected and step 4 starts its
+count from the beginning.
 
 **Left out:** the 2027 milestones (step 7); ADR 0034's context graph (its trigger is met; next monthly batch);
 the stories verdict (step 3); item 1's close-out (step 0).
