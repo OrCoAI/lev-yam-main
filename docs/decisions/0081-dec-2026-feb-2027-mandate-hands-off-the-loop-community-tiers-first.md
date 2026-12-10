@@ -13,6 +13,11 @@
   phases were removed the same day. The Phase 3 and Phase 6 lines cited under "The open conflict" are gone; the
   conflict with VISION and `disable_signup` stands and step 2 still resolves it. Step 7's session writes what follows
   the mandate; the internal bookings half stays placed there
+- **Amended 2026-12-10 by [0087](0087-mandate-finalized-everything-by-2027-02-28-dated-overlapping-calendar-tier-1-built.md):**
+  the block was reviewed and finalized the same day. **Everything finishes by 2027-02-28** on a dated calendar of
+  overlapping steps — "whatever is not reached moves to March" and the one-at-a-time order no longer hold; tier 1
+  is built in the window (step 2b); the mandate goes before the quotes track; step 7's session is fixed in the
+  week of 2027-02-22; the Arabic sign-off rule is decided at step 3's kickoff, not step 4's
 - **Decided by:** owner (early quarterly review, agenda items 4–5, and the completeness pass the same day)
 - **Source:** the review session, 2026-12-10 — the brainstorm (25 candidates, 8 of them the owner's), the
   owner's converge picks, and the owner's answers at the completeness pass;

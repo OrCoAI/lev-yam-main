@@ -167,5 +167,19 @@ bookings & events, and Phases 3–6 ([ADR 0086](../decisions/0086-roadmap-later-
 In the brainstorm table above, "stays in Phase 4" (candidates 7 and 11) and "Phase 2's internal half" (candidate 16)
 now read: unpicked, placed at step 7's session, which writes what follows the mandate.
 
+**The block review, the same day:** the owner asked whether the block covers everything, "so we finalize the
+block". Two independent readers went through the repo's files and through the GitHub issues and reports; their
+main findings were checked before being reported. Found: five things broken or exposed that no step named
+(dependabot's auto-merge failing since 2026-12-03, its security alerts disabled, price fields in the quotes
+defaults, a GA4 parameter named `source` that corrupts the traffic sources, scheduled jobs hours late); tasks in
+steps 0–1 written on wrong facts (the Dynatrace tag's place, the pause's reach, 1a's missing read, the January
+jobs, the video token's date); asks of the owner that the steps had narrowed (the broadcast community, a built
+first tier, "Claude's ability to manage", the Meta paid track); an auto-publishing draft that could not take the
+owner's hands out of the loop inside the window; and a window holding about twice what Q4 shipped. The owner's
+nine answers and the dated calendar are [ADR 0087](../decisions/0087-mandate-finalized-everything-by-2027-02-28-dated-overlapping-calendar-tier-1-built.md);
+the block in `docs/ROADMAP.md` carries every finding as a named task, a kickoff question, or an item for step 7's
+session to place. Not verified against vendor pages: Meta's and Google's current API rules (named as checks in
+steps 1, 4 and 5).
+
 **Left out:** the 2027 milestones (step 7); ADR 0034's context graph (its trigger is met; next monthly batch);
 the stories verdict (step 3); item 1's close-out (step 0).
