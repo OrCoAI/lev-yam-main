@@ -57,6 +57,10 @@ share of held events that have expenses recorded.
    and Arabic.
 6. **Comments** per line, per section and per contract clause, from both sides; only the owner
    edits items, prices and clauses.
+   **Change requests** on the event details: the customer can ask to change the customer name,
+   the contact, the event type, the date, the hours or the number of participants. The request
+   is shown beside the current value and takes effect only when the owner accepts it; nothing on
+   the quote moves without the owner.
 7. **Validity.** A "valid until" date per quote; the owner can extend it at any time, also after
    it passed.
 8. **Two-sided approval** of one version, then **the contract generated automatically** from it.
@@ -107,7 +111,7 @@ existing `finance.*` keys cover everything. Every new table has RLS on; grants g
 | `quotes.project_quote` v2, `quotes.quote_board` view (63, 69) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · paid · declined · expired` and unseen counts for the calendar and the table | `quotes.view` |
 | `settings.contract_template`, `quotes.generate_contract` (64) | The contract is built in the database from a template the owner edits | `quotes.settings` / `quotes.contracts` |
 | `quotes.quote_versions`, `quotes.share_links`, `quotes.link_rate`; `valid_until`; `quotes.extend_validity` (65) | Immutable published versions; one link per quote; rate limits; validity | read `quotes.view` / `quotes.manage`; writes through functions only |
-| `quotes.comments` (66) | Anchored to a line, a section or a contract clause | read `quotes.view`; writes through functions |
+| `quotes.comments`, `quotes.change_requests` (66) | Comments anchored to a line, a section or a contract clause; a customer's requested change to one event detail (field, requested value, who asked, pending / accepted / declined, who decided) | read `quotes.view`; writes through functions |
 | `quotes.approvals` (67) | Per version and side; method `link · owner · owner_manual` (note required) | read `quotes.view`; append-only through functions |
 | `quotes.contract_signatures`; policies on the `quotes-docs` bucket (68, `50_storage.sql`) | Signer name, ID, drawn signature, time, IP, device; the uploaded signed file | read `quotes.contracts` only; immutable |
 | `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (70) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
@@ -117,14 +121,15 @@ Rules the database enforces: a published version never changes; an approval belo
 version, so publishing a new one voids it; a quote with a published version becomes `approved`
 only when both sides approved that version; signing writes the signature record, the status, the
 signer fields, the content hash and the owner's signature in one statement, and a hash that does
-not match what the customer was shown is refused; an expense posts exactly one finance entry and
+not match what the customer was shown is refused; a change request never writes to the quote — accepting it is the owner's edit, and it reaches
+the customer in the next published version; an expense posts exactly one finance entry and
 a correction is a reversal, never an edit. The six stored status values do not change, so an old
 client and old quotes keep working through every step.
 
 `supabase/tests/rls_matrix.sql` gains, PR by PR: staff and anon denied on every new table; anon
 and authenticated cannot execute any `link_*` function; the working copy is invisible through
 the link; a switched-off link answers like an unknown one; rate limits hold; a new version voids
-approvals; extending reopens an expired quote; a direct flip to `approved` is refused for a
+approvals; a change request cannot alter a quote and only a `quotes.manage` holder can decide one; extending reopens an expired quote; a direct flip to `approved` is refused for a
 versioned quote; signing locks and a second signature is refused; the storage path prefix holds;
 an expense needs both permissions and an approved quote, posts one entry, and a void nets to zero.
 
@@ -158,7 +163,7 @@ and staging.
 | 4 | Calendar home, stage colours, the projection fix | `63_quotes_spine.sql`, `69_quotes_board.sql` |
 | 5 | Contract template in settings; generation in the database; fee figures leave `contract-defaults.ts` | `64_quotes_contract_template.sql` |
 | 6 | Publish, the share link, the read-only customer page, validity and extending it, WhatsApp buttons | `65_quotes_share.sql`, function `quote-link` |
-| 7 | Comments and "new" badges, both sides | `66_quotes_comments.sql` |
+| 7 | Comments, change requests on the event details, and "new" badges, both sides | `66_quotes_comments.sql` |
 | 8 | Two-sided approval, the manual fallback, the contract on the link | `67_quotes_agreement.sql` |
 | 9 | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql` |
 | 10 | Expenses per vertical in the finance books; profit on each quote | `70_quotes_expenses.sql` |
@@ -239,6 +244,7 @@ and posted finance entries stay in the books.
 | 2026-12-10 | Private link, no login; its own surface at `/quote/`; access through one function; no analytics on the page | [0083](../decisions/0083-a-customer-reaches-one-quote-through-a-private-link-own-surface-capability-access-through-one-function.md) |
 | 2026-12-10 | Agreed version by version; contract generated in the database; the link-signed record is the row; the owner's signature added at the customer's signing; fallbacks recorded as the owner's | [0084](../decisions/0084-quotes-agreed-by-version-contract-generated-in-the-database-link-signed-record-is-the-row.md) |
 | 2026-12-10 | The customer comments, only the owner edits; saved lists per vertical in the database; calendar as home; badges and WhatsApp by hand; the customer page works on a phone and on a PC; a valid-until date the owner can extend; comments per contract clause; lead source in; expenses in the finance books with profit per quote | this plan |
+| 2026-12-10 | On the mock: the event details are six tidy tiles, and a customer's edit to one is a **request the owner accepts** — chosen over saving at once, over per-person lines following the count, and over keeping the details read-only | this plan |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification
