@@ -157,6 +157,21 @@ the rank**; whatever is not reached by 2027-02-28 moves to March. Each building 
       `Paid Social` in GA4, Pixel `Contact`, `whatsapp_click` by `page_slug` and source), then defined campaigns →
       *cost per WhatsApp conversation*
 
+## Quotes — the shared quote *(parallel track; owner, 2026-12-10)*
+
+*Runs beside the mandate above and takes no rank in it
+([ADR 0082](decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)).
+One initiative through `feature-spec`; its first customer-link PR is re-checked against block 2's
+tiers design before it is built.*
+
+- [ ] **The shared quote** — the quote becomes a working document shared with the customer by a private
+      link: built from three verticals (מקום / אוכל / תוכן), commented on by the customer, approved by both
+      sides, then turned into a contract generated from it and signed on the link; the calendar is the
+      module's home; every approved quote carries its expenses per vertical in the finance books and shows
+      its profit. Outcome: *deals closed through the link*.
+      [plans/quotes-shared-document.md](plans/quotes-shared-document.md) — kickoff 2026-12-10
+      (ADRs 0082–0084); **Gate 1 approved 2026-12-10**
+
 ## Parked until a trigger *(deferred)*
 
 *Each line names what un-parks it. None is current work.*
