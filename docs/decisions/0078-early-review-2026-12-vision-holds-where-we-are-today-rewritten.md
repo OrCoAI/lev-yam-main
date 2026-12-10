@@ -4,6 +4,9 @@
 - **Status:** accepted — the vision-audit outcome of the quarterly review the owner brought forward
   from 2027-01-01 (agenda item 1, [plans/quarterly-review-2026-12-early.md](../plans/quarterly-review-2026-12-early.md));
   amends `docs/VISION.md` ("Where we are today" only)
+- **Amended 2026-12-10 by [0087](0087-mandate-finalized-everything-by-2027-02-28-dated-overlapping-calendar-tier-1-built.md):**
+  the Arabic sign-off rule (P5) is decided at the stories' kickoff (step 3), the first step that needs it, and
+  then holds for auto-publishing (step 4)
 - **Decided by:** owner (early quarterly review, agenda item 1)
 - **Source:** the review session, 2026-12-10, in session
 
