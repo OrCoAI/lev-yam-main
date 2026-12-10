@@ -67,7 +67,7 @@ is a later decision, not a launch requirement.
   Create circle is empty; bookings still live in WhatsApp; the Dynatrace observability home is retired
   ([ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)).
 - **The months ahead (to 2027-02-28):** close the quarter, pay the debt, design the three community
-  tiers, then take the owner's hands out of the posting loop and be visible and measured on every
+  tiers, rethink the stories, then take the owner's hands out of the posting loop and be visible and measured on every
   network and in AI search ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
 
 The path from here to the dream is [ROADMAP.md](ROADMAP.md).
