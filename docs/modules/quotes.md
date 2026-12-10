@@ -10,6 +10,11 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 **Note:** `~/lev-yam-quotes` (the original local app) is archived read-only — don't revive
 it for fixes; everything now happens in this module.
 
+**Initiative open (2026-12-10):** the shared quote —
+[plans/quotes-shared-document.md](../plans/quotes-shared-document.md). It rebuilds the editor
+phone-first and makes the A4 sheet a read-only output, which closes the phone-width bug below by
+design (its PRs 3–4); the entry stays open here until that ships.
+
 ## Open bugs
 
 - Quote page at phone widths: the A4 document (798px) makes the whole page scroll sideways and the control pane sits far below it (seen on `main` 2026-09-09 via `screenshot.mjs`, pre-existing — the editor is desktop-first). Decide: scale the document to fit, or accept and document.
