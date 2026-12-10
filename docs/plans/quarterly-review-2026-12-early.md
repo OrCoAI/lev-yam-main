@@ -162,5 +162,10 @@ The owner's answer: *"those numbers are irrelevant for now — we're going to st
 of the auto publishing item in the roadmap."* No verdict changes; the statements are corrected and step 4 starts its
 count from the beginning.
 
+**Removed, the same day:** shown the complete roadmap, the owner removed its later phases — the internal half of
+bookings & events, and Phases 3–6 ([ADR 0086](../decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)).
+In the brainstorm table above, "stays in Phase 4" (candidates 7 and 11) and "Phase 2's internal half" (candidate 16)
+now read: unpicked, placed at step 7's session, which writes what follows the mandate.
+
 **Left out:** the 2027 milestones (step 7); ADR 0034's context graph (its trigger is met; next monthly batch);
 the stories verdict (step 3); item 1's close-out (step 0).
