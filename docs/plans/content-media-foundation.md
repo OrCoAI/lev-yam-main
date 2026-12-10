@@ -557,7 +557,9 @@ Non-blocking:
   green on `main` — green on every merged PR (CI runs on PRs). Minutes per Sunday session — not read
   (the sort notes live in the Drive fence).
 - **Why — the plan's own rule:** this is not "cannot tell". Posts were marked (2 of 17), so the
-  marking step works; the pieces themselves were not posted. The monthly review of 2026-12-02 raised
+  marking step works for these pieces; the owner confirmed on 2026-12-10 that none of the other 15 was posted.
+  (Two reels did reach Instagram on 2026-11-11 with no record at all — outside these 17 — so recording is not
+  complete either; step 4 of Phase 2b makes publishing and recording one act.) The monthly review of 2026-12-02 raised
   it as a queue-jumper (#208): the drafting outruns the owner's posting step.
 - **What it changes:** item 1's bet — "the tooling drafts, the owner spends 20–30 min a week, content
   goes out" — did not hold. The fix is in the posting step, not more drafting: it goes to the

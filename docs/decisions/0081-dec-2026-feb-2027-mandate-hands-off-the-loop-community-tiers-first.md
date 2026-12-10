@@ -5,6 +5,10 @@
   [0021](0021-operating-cadence-quarterly-gate.md); closes the Q4 mandate of [0046](0046-q4-2026-mandate-marketing-quarter.md)
   (as amended by 0065–0067, 0072, 0075); pauses the weekly pack of [0072](0072-november-content-output-one-idea-pack-ten-reels-a-story-pair-a-week.md);
   records an open conflict with VISION ("membership by invitation") for the community-tiers design to resolve
+- **Amended 2026-12-10:** the Context's "0 of 10 reels posted" counts records. Instagram's own list shows two reels dated 2026-11-11 that no record mentions ([#193](https://github.com/OrCoAI/lev-yam-main/issues/193), the 2026-11-25 run).
+  The owner: *"those numbers are irrelevant for now — we're going to start from the beginning."* No verdict and no rank
+  changes; **step 4 starts its count from the beginning**, with publishing and recording as one act, and its draft is
+  reworked before Gate 1 (how the job signs in; ADR 0077's status; its dates)
 - **Decided by:** owner (early quarterly review, agenda items 4–5, and the completeness pass the same day)
 - **Source:** the review session, 2026-12-10 — the brainstorm (25 candidates, 8 of them the owner's), the
   owner's converge picks, and the owner's answers at the completeness pass;

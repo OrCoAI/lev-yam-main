@@ -87,7 +87,8 @@ not current.*
       outcome **worked**: the site's strongest landing pages. Follow-ups: [modules/events.md](modules/events.md)
 - [x] **Take the public write off the report agents** — [ADR 0048](decisions/0048-report-agents-hold-no-write-and-actions-are-sha-pinned.md)
 - [x] **Video pipeline (Remotion)** — [plans/video-pipeline.md](plans/video-pipeline.md), PR #109 — outcome **did not**: 5 reels
-      built, 0 posted. What holds the built reels — consent per reel, the Arabic sign-off, a render, and the
+      built, none recorded as posted (Instagram shows two reels dated 2026-11-11 that no record mentions —
+      [#193](https://github.com/OrCoAI/lev-yam-main/issues/193)). What holds the built reels — consent per reel, the Arabic sign-off, a render, and the
       `video/GUIDELINES.md` §7 "one ask" amendment — is unblocked in step 4. Open, waiting for it:
   - [ ] A render smoke in `ci.yml` when `video/` changes — Tier A
   - [ ] Re-lay out the two existing reels to the Meta safe zone
@@ -140,18 +141,18 @@ events — we want a lot of focus on the venue and what it gives to people."** T
 progress check; the next full review is due 2027-04-01.*
 
 - [ ] **0. Close the quarter** *(by 2026-12-16)* → *a clean board*
-  - [ ] Merge this review's docs PR (#221)
-  - [ ] Merge #220 (video guidelines W45–W50) **before Monday 2026-12-14, 05:00 UTC** — otherwise the weekly refresh
-        opens another PR on the old base
+  - [x] Merge this review's docs PR (#221) — merged 2026-12-10
+  - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [ ] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
   - [ ] A `retired:` state for content records (`content/README.md`, `scripts/content-freshness.mjs`,
         `scripts/check-content.mjs`, a line in ADR 0069); the **15** unposted pieces retired (17 records, 2 posted on
         2026-11-04); the cadence target in `content/channels.json` paused with the pack, so the Sunday report stops
         flagging what the owner paused
   - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
-        [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #219 merges
-        itself; #217 (a GitHub-Actions bump) by [ADR 0085](decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
-        rule (#216 merged 2026-12-10)
+        [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
+        itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps
+        #216 and #217 (#217 two days ahead of [ADR 0085](decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
+        seven, on the owner's instruction)
   - [ ] 1a's outcome check, due **2026-12-16**
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
         plan + ADR 0077, awaiting Gate 1), `adr-arize-ax-data-flow` (ADR 0074), `video-group-visit` (the reel)
@@ -205,7 +206,12 @@ progress check; the next full review is due 2027-04-01.*
       then approved comment replies; full control is earned one post type at a time (its draft metric: ≥ 90% of approved
       pieces out within 24 hours of plan, 0 wrong posts). Added by this mandate: a **daily story card advertising
       upcoming initiatives**, built from the יוזמות feed; **unblocking the five built reels** (consent, render, the §7
-      amendment); **the Arabic sign-off rule** (a second reader, or Hebrew first — P5, ADR 0078). Open questions for
+      amendment); **the Arabic sign-off rule** (a second reader, or Hebrew first — P5, ADR 0078). **It starts from the
+      beginning** (owner, 2026-12-10): the earlier posting numbers are not carried or re-argued — the records say no
+      reel went out, Instagram shows two (2026-11-11) — so publishing and recording become one act, and the count
+      starts at the first piece this step publishes. **Before Gate 1 the draft is reworked, not just approved:** it
+      says how the publishing job signs in as its machine user (which credential, held where), ADR 0077's status
+      waits for the gate, and its dates are reset. Open questions for
       its kickoff: does "what's happening, very well shown" put initiatives on the homepage (ADR 0058 says it shows
       none); does `media-intake` keep running while the pack is paused → *approved pieces out on time; initiatives
       advertised every day*
