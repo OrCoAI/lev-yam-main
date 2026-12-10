@@ -2,7 +2,7 @@
 
 *Run with the owner in session on the [quarterly-review](../../.claude/skills/quarterly-review/SKILL.md) agenda,
 after a cleanup of the board the owner asked for first. Window: 2026-09-22 → 2026-12-10. Outputs:
-ADRs [0078](../decisions/0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md)–[0082](../decisions/0082-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md),
+ADRs [0078](../decisions/0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md)–[0085](../decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md),
 the VISION and ARCHITECTURE edits, and the new mandate in [ROADMAP.md](../ROADMAP.md) (Phase 2b, steps 0–9).*
 
 ## Why early
@@ -63,7 +63,7 @@ lines found no private phone, email, secret-shaped string or Drive link.
 | Finding | Evidence | Where it went |
 |---|---|---|
 | Outcome checks unrecorded | 0 of 6 due checks written before this day | five recorded; stories → step 3 |
-| The owner-review queue is bot PRs | queue 0 → 9; six refresh PRs waited up to 34 days | one rolling refresh PR (ADR 0080); Actions bumps (ADR 0082) |
+| The owner-review queue is bot PRs | queue 0 → 9; six refresh PRs waited up to 34 days | one rolling refresh PR (ADR 0080); Actions bumps (ADR 0085) |
 | The lint cap broke twice | #111, then #218: 30 warnings vs 24 | fix the warnings, step 0; the ratchet stands |
 | 18 functions executable by PUBLIC in the files | 15 trigger functions, 3 read-only helpers; no private data reachable | revokes in step 1, staging first |
 | Staging management-API login fails | `28P01` on the SQL path; the project itself healthy | step 1's step zero |
@@ -98,7 +98,7 @@ lines found no private phone, email, secret-shaped string or Drive link.
 | 5 | Open the Create circle now | step 2 (tier 3, the leaders) |
 | 6 | An initiative a week as the content engine | step 4 (the daily story card from the feed) |
 | 7 | Initiative signup / RSVP | not picked — stays in Phase 4; step 7's session |
-| 8 | Lead → booking loop | not picked — stays in `docs/ideas.md`; step 7's session |
+| 8 | Lead → booking loop | its lead-source half is taken by the quotes parallel track (PR #222); the rest stays in `docs/ideas.md` |
 | 9 | Named offers without prices | the venue offer in step 8; the rest stays in `docs/ideas.md` |
 | 10 | Re-engage past clients and partners | not picked — stays in `docs/ideas.md` |
 | 11 | Online booking request | not picked — stays in Phase 4 |
@@ -106,7 +106,7 @@ lines found no private phone, email, secret-shaped string or Drive link.
 | 13 | AI visibility | step 6 |
 | 14 | Stories, rethought | step 3 |
 | 15 | The paid test | step 9 |
-| 16 | Bookings calendar in `/app` | not picked — Phase 2's internal half; placed at step 7's session |
+| 16 | Bookings calendar in `/app` | not picked — Phase 2's internal half; placed at step 7's session (the quotes parallel track makes the calendar the quotes module's home, PR #222) |
 | 17 | Platform modules as MCP | not picked — stays in `docs/ideas.md` |
 | 18 | *(owner)* Daily Instagram stories advertising initiatives | step 4 |
 | 19 | *(owner)* The post-payment link into the community, tier-aware | step 2 (design) |
@@ -138,19 +138,24 @@ the PR, and an independent read of the old roadmap against the new — found, an
 - **A missed decision:** ADR 0074's eighth deferred item (Arize).
 - **Decisions the owner made at this pass:** stories is its own step, before auto-publishing; the reels' unblocking
   and the Arabic rule go to step 4; the homepage question waits for step 4's kickoff; GitHub-Actions bumps
-  auto-merge after seven days ([ADR 0082](../decisions/0082-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md));
+  auto-merge after seven days ([ADR 0085](../decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md));
   the three local-only pieces of work were pushed as branches (`social-publishing-draft`, `adr-arize-ax-data-flow`,
   `video-group-visit`).
 
 ## Close-out
-**2026-12-10.** Shipped: this review's outputs (ADRs 0078–0082, VISION "Where we are today", three ARCHITECTURE
+**2026-12-10.** Shipped: this review's outputs (ADRs 0078–0081 and 0085, VISION "Where we are today", three ARCHITECTURE
 corrections, the roadmap's Phase 2b, five outcome verdicts, the module-log fixes).
 
 **Alignment verdict:** aligned with VISION and ARCHITECTURE, with **two conflicts recorded, not coded around**:
 (1) an easy tier-1 sign-in against VISION's "membership by invitation", `disable_signup` and the roadmap's Phase 3
 and Phase 6 lines — the owner assigned it to step 2, which resolves it with its own ADR; (2) auto-merging
-GitHub-Actions bumps against ADR 0039 and Tier A — resolved by the owner as ADR 0082, in force only once step 1's
+GitHub-Actions bumps against ADR 0039 and Tier A — resolved by the owner as ADR 0085, in force only once step 1's
 workflow change merges. One open question against ADR 0058 (initiatives on the homepage) waits for step 4's kickoff.
+
+**Beside the mandate:** the owner opened a parallel track the same day in another session — the quotes revamp,
+"the shared quote" (PR #222, stacked on this PR; its ADRs 0082–0084). It takes no rank in the list and checks in
+with step 2's tiers design before its first customer-link PR. It was written against this PR's first draft
+("blocks 0–8"), so it is rebased onto steps 0–9.
 
 **Left out:** the 2027 milestones (step 7); ADR 0034's context graph (its trigger is met; next monthly batch);
 the stories verdict (step 3); item 1's close-out (step 0).

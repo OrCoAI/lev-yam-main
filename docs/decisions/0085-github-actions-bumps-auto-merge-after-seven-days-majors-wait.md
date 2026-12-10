@@ -1,11 +1,12 @@
-# 0082 — Dependabot's GitHub-Actions bumps auto-merge: minor and patch, CI green, the release at least seven days old; major versions wait for the owner
+# 0085 — Dependabot's GitHub-Actions bumps auto-merge: minor and patch, CI green, the release at least seven days old; major versions wait for the owner
 
 - **Date:** 2026-12-10
 - **Status:** accepted — amends [0039](0039-dependabot-auto-merge-scope.md) (GitHub-Actions bumps no longer
   "keep a human" for minor and patch); an exception inside [0015](0015-risk-tiers-abc.md)'s Tier A (a workflow
   change with no owner checkpoint, for this one class). **Not in force until the workflow change of the
   mandate's step 1 merges** — until then ADR 0039 and CLAUDE.md's dependabot paragraph apply as written
-- **Decided by:** owner (early quarterly review, the completeness pass)
+- **Decided by:** owner (early quarterly review, the completeness pass). Numbers 0082–0084 are held by the quotes
+  kickoff decided the same day (PR #222), 0074 and 0077 by draft branches
 - **Source:** the review session, 2026-12-10; the audit finding in [plans/quarterly-review-2026-12-early.md](../plans/quarterly-review-2026-12-early.md)
 
 ## Context

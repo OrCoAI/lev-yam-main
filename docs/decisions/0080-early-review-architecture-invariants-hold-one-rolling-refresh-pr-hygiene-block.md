@@ -45,7 +45,7 @@ not run: the management API's SQL path fails to log in to staging's database (`2
 
 ## Consequences
 
-- GitHub-Actions dependabot bumps get their own rule in [ADR 0082](0082-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md).
+- GitHub-Actions dependabot bumps get their own rule in [ADR 0085](0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md).
 - Capacity at 5× is not urgent; Supabase egress (initiative photos served from Storage) is what
   breaks first, and the credentials session reads the usage page.
 - The context-graph trigger of [ADR 0034](0034-harness-engineering-alignment.md) (more than

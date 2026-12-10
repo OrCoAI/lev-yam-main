@@ -150,7 +150,7 @@ progress check; the next full review is due 2027-04-01.*
         flagging what the owner paused
   - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
         [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #219 merges
-        itself; #217 (a GitHub-Actions bump) by [ADR 0082](decisions/0082-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
+        itself; #217 (a GitHub-Actions bump) by [ADR 0085](decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
         rule (#216 merged 2026-12-10)
   - [ ] 1a's outcome check, due **2026-12-16**
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
@@ -187,7 +187,7 @@ progress check; the next full review is due 2027-04-01.*
   - [ ] **Skill evals** — the first real run of every `.claude/skills/*/EVALS.md`; `verify` and `production-query` get
         their three cases
   - [ ] **Two workflow rules** (Tier A): the video refresh keeps one rolling PR (ADR 0080); GitHub-Actions bumps
-        auto-merge after seven days, majors wait (ADR 0082, with CLAUDE.md's dependabot paragraph)
+        auto-merge after seven days, majors wait (ADR 0085, with CLAUDE.md's dependabot paragraph)
   - [ ] Take `gh` away from the report agents (item 2's gate follow-up)
 - [ ] **2. Community tiers — the design** — three tiers, all in the platform: **followers** (marketing; a very easy
       sign-in), **deeper involvement**, **community leaders** (the Create circle, earlier than Phase 3 planned —
