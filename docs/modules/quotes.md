@@ -12,6 +12,11 @@ it for fixes; everything now happens in this module.
 
 ## Open bugs
 
+- **Price fields in the default quote lines** (found 2026-12-10, the block review): `defaults.ts` lines 10–13 carry
+  a `price` on each of the four default lines, in a public repo whose rule is no prices. The owner: "Remove this
+  week." Empty the four values (Tier A); check `src/dev/fixtures.ts` in the same pass. Run sheet, task A:
+  [plans/close-the-quarter-2026-12.md](../plans/close-the-quarter-2026-12.md)
+
 - Quote page at phone widths: the A4 document (798px) makes the whole page scroll sideways and the control pane sits far below it (seen on `main` 2026-09-09 via `screenshot.mjs`, pre-existing — the editor is desktop-first). Decide: scale the document to fit, or accept and document.
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): incomplete effect deps in QuotePage.tsx/ContractPage.tsx, a ref read during render — see `npm run lint`
