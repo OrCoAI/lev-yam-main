@@ -27,6 +27,12 @@ no date beyond the quarter. The skills cite this rule by name (**Blocks**) and n
 close-out and the decision log; this file keeps the link, not the story
 ([ADR 0065](decisions/0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md)).
 
+**After the mandate:** nothing is written here yet. The later phases that stood in this file until 2026-12-10 —
+the internal half of bookings & events, and Phases 3–6 — were removed at the owner's instruction
+([ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)); what follows the mandate is
+written at step 7's session. A "Phase 3" … "Phase 6" or "Phase 2 bookings" in an older plan, ADR or
+ARCHITECTURE line means that removed text (last in this file at commit `ceab174`).
+
 ---
 
 ## Shipped — Phase 0 to the Operating-system block ✅ (2026-07 → 2026-09-22)
@@ -180,7 +186,9 @@ progress check; the next full review is due 2027-04-01.*
         `docs/modules/<module>.md`"; (b) `quarterly-review/evidence-pack.md` names ADR 0045 as a live deferral — point
         it at ADR 0079; (c) `monthly-triage.yml` and `quarterly-prep.yml` still assert present state (ADR 0062);
         (d) the production-context step + its CLAUDE.md standing rule (H9 P5, needs no Dynatrace); (e) the
-        marketing-report skill names things, not Q4 item numbers ("mandate item 3", "mandate item 7")
+        marketing-report skill names things, not Q4 item numbers ("mandate item 3", "mandate item 7"); (f)
+        `quarterly-review/vision-audit.md` asks whether the request → approve door is due "earlier than Phase 6" —
+        a removed phase (ADR 0086)
   - [ ] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
         passkey `login/options` (a pre-auth amplification vector)
   - [ ] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;
@@ -191,12 +199,13 @@ progress check; the next full review is due 2027-04-01.*
         auto-merge after seven days, majors wait (ADR 0085, with CLAUDE.md's dependabot paragraph)
   - [ ] Take `gh` away from the report agents (item 2's gate follow-up)
 - [ ] **2. Community tiers — the design** — three tiers, all in the platform: **followers** (marketing; a very easy
-      sign-in), **deeper involvement**, **community leaders** (the Create circle, earlier than Phase 3 planned —
+      sign-in), **deeper involvement**, **community leaders** (the Create circle, earlier than the removed Phase 3 planned —
       [ADR 0078](decisions/0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md)); the post-payment link
       checks the customer's tier and shows the next step. **Resolves the open conflict with its own ADR:** an easy
-      tier-1 sign-in against VISION's "membership by invitation", `disable_signup`, and this file's own lines (Phase 3
-      "created by team invitation only", Phase 6 "open the membership door") → *a designed ladder; every step after
-      this one, and Phases 3–6, re-checked against it*
+      tier-1 sign-in against VISION's "membership by invitation" and `disable_signup` (this file's own lines that said
+      the same — Phase 3 "created by team invitation only", Phase 6 "open the membership door" — were removed on
+      2026-12-10, [ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md);
+      the conflict stands without them) → *a designed ladder; every step after this one re-checked against it*
 - [ ] **3. Stories, rethought** — the owner rethinks the story pages as an initiative of its own: what they are for,
       their pace, whether they continue (5 of 16 pairs, none since 2026-10-06, almost no traffic). Its kickoff settles
       the open outcome check of [plans/stories-authoring-tool.md](plans/stories-authoring-tool.md) and decides the three
@@ -231,7 +240,9 @@ progress check; the next full review is due 2027-04-01.*
       food / travel, Arab-society media; the owner's outreach, Claude drafts) → *citations and referrals from AI
       answers; local-pack impressions, direction requests; referring domains*
 - [ ] **7. The 2027 milestones** — a session with the owner right after step 6 that sets the year's milestones, orders
-      whatever moved to March, and decides where the unpicked candidates and the internal bookings half go
+      whatever moved to March, and decides where the unpicked candidates and the internal bookings half (reservations
+      and a staff calendar on the events spine) go. It writes what follows the mandate: the later phases were removed
+      from this file on 2026-12-10 ([ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md))
 - [ ] **8. Venue rental — a stand-alone subject** — its own strategy, offer (no prices in the repo) and marketing,
       separate from business events → *rental inquiries*
 - [ ] **9. Google Ads programme** — prove the paid path end to end first (UTM on every ad URL, the campaign landing in
@@ -268,77 +279,6 @@ the observability home is retired (the dead RUM tag goes, the events worth keepi
 the passkey library bump, the credentials session, the break-glass check and the skill evals run in step 1 of
 the Dec–Feb mandate. An eighth item, added by the then-unmerged ADR 0074 — Arize tracing of Claude Code sessions,
 keep or drop — is decided in the same step. The 2027-01-01 review becomes a short progress check of that mandate.*
-
-## Phase 2 — What's happening: bookings & events *(internal half deferred — placed at step 7's session)*
-
-*Replaces WhatsApp-thread reservation tracking. The shared calendar itself is the `events`
-spine landed in Phase 1 ([plans/cross-module-foundation.md](plans/cross-module-foundation.md))
-— this phase builds the bookings module **on** it. **2026-09-22:** the public "What's happening"
-half moved up into the Q4 mandate (its item 8 before the renumbering; shipped 2026-09-30); the rest waited for the
-2027-01-01 review ([ADR 0046](decisions/0046-q4-2026-mandate-marketing-quarter.md)); that review ran early on 2026-12-10 and did not place
-it, so it is placed at step 7 of Phase 2b, the 2027 milestones session ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).*
-
-- [ ] `41_bookings.sql`: reservations table (RLS, permission keys) feeding the `events`
-      spine; spine events already carry the **visibility flag — `public` by default,
-      `internal` opt-out** (anon RLS reads published events only)
-- [ ] Bookings module: day/week calendar, reservation CRUD (party size, contact, notes, status)
-- [ ] Events management: community events, workshops, hosted dinners (title, time, capacity,
-      owner) — designed so Phase 3 initiatives create these same events
-- [ ] Confirmed quote events surface in the same calendar — the projection trigger +
-      backfill land with the Phase 1 spine; here: verify in the calendar UI and migrate
-      quotes prep checklists (jsonb) into `events.tasks`, then retire the column
-- [ ] "Happening" feed v1 on the launcher: today's reservations + upcoming events —
-      the first taste of *see what's happening*
-
-## Phase 3 — Community creation (the heart of the dream)
-
-*Members propose ideas and bring them to life inside the app. An initiative is a generic
-container for **any** dream (fishing trip, workshop, festival, tour…) — no hardcoded
-categories.*
-
-- [ ] New role: **member** (community), created **by team invitation only** for now
-      (staff invite people they know; opening a public request → approve flow is Phase 6).
-      *Prerequisite: the H5 invite + password-reset flows (timing = plan Q3) — members
-      must onboard without anyone opening the Supabase dashboard*
-- [ ] `50_initiatives.sql` + Initiatives module: **propose → approve → run** (any member
-      proposes; the Lev Yam team approves before it goes live)
-- [ ] Initiative workspace: description, team, tasks/next-steps, its own events
-      (flowing into the Phase 2 calendar and, when public, the levyam.com feed)
-- [ ] Initiative **budget & expenses tied to finance from day one** — with **per-initiative
-      access control**: only that initiative's lead(s) + finance-permission holders see its
-      money. This needs row-level, per-initiative grants (finer than role → module → action) —
-      design the RLS model carefully before any UI
-- [ ] Activity feed v2: venue life + initiative updates in one stream; public items flow to
-      levyam.com, internal ones stay behind login
-- [ ] Onboard the first real community members and run 1–2 real initiatives through it
-
-## Phase 4 — Open the doors: transactions from outside
-
-*The public already sees what's happening (Phase 2); now they can act on it. Everything here
-is bilingual HE/AR like the marketing site.*
-
-- [ ] Online booking on levyam.com → bookings module (anon insert with verification via an
-      edge function; WhatsApp stays as a parallel channel)
-- [ ] Event signup/tickets on the public "What's happening" feed (capacity, confirmation) —
-      the path is written: [plans/events-whats-happening.md](plans/events-whats-happening.md) "Path to
-      booking" (owner, 2026-09-28); PR 2 builds the landing page's CTA as one swappable block
-- [ ] Digital menu (QR at the table) — read-only first, sourced from POS items
-- [ ] Table ordering → POS kitchen pipeline (only after the QR menu is proven)
-- [ ] Notifications channel (WhatsApp/email confirmations) — needed once booking goes public
-
-## Phase 5 — Deep operations
-
-- [ ] Staff & shifts module: scheduling on top of users/roles, hours overview
-- [ ] Inventory & suppliers: stock, purchasing → finance expenses, linked to POS menu items
-- [ ] Dashboards v2: consolidated P&L (POS + quotes + finance), trends over time,
-      per-initiative views
-
-## Phase 6 — Community & loyalty
-
-- [ ] Returning-guest recognition (from bookings + POS history)
-- [ ] **Open the membership door:** public request → approve flow on levyam.com — membership
-      grows beyond team invitations (revisits the Phase 3 invite-only decision)
-- [ ] Social-impact storytelling: real numbers from the platform feeding the marketing site
 
 ---
 

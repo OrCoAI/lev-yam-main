@@ -9,6 +9,10 @@
   The owner: *"those numbers are irrelevant for now — we're going to start from the beginning."* No verdict and no rank
   changes; **step 4 starts its count from the beginning**, with publishing and recording as one act, and its draft is
   reworked before Gate 1 (how the job signs in; ADR 0077's status; its dates)
+- **Amended 2026-12-10 by [0086](0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md):** the roadmap's later
+  phases were removed the same day. The Phase 3 and Phase 6 lines cited under "The open conflict" are gone; the
+  conflict with VISION and `disable_signup` stands and step 2 still resolves it. Step 7's session writes what follows
+  the mandate; the internal bookings half stays placed there
 - **Decided by:** owner (early quarterly review, agenda items 4–5, and the completeness pass the same day)
 - **Source:** the review session, 2026-12-10 — the brainstorm (25 candidates, 8 of them the owner's), the
   owner's converge picks, and the owner's answers at the completeness pass;
