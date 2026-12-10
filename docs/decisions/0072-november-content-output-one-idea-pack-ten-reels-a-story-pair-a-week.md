@@ -1,7 +1,7 @@
 # 0072 — November's content output: one idea cut for four channels, a daily Instagram photo, ten reels, a story pair a week
 
 - **Date:** 2026-11-04
-- **Status:** accepted for November 2026 — sets the weekly output of [plans/content-media-foundation.md](../plans/content-media-foundation.md); overrides the roadmap's "a reel a week" (item 2) and sets the story pace [ADR 0052](0052-stories-four-pairs-a-week-for-the-first-month.md) left open after 2026-10-24 (item 4). The December review of these numbers is its own decision.
+- **Status:** accepted for November 2026 — sets the weekly output of [plans/content-media-foundation.md](../plans/content-media-foundation.md); overrides the roadmap's "a reel a week" (item 2) and sets the story pace [ADR 0052](0052-stories-four-pairs-a-week-for-the-first-month.md) left open after 2026-10-24 (item 4). The December review of these numbers is its own decision. — **the weekly pack is paused by [0081](0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md) (2026-12-10); the November targets closed unmet**
 - **Decided by:** owner + Claude Code
 - **Source:** the owner's answers in the session of 2026-11-04, after the status review of mandate item 1
 

@@ -10,16 +10,12 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): `react(set-state-in-effect)` ×3 in UsersAdmin.tsx — see `npm run lint`
 
-- **`admin-user-ops` and `admin-invite` are unusable on staging** — their `ALLOWED_ORIGINS`
-  lists `localhost:5173`, `levyam.com`, `www.levyam.com` but **not**
-  `https://staging.levyam.com`, so every call from the staging site returns
-  `origin_not_allowed` (probe-verified 2026-07-30 after deploying the function to the
-  staging project). That means invite / delete / deactivate / password / confirm-email can
-  only ever be tested against prod — exactly the flows least safe to test there. Pre-existing
-  (not introduced by the confirm-email work); found while deploying. Fix: add the staging
-  origin to both functions' allowlists and redeploy to both projects.
-
 ## Done (cont.)
+
+- **2026-12-10** — **`admin-user-ops` / `admin-invite` on staging** — the open bug said their
+  `ALLOWED_ORIGINS` missed `https://staging.levyam.com`. Fixed in code on 2026-08-12 (ff9578b; today
+  `supabase/functions/_shared/http.ts:18`); the line was never moved here. Found stale at the early
+  quarterly review; the deployed functions are re-checked on the next staging users test.
 
 - **2026-08-05** — **PROD privilege escalation: any signed-up user could make themselves
   owner.** `core.admin_assign_role()` is `SECURITY DEFINER` with no internal permission

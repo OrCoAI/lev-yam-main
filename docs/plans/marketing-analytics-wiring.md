@@ -258,4 +258,17 @@ its first paragraph.
 
 ## Outcome check
 
-*(appended on 2026-10-19: reports with real numbers vs target 3/3, verdict, what it changes)*
+**2026-12-10** (52 days after the check date) — **worked.**
+
+- **Primary:** 3 of 3 consecutive Sunday `Weekly review` issues carried real GA4 sessions +
+  `whatsapp_click` and GSC clicks + impressions, with no `n/a` on those lines, and nothing exported
+  by the owner: [#107](https://github.com/OrCoAI/lev-yam-main/issues/107) (GA4 09-27→10-03: 111
+  sessions, 21 clicks · GSC 23 clicks, 201 impressions),
+  [#130](https://github.com/OrCoAI/lev-yam-main/issues/130) (159 / 20 · 10 / 189),
+  [#143](https://github.com/OrCoAI/lev-yam-main/issues/143) (87 / 12 · 12 / 214). Target 3 of 3.
+  It kept running: #153 (W43) and every weekly and marketing report since.
+- **Secondary:** `whatsapp_click` non-zero in every window (21, 20, 12); the per-page breakdown
+  arrived from the first window, with 0 clicks unattributed to a page in #107, #130, #143.
+- **What it changes:** nothing to fix in the wiring. The numbers' home moved to the marketing
+  report (ADR 0073). Google Business numbers are still missing — a credentials gap
+  (`GBP_*` secrets not set), tracked in item 2, not in this plan.

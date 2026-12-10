@@ -321,3 +321,8 @@ rendering from `_template*.html`, or delete it; not a third path.
 
 ## Outcome check
 *(appended on 2026-10-25: metric value vs target, verdict, what it changes)*
+
+**2026-12-10 — open, by the owner's choice.** At the early review the draft verdict was *did not* (5 pairs live vs
+16 by 2026-10-24, none since 2026-10-06, about 0 sessions a week on `/stories/`). The owner chose to think the
+stories question through together before a verdict; it is decided inside the AI-search block
+([ADR 0081](../decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
