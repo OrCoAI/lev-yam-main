@@ -206,13 +206,14 @@ session. Items 1, 2 and 5 start without item 7 and gain GBP / Instagram / Facebo
 ## The 2027-01-01 quarterly review — deferred decisions
 
 *The authoritative list is [ADR 0045's re-check list](decisions/0045-observability-home-re-deferred-to-2027-01-review.md#the-2027-01-01-re-check-list)
-(extended by ADR 0065); `quarterly-prep` finds it by the ADR's Status line. Summarised here so
+(extended by ADRs 0065 and 0074); `quarterly-prep` finds it by the ADR's Status line. Summarised here so
 nothing deferred is invisible:*
 
 - **The observability home** — and everything parked on it: Operating-system Steps 4, 7, 8; the
   Dynatrace halves of 9, 10, 11 (reconciliation-as-monitor alert, log-attribute fix, traceparent
   linking, SRG + SDLC events, dashboards-as-code, the Dynatrace MCP entry); the **dead Dynatrace RUM
   tag** on the marketing site (404 since 2026-09-09 — [ADR 0038](decisions/0038-new-dedicated-dynatrace-environment.md))
+- **Arize AX tracing of Claude Code sessions** — keep it or drop it, with Arize's retention and data-processing terms read first ([ADR 0074](decisions/0074-claude-code-sessions-trace-to-arize-ax-prompts-cross-tool-content-does-not.md))
 - **`@simplewebauthn/server`** `^10.0.0` → latest — bump with a passkey re-test on staging, or defer again
 - **Credentials, one session:** regenerate `CLAUDE_CODE_OAUTH_TOKEN`, rotate `GOOGLE_SA_KEY`, delete
   the unused `ANTHROPIC_API_KEY` secret (expires 2027-01-31 anyway)

@@ -1,7 +1,7 @@
 # 0045 — The observability home is re-deferred to the 2027-01-01 quarterly review; the dated re-check list for that review
 
 - **Date:** 2026-09-22
-- **Status:** deferred — 2027-01-01 quarterly review — re-defers the open half of [0038](0038-new-dedicated-dynatrace-environment.md), carried in by [0041](0041-observability-home-deferred-to-first-quarterly-review.md); re-check list extended by [0065](0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md)
+- **Status:** deferred — 2027-01-01 quarterly review — re-defers the open half of [0038](0038-new-dedicated-dynatrace-environment.md), carried in by [0041](0041-observability-home-deferred-to-first-quarterly-review.md); re-check list extended by [0065](0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md) and [0074](0074-claude-code-sessions-trace-to-arize-ax-prompts-cross-tool-content-does-not.md)
 - **Decided by:** owner (first quarterly review, agenda item 3, [issue #62](https://github.com/OrCoAI/lev-yam-main/issues/62))
 - **Source:** issue #62 §8; owner's verdicts in session
 
@@ -54,6 +54,8 @@ The next review's evidence pack must carry these, and the agenda decides each:
    verdict. *(added 2026-10-07, 0065)*
 7. **Skill evals** — the first real run of every `.claude/skills/*/EVALS.md`, done before the review
    and its results in the evidence pack. *(added 2026-10-07, 0065)*
+8. **Arize AX tracing of Claude Code sessions** ([0074](0074-claude-code-sessions-trace-to-arize-ax-prompts-cross-tool-content-does-not.md)) —
+   review Arize's retention and data-processing terms; keep it or drop it. *(added 2026-11-06, 0074)*
 
 ## Consequences
 

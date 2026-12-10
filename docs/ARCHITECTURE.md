@@ -218,6 +218,12 @@ embeds the invitee's address. This is enforced by the wrapper (`supabase/functio
 not by call-site discipline: `report()` accepts a fixed type and `sanitize()` gates every value,
 including the span name. Adding a field is a decision, not a convenience.
 
+**Out of scope: the owner's own Claude Code sessions.** They trace to Arize AX from the owner's
+machine, through a separate vendor. These spans carry free text and are not platform spans, so the
+allow-list above does not govern them; what crosses and the limits on it are in
+[ADR 0074](decisions/0074-claude-code-sessions-trace-to-arize-ax-prompts-cross-tool-content-does-not.md).
+A span from the platform, a repo workflow or CI stays under the rule above.
+
 **Telemetry is additive and never load-bearing** (the general rule is §6, *Side systems*). With no `OTEL_*` secrets the SDK is never even
 imported and the functions behave exactly as before (invariant 7). A broken exporter degrades to
 "no telemetry", never to a failed request — but never *silently*: initialization and emit failures
