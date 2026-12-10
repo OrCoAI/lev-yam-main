@@ -50,25 +50,24 @@ is a later decision, not a launch requirement.
    working while their replacements are built. Cut-over only after parity is proven on real
    service days.
 
-## Where we are today (September 2026 — rewritten at the first quarterly review)
+## Where we are today (December 2026 — rewritten at the early quarterly review, [ADR 0078](decisions/0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md))
 
-- **Live, public:** the marketing site (levyam.com, HE/AR) with a `/stories/` answer-first
-  content section (template, bilingual hub, generated sitemap, `facts.txt` / `llms.txt`) —
-  Phase 0 of the organic-reach track. Conversion is measured by GA4 + Meta on the WhatsApp CTA.
-- **Live, platform `/app`:** one shell, Supabase auth + passkeys, role → module → action RBAC
-  enforced in Postgres, four modules — **Users** (invite, lifecycle, custom roles, break-glass),
-  **Finance** (entries, expected payments, categories-as-data, reconciliation, owner override,
-  transfers, audit log), **Quotes** (migrated; documents rendered from the DB), **POS** (migrated
-  and cut over 2026-07-15; `pos.html` is a redirect — menu-as-data, options, split payments,
-  kitchen pipeline, day lifecycle posting into finance). The events and money **spines** are in
-  the schema; the events module row is seeded but disabled.
-- **Live, machinery:** three tiers (local · `lev-yam-staging` · prod) with a grant audit on every
-  deploy; risk tiers, a decision log (46 ADRs), product skills, and the weekly / monthly /
-  quarterly automations — the company-of-one operating system ([ADR 0021](decisions/0021-operating-cadence-quarterly-gate.md)).
-- **Not live:** the observability home (deferred, [ADR 0045](decisions/0045-observability-home-re-deferred-to-2027-01-review.md));
-  bookings still live in WhatsApp; the community has no presence in the app; nothing on the
-  platform is public-facing yet.
-- **The quarter ahead (2026-Q4):** marketing — reach the world, measured first
-  ([ADR 0046](decisions/0046-q4-2026-mandate-marketing-quarter.md)).
+- **Live, public:** levyam.com (HE/AR) led by business events, with the business page at
+  `/business/` (2026-11-25); **יוזמות / مبادرات** at `/happening/` — the community's initiatives,
+  published from `/app/events`, and this quarter's strongest landing pages; five `/stories/` pairs;
+  `facts.txt` / `llms.txt`. Conversion is measured by GA4 + Meta on the WhatsApp CTA; Search Console
+  and a Sunday marketing report read the numbers every week.
+- **Live, platform `/app`:** one shell, Supabase auth + passkeys, role → module → action RBAC enforced
+  in Postgres, five modules — Users, Finance, Quotes, POS and יוזמות (staff publish initiatives).
+  Invariants held through the quarter (prod grant audit: 0 drift).
+- **Built, not yet working as intended:** the content system (Drive fence, media script, weekly pack)
+  and the Remotion video pipeline. They draft well; the posting step — the owner's hands — is where
+  pieces stop: 0 of 10 reels and 2 of 17 drafted pieces posted in November.
+- **Not live:** Google Business is not connected; no member of the community has an account, so the
+  Create circle is empty; bookings still live in WhatsApp; the Dynatrace observability home is retired
+  ([ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)).
+- **The months ahead (to 2027-02-28):** close the quarter, pay the debt, design the three community
+  tiers, rethink the stories, then take the owner's hands out of the posting loop and be visible and measured on every
+  network and in AI search ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
 
 The path from here to the dream is [ROADMAP.md](ROADMAP.md).

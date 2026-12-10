@@ -13,7 +13,7 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): `react(refs)` during render + one `unicorn` spread in usePosData.ts — see `npm run lint`
 
-## In progress — POS menu-as-data + kitchen reliability (kickoff 2026-07-28)
+## Done — POS menu-as-data + kitchen reliability (kickoff 2026-07-28, closed 2026-07-30)
 
 Owner-directed batch that **completes and expands PR D** of POS ops v2. Plan + locked
 decisions: [../plans/pos-menu-kitchen.md](../plans/pos-menu-kitchen.md). Six workstreams:
@@ -25,8 +25,9 @@ floor grid equal-height/responsive cards. Seed = the August 2026 printed menu.
 - ~~**PR 1** — kitchen realtime reliability + per-unit "done" + floor grid~~ **done
   2026-07-28** (branch `pos-menu-kitchen`; `49_pos_kitchen.sql`; full gate green,
   owner-tested). Close-out in the plan.
-- **PR 2** — menu-as-data + open-house retire + add-ons + first-class meals + kitchen
-  filters. *Gated on the owner's finalized August menu (olives add-on price, drinks list).*
+- ~~**PR 2** — menu-as-data + open-house retire + add-ons + first-class meals + kitchen
+  filters~~ **done 2026-07-30** (9a85450; the section was left marked *in progress* until the
+  2026-12-10 review).
 
 ### POS operations v2 (kickoff 2026-07-20) — status
 

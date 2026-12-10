@@ -18,6 +18,9 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 ## Open feature ideas
 
+- Copy the initiative photos into `_site/` at build time instead of serving them from Supabase Storage
+  (`js/happening-render.js`): egress is what breaks first at 5× traffic (architecture audit, 2026-12-10). Read the
+  usage page first — roadmap Phase 2b, step 1.
 - Make the photo upload's metadata strip explicit (`api.ts` resizes through a canvas, which drops
   EXIF only as a side effect); once `content/channels.json` exists, `check-content.mjs` asserts the
   upload's two size constants agree with the preset row (the app never reads `content/`, ADR 0069

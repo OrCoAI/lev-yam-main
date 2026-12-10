@@ -257,4 +257,19 @@ invariants 1, 2, 4, 6, 7 untouched; invariant 5 (both languages) carried into th
 
 ## Outcome check
 
-*(appended on the check date: metric value vs target, verdict, what it changes)*
+**2026-12-10** (30 days after the check date) — **did not.**
+
+- **Reels published from a `new-video` brief (primary): 0 vs 4** in the four weeks after ship
+  (2026-10-06 → 11-10). The publish log above is empty; the marketing reports' reel line reads 0
+  through W49 (#214). Reels were *built* (weekend, team-day, moments, strategy-day, group-visit)
+  but none was posted: each waits on one or more of consent, an Arabic native-reader sign-off, a
+  render, and the `video/GUIDELINES.md` §7 "one ask" amendment.
+- **Weekly refresh (process): met.** A run every Monday from 10-12 produced a PR (W42 #131, W43
+  #144, W44 #154, W45 #167 …), 0 auto-merged — but from W45 on the PRs stacked unmerged (six, #167–#215, folded into
+  one PR, #220, on 2026-12-10).
+- **Social-referred (secondary):** met — `ig / social` 1 `whatsapp_click` in GA4 11-01→11-07 (#176)
+  and Organic Social 11 sessions 11-08→11-14 (#186).
+- **What it changes:** the pipeline makes reels; the steps after the build (sign-off, consent,
+  render, posting) are where they stop. That is the same bottleneck the item-1 queue-jumper names
+  (#208). The refresh job outpaced the owner's merges; it now keeps one rolling PR
+  ([ADR 0080](../decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)).

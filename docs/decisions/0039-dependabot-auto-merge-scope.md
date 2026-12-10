@@ -1,7 +1,7 @@
 # 0039 — Dependabot auto-merge covers npm minor/patch only; majors and GitHub-Actions bumps keep a human
 
 - **Date:** 2026-09-21
-- **Status:** accepted — refines 0015 (risk tiers), applies 0036 (the leash class)
+- **Status:** accepted — refines 0015 (risk tiers), applies 0036 (the leash class) — **amended by [0085](0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md) (2026-12-10): GitHub-Actions minor/patch bumps auto-merge after seven days, once the workflow change lands**
 - **Decided by:** Claude Code (Step 6 implementation), under ADR 0015's Tier-C rule
 - **Source:** work order G4.5; `.github/workflows/dependabot-auto-merge.yml`
 

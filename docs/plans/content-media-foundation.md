@@ -546,4 +546,19 @@ Non-blocking:
 *(appended when done — CLAUDE.md "Roadmap item close-out")*
 
 ## Outcome check
-*(appended on the check date: metric value vs target, verdict, what it changes)*
+**2026-12-10** (14 days after the check date) — **did not.**
+
+- **Weeks with a pack posted on every live channel (primary): 0 of 4 vs target 3 of 4.** The
+  Content freshness line of the 2026-11-29 report
+  ([#206](https://github.com/OrCoAI/lev-yam-main/issues/206)): W44 ✗ · W45 ✗ · W46 ✗ · W47 ✗.
+  Days since the last post on 2026-12-06 (#214): `ig` 32 · `fb` 32 · `gbp` never · `wa` never.
+  17 pieces drafted, 2 marked posted, 15 unmarked for over a week, 1 expired unposted.
+- **Secondary:** photos published ≥ 3/week — met (17 in November ≈ 4/week; #206). `check-content.mjs`
+  green on `main` — green on every merged PR (CI runs on PRs). Minutes per Sunday session — not read
+  (the sort notes live in the Drive fence).
+- **Why — the plan's own rule:** this is not "cannot tell". Posts were marked (2 of 17), so the
+  marking step works; the pieces themselves were not posted. The monthly review of 2026-12-02 raised
+  it as a queue-jumper (#208): the drafting outruns the owner's posting step.
+- **What it changes:** item 1's bet — "the tooling drafts, the owner spends 20–30 min a week, content
+  goes out" — did not hold. The fix is in the posting step, not more drafting: it goes to the
+  alignment session (item 1b's auto-publishing, a smaller weekly volume, or help with posting).

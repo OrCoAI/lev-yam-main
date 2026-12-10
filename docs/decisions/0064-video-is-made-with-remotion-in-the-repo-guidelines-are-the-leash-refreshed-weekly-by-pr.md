@@ -1,7 +1,7 @@
 # 0064 — Video is made with Remotion inside the repo; its guidelines are an agent instruction file, refreshed weekly by a research job that opens a PR the owner merges
 
 - **Date:** 2026-10-06
-- **Status:** accepted
+- **Status:** accepted — **amended by [0080](0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) (2026-12-10): the refresh keeps one rolling PR**
 - **Decided by:** owner (kickoff alignment, 2026-10-06) + Claude Code
 - **Source:** the owner's request "We are going to start using Remotion inside our project" with a
   research document (2026-10-06); the eight alignment answers recorded in
