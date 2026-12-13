@@ -168,7 +168,7 @@ time every week, and no empty week.*
 | 2027-02-22 → 02-26 | 7 The 2027 milestones session |
 
 - [ ] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
-      five actions: [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*
+      actions (four left; action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*
   - [x] Merge this review's docs PR (#221) — merged 2026-12-10
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b

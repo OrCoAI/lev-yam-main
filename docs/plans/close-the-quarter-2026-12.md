@@ -57,7 +57,9 @@ scripts; E and F are docs-only.
 - **Cause (found 2026-12-13):** GitHub blocks `pull_request_target` by default in public repos from 2026-12-02; the
   fix moves the workflow to `pull_request` (ADR 0039's amendment).
 - **Mind:** `pull_request` runs the file from the PR's head, so the fix PR's own run proves the `skipped` half; the
-  `success` half needs the next dependabot npm minor/patch PR. The file's header says why it has no checkout — keep it.
+  `success` half needs the next dependabot npm minor/patch PR. The fix PR also starts `main`'s old
+  `pull_request_target` copy, which still ends `startup_failure` — expected until the merge. The file's header says
+  why it has no checkout — keep it.
 - **Done when:** a run on a human PR ends `skipped` again and a run on a dependabot npm minor/patch PR ends `success`
   with auto-merge queued. ADR 0085's change to this same file waits for this (step 1).
 

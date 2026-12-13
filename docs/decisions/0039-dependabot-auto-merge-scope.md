@@ -49,8 +49,10 @@ every run ended `startup_failure` from 2026-12-03. The sentence above no longer 
 runs from the PR's head. What keeps the write token safe instead: a fork PR's token stays read-only
 whatever the file asks; a same-repo branch's author already has write; and the job runs only on
 Dependabot's `npm_and_yarn` branches, which never touch workflows, so no PR runs a moved action pin
-with the token. ADR 0085's github-actions auto-merge will need the metadata read and the merge split
-into a read-only job and a write job for that reason.
+with the token. ADR 0085's github-actions auto-merge cannot simply widen that branch test: on a bump
+of `dependabot/fetch-metadata` itself, the moved pin would run and its own output would decide the
+merge, even from a read-only job. That design has to read the update type without the action, or
+leave the action's own bumps to the owner.
 
 Repository setting: **allow auto-merge** was enabled (it was off, so `gh pr merge --auto` would
 have failed). `main` stays branch-protected, so an auto-merge still waits for `build` and `tier`;
