@@ -182,9 +182,9 @@ time every week, and no empty week.*
         five more on 12-22), and the report's "drafted, never marked posted" line, which counts every record (17, where
         15 are unposted). The Sunday report then stops flagging what the owner paused
   - [ ] **Dependabot auto-merge is broken:** `dependabot-auto-merge.yml` has ended `startup_failure` on every run since
-        2026-12-03 (17 runs, human PRs included). The file is unchanged since 2026-10-06, the Actions policy allows all
-        actions and the pinned action resolves, so the cause is unknown — the run page is the next read. Tier A. Until
-        it is fixed, npm minor/patch bumps are merged by hand (as #219 was)
+        2026-12-03 (17 runs, human PRs included). Cause (2026-12-13): GitHub blocks `pull_request_target` by default
+        in public repos from 2026-12-02; the fix moves it to `pull_request` (plan task B). Tier A. Until it is merged,
+        npm minor/patch bumps are merged by hand (as #219 was)
   - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
         [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
         itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps

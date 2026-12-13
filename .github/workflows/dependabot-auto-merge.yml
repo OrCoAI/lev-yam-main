@@ -21,12 +21,17 @@ name: dependabot auto-merge
 # Auto-merge only QUEUES the merge; GitHub still waits for `build` and `tier`.
 # It changes when the merge happens, not what is allowed to merge.
 #
-# `pull_request_target` runs the base-ref version of this file with a read-write
-# token. That is safe here for one reason only: there is no `actions/checkout`
-# and no PR-authored code runs. Do not add one.
+# EVENT: `pull_request` (GitHub blocks `pull_request_target` by default in public
+# repos; ADR 0039's 2026-12-13 amendment). On a Dependabot PR the `permissions:` block
+# grants the write scopes; a fork PR's token stays read-only whatever this file asks.
+# This file runs from the PR's HEAD, so a PR that edits it runs its own edit. That is
+# why the job also requires an npm branch: a github-actions bump is the one Dependabot
+# PR that can move the pin below, and it must not run a new action with a write token.
+# No `actions/checkout`. Do not add one.
 
 on:
-  pull_request_target:
+  pull_request:
+    branches: [main]
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -38,7 +43,9 @@ jobs:
     # The PR's AUTHOR, not the event actor: `github.actor` is whoever triggered
     # this run, so a human reopening a stale dependabot PR would skip the job.
     # Matches how scripts/check-tier.mjs identifies dependabot.
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/npm_and_yarn/')
     runs-on: ubuntu-latest
     steps:
       - name: Fetch dependabot metadata

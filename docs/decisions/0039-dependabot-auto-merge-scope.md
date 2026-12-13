@@ -1,7 +1,7 @@
 # 0039 — Dependabot auto-merge covers npm minor/patch only; majors and GitHub-Actions bumps keep a human
 
 - **Date:** 2026-09-21
-- **Status:** accepted — refines 0015 (risk tiers), applies 0036 (the leash class) — **amended by [0085](0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md) (2026-12-10): GitHub-Actions minor/patch bumps auto-merge after seven days, once the workflow change lands**
+- **Status:** accepted — refines 0015 (risk tiers), applies 0036 (the leash class) — **amended by [0085](0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md) (2026-12-10): GitHub-Actions minor/patch bumps auto-merge after seven days, once the workflow change lands** — **amended 2026-12-13: the workflow's event is `pull_request`** (see the note under Decision)
 - **Decided by:** Claude Code (Step 6 implementation), under ADR 0015's Tier-C rule
 - **Source:** work order G4.5; `.github/workflows/dependabot-auto-merge.yml`
 
@@ -42,6 +42,15 @@ The job is gated on `github.event.pull_request.user.login` (the PR's author) rat
 `github.actor` (the event's actor), so a human reopening a stale dependabot PR still gets it
 queued. It runs under `pull_request_target` with no `actions/checkout` and no PR-authored code —
 that is what makes an elevated token safe there.
+
+*Amended 2026-12-13:* the event is now `pull_request`, because GitHub blocks `pull_request_target`
+by default in public repos from 2026-12-02 ([changelog](https://blog.github.com/changelog/2026-12-02-github-actions-will-block-pull-request-target-by-default-in-affected-public-repo/));
+every run ended `startup_failure` from 2026-12-03. The sentence above no longer holds: the file now
+runs from the PR's head. What keeps the write token safe instead: a fork PR's token stays read-only
+whatever the file asks; a same-repo branch's author already has write; and the job runs only on
+Dependabot's `npm_and_yarn` branches, which never touch workflows, so no PR runs a moved action pin
+with the token. ADR 0085's github-actions auto-merge will need the metadata read and the merge split
+into a read-only job and a write job for that reason.
 
 Repository setting: **allow auto-merge** was enabled (it was off, so `gh pr merge --auto` would
 have failed). `main` stays branch-protected, so an auto-merge still waits for `build` and `tier`;
