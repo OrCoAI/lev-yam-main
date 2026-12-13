@@ -13,7 +13,7 @@ Sunday report of 2026-12-20 flags nothing the owner paused.
 
 | # | Action | Where | Needed by |
 |---|---|---|---|
-| 1 | **Read the error of the failed auto-merge run** and bring it to the session that fixes it. The API shows no cause; the run page does | [run 48607938020](https://github.com/OrCoAI/lev-yam-main/actions/runs/48607938020) | before task B |
+| 1 | ~~Read the error of the failed auto-merge run~~ — not needed: the cause was found 2026-12-13 (task B) | — | — |
 | 2 | **Turn on Dependabot alerts** | GitHub → the repo → Settings → Advanced Security → Dependabot alerts → Enable | 12-16 |
 | 3 | **File the Google Business Profile API access request** — a dedicated Google account added to the profile as Manager, a Cloud project, the request from that account | the owner's setup, item 3, under "Delivery" in [marketing-weekly-report.md](marketing-weekly-report.md) | 12-16 (step 5 needs the approval on 2027-01-24, and Google's wait is unknown) |
 | 4 | **Have the quotes session rebase PR #222 onto `main`** and retarget it to `main` | that session | 12-16 |
@@ -54,10 +54,12 @@ scripts; E and F are docs-only.
 - **Ruled out:** the file (unchanged since 2026-10-06, commit `b5dfef6`; the last good run was 2026-11-26 and nothing
   reached `main` in between); the repo's Actions policy (`allowed_actions: all`, SHA pinning not required); the pinned
   `dependabot/fetch-metadata` commit (it resolves, v3.1.0). `gh run view` returns no jobs and no annotations.
-- **Next read:** the run page's own message (the owner's action 1), then GitHub's changelog for `pull_request_target`
-  and workflow `permissions` around 2026-11-26 → 12-03.
-- **Mind:** `pull_request_target` runs the file from the base branch, so a fix is proven only after it merges, on the
-  next PR that opens. The file's header says why it has no checkout — keep it that way.
+- **Cause (found 2026-12-13):** GitHub blocks `pull_request_target` by default in public repos from 2026-12-02; the
+  fix moves the workflow to `pull_request` (ADR 0039's amendment).
+- **Mind:** `pull_request` runs the file from the PR's head, so the fix PR's own run proves the `skipped` half; the
+  `success` half needs the next dependabot npm minor/patch PR. The fix PR also starts `main`'s old
+  `pull_request_target` copy, which still ends `startup_failure` — expected until the merge. The file's header says
+  why it has no checkout — keep it.
 - **Done when:** a run on a human PR ends `skipped` again and a run on a dependabot npm minor/patch PR ends `success`
   with auto-merge queued. ADR 0085's change to this same file waits for this (step 1).
 
