@@ -146,7 +146,7 @@ record: [plans/quarterly-review-2026-12-early.md](plans/quarterly-review-2026-12
 every step carries its own dates, the steps overlap, and each ships a first version. "Finished" means live and closed
 out; the outcome checks of steps 2b, 4, 5, 6, 8 and 9 fall in March. **The number is the rank:** when two steps need
 the owner in the same week the lower number goes first, and the mandate goes before the parallel tracks — quotes
-(PR #222), which waits for March apart from its kickoff documents, and the roadmap board
+(building since 2026-12-17, [ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)), and the roadmap board
 ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). Steps 2, 2b, 3,
 4, 5, 6, 8 and 9 are each their own initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
 spec per session: overlapping steps run in separate sessions. The weekly content pack is **paused** until step 4 is
@@ -385,7 +385,7 @@ time every week, and no empty week.*
       removed from this file on 2026-12-10,
       [ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)). It
       decides where the unpicked candidates and the internal bookings half (reservations and a staff calendar on the
-      events spine) go, where the quotes track runs from March, and what becomes of anything in this block that is not
+      events spine) go, what the quotes track's state means for the year, and what becomes of anything in this block that is not
       finished. It also places what the block's review found without a home: the Futura licence decision; the site's
       proof section and one URL per language (out of scope in
       `plans/site-redesign-business-first.md`); the pre-drafting routine and the
@@ -407,7 +407,7 @@ time every week, and no empty week.*
 
 *Runs beside the mandate and takes no rank in it
 ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). The quotes
-track (PR #222) is the other lane; its section arrives with that PR. This file stays the single tracker: the board reads it and never
+track is the other lane; its section is below. This file stays the single tracker: the board reads it and never
 writes it, so a change is made here and the board follows at its next snapshot.*
 
 - [ ] **The roadmap board** — a private claude.ai page that shows the current block, its steps and dates, the
@@ -415,6 +415,27 @@ writes it, so a change is made here and the board follows at its next snapshot.*
       night-shift issues on one screen; read-only, refreshed by a snapshot a session pushes (started 2026-12-17).
       Its generator reads `origin/main` and GitHub only — public data, nothing from the Drive fence. Edits from the
       page and an admin module in `/app` wait in `docs/ideas.md` for the January monthly batch
+
+## Quotes — the shared quote *(parallel track; owner, 2026-12-10)*
+
+*Runs beside the mandate above and takes no rank in it
+([ADR 0082](decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)).
+One initiative through `feature-spec`; its first customer-link PR is re-checked against step 2's
+tiers design before it is built. **Building since 2026-12-17**
+([ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)): the mandate's
+deadline does not move, and in a week both need the owner the mandate step goes first.*
+
+- [ ] **The shared quote** — the quote becomes a working document shared with the customer by a private
+      link: built from three verticals (מקום / אוכל / תוכן), commented on by the customer, approved by both
+      sides, then turned into a contract generated from it and signed on the link; the calendar is the
+      module's home; every approved quote carries its expenses per vertical in the finance books and shows
+      its profit. Outcome: *deals closed through the link*.
+      [plans/quotes-shared-document.md](plans/quotes-shared-document.md) — kickoff 2026-12-10
+      (ADRs 0082–0084); **Gate 1 approved 2026-12-10**; both design mocks approved 2026-12-17, which added
+      the next step on every quote and the two recorded payments
+      ([ADR 0091](decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md))
+  - [ ] PR 1 — the customer page at `/quote/` with made-up data
+  - [ ] PRs 2–11 — per the plan's build sequence
 
 ## Parked until a trigger *(deferred)*
 
