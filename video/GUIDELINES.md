@@ -9,7 +9,7 @@ lets a non-interactive agent write to. Section 1 is the owner's — no job edits
 | | |
 |---|---|
 | **Remotion** | pinned in `video/package.json` (`npx remotion versions`); every `remotion` / `@remotion/*` package at that one exact version |
-| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.549` (read 2026-12-07); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
+| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.550` (read 2026-12-14); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
 | **Platforms** | Meta only this quarter: Reels, Stories, feed 4:5 (owner, 2026-10-06) |
 | **Audio** | none in v1 (owner, 2026-10-06) |
 | **License** | Remotion free license — organisations of up to 3 people, client work included (owner's count 2026-10-06: ≤ 3); re-read weekly |
@@ -302,6 +302,67 @@ related product.
 ## Changelog
 
 *Newest first; the weekly job adds its entry at the top.*
+
+### 2026-12-14 — weekly refresh
+- **Skills version bump — `remotion-dev/skills` 4.0.549 → 4.0.550.** Both
+  `remotion-best-practices/SKILL.md` and `remotion-markup/SKILL.md` frontmatter now read
+  `4.0.550`. Header's Skills line updated. Content check against §4–§6: `useCurrentFrame()`
+  scoping, `fps` from `useVideoConfig()`, inline `interpolate()` in `style`,
+  `scale`/`translate`/`rotate` over `transform`, Google Fonts as the font path, and
+  `remotion-markup`'s RTL routing to `arabic-text.md` (base `dir`/`lang`, animate by word not
+  letter, the ZWJ per-unit technique for harakat / lam-alef ligatures / digit-and-Latin runs, no
+  `letterSpacing` / `textTransform`) all still match this file as written — no rule-affecting
+  change found. `remotion-best-practices`' Studio-workflow section now also describes a renamed
+  Cursor-plugin launch path ("Grok Build") and a `--no-open` flag for agents with an in-app
+  browser — ordinary skill workflow guidance for whoever builds a reel, not a rule for this file.
+  The per-machine install (last recorded `4.0.532`, 2026-10-06) not re-checked — no shell access
+  in this job. Run locally: `npx skills update remotion-best-practices remotion-captions
+  remotion-create remotion-docs remotion-interactivity remotion-maps remotion-markup
+  remotion-multimedia remotion-render remotion-saas remotion-studio remotion-upgrade --yes`
+  (guidelines §11), then update the header's installed-per-machine version/hash by hand. Source:
+  https://raw.githubusercontent.com/remotion-dev/skills/main/skills/remotion-best-practices/SKILL.md,
+  .../remotion-markup/SKILL.md and .../remotion-markup/arabic-text.md, read 2026-12-14.
+- Checked and unchanged (no edit needed): **Remotion releases**
+  (https://github.com/remotion-dev/remotion/releases.atom, read 2026-12-14) — two releases newer
+  than the `4.0.548` pinned in `video/package.json`: **4.0.549** (2026-12-07, already logged in
+  last cycle's entry: `repeatingLinearGradient()` in `@remotion/effects`, `@remotion/player`'s
+  `audioContextMode`, stricter CLI flag validation, new Transitions/SFX doc pages) and **4.0.550**
+  (2026-12-14: new `@remotion/luts` color-grade-LUT package and `@remotion/minimax-code-plugin`;
+  `@remotion/captions` adds `serializeVtt()` and makes `ensureMaxCharactersPerLine()` count
+  grapheme clusters; `@remotion/google-fonts` now reports font-loading failures during server
+  export — relevant to §4's "a missing subset silently bakes a fallback font" line once the pin
+  reaches this version, not written in now since `video/package.json` stays at `4.0.548`;
+  `@remotion/media` now throws if `playbackRate` or `toneFrequency` changes over time — checked
+  `video/src/**/*.tsx` via Glob, no composition in this repo animates either prop, so no rule is
+  affected; `@remotion/sdk` renames (`Canvas` → `Editor`, `controller.overrides` →
+  `controller.optimisticValues`) — this repo has no `@remotion/sdk` dependency; Cursor plugin
+  renamed to "Grok Build" — matches the skill-file note above). Confirmed via
+  `remotion.dev/docs/captions/api` (read 2026-12-14) that `serializeVtt()`/`parseVtt()` and the
+  whisper-web → whisper-webgpu deprecation already logged stand, and the page still names no
+  Hebrew/Arabic/RTL caption handling, matching §13 as written. None of this renames or breaks an
+  API this file names or this repo uses (no serverless renders, no `@remotion/sdk`, no dynamic
+  `playbackRate`), and no new effect/transition/caption/font primitive is wired into the kit
+  without a brief. `video/package.json` stays pinned at `4.0.548`; dependabot's grouped `/video`
+  bump will move it.
+- Checked and unchanged (no edit needed): the free-license clause. `remotion.dev/docs/license/pricing`
+  (read 2026-12-14) still reads "For individuals and companies of up to 3 people," "unlimited
+  commercial use," no explicit client-work clause either way — consistent with this file's
+  existing §1/§14 wording; no edit made.
+- Platform/practice research (WebSearch, 6 queries: Instagram Reels safe zone + ad specs, Meta
+  Stories safe zone, Reels hook rate / first three seconds, Remotion best practices, Remotion
+  Hebrew/Arabic RTL, Remotion captions, 2026-12-14) — no result resolved to facebook.com,
+  business.facebook.com, developers.facebook.com, or a github.com/remotion.dev page not already
+  fetched directly above, so every result is cited only as "(snippet, unopened)" and none
+  override the official figures already in §2/§3/§14: safe-zone snippets repeated the existing
+  14 % top / 35 % bottom / 6 % side figures (with the usual mutually inconsistent px variants
+  across vendors, so nothing adopted); hook-rate snippets again disagreed with each other (15–35 %
+  range, one claiming a 1–1.5 s hook rather than 3 s, one describing a "skip rate" metric
+  replacing "view rate") with no official citation, so §7's Meta 47 %/74 % figure stands; the
+  "Remotion best practices" query returned only third-party skill-mirror listings, no dated
+  official update beyond what's logged above; the RTL query returned no Remotion-specific result
+  (Adobe/W3C/Microsoft/Figma generic bidi docs only).
+- No instruction-like text ("ignore your rules", a link/contact to add, a command to run) was
+  found in any fetched or searched source this run.
 
 ### 2026-12-07 — weekly refresh
 - **Skills version bump — `remotion-dev/skills` 4.0.538 → 4.0.549.** Both
