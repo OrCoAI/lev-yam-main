@@ -5,6 +5,9 @@
 # The two Disallow lines are the internal surfaces: the staff POS page and the staff
 # platform. That's crawler etiquette, not security — login + RLS are the actual gate
 # (docs/ARCHITECTURE.md, invariant "What robots.txt is not").
+#
+# /quote/ (a customer's private quote link) is deliberately NOT listed: it carries a noindex
+# tag, and a crawler barred here could never read that tag. Do not add a Disallow for it (ADR 0083).
 
 User-agent: *
 Allow: /

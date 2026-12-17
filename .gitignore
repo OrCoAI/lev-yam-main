@@ -23,6 +23,7 @@
 # Platform build (app-src/) — Node deps, build output, and local env
 node_modules/
 app-src/dist/
+app-src/dist-quote/
 .env
 .env.local
 .env.*.local

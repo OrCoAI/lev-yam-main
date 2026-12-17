@@ -1,0 +1,125 @@
+// Shapes of the customer's page of a shared quote (plan: docs/plans/quotes-shared-document.md).
+// Whatever loads a quote fills these shapes; the made-up one in demo.ts is one such source.
+
+export type Lang = 'he' | 'ar'
+
+/** The page's five states. `deposit` = the deposit was received, the balance is left (ADR 0091). */
+export type View = 'quote' | 'contract' | 'signed' | 'deposit' | 'expired'
+
+/** Inside a contract view the customer can flip between the contract and its appendix (the quote). */
+export type Sub = 'contract' | 'quote'
+
+type VerticalKey = 'venue' | 'food' | 'content'
+
+export interface QuoteLine {
+  id: string
+  name: string
+  desc: string
+  qty: number
+  price: number
+}
+
+export interface QuoteVertical {
+  key: VerticalKey
+  he: string
+  ar: string
+  lines: QuoteLine[]
+}
+
+interface Clause {
+  id: string
+  t: string
+  p: string
+}
+
+export interface Quote {
+  number: string
+  version: number
+  issued: string
+  updated: string
+  validUntil: string
+  customer: string
+  contact: string
+  type: string
+  /** ISO date, yyyy-mm-dd */
+  date: string
+  hoursFrom: string
+  hoursTo: string
+  guests: number
+  /** what changed in this version, in the document's language; shown on the open quote */
+  changeNote?: string
+  /** VAT rate as a fraction (0.18); 0 = no VAT */
+  vat: number
+  discountPct: number
+  depositPct: number
+  depositDue: string
+  verticals: QuoteVertical[]
+  terms: string
+  cancel: string
+  clauses: Clause[]
+}
+
+/** The six event details a customer can ask to change. */
+export type FactKey = 'customer' | 'contact' | 'type' | 'date' | 'hours' | 'guests'
+
+export interface ChangeRequest {
+  a: string
+  /** second value, used by `hours` only */
+  b: string
+}
+
+export interface Message {
+  /** the order messages were written in, across all threads */
+  seq: number
+  who: 'you' | 'us'
+  name?: string
+  text: string
+  isNew?: boolean
+}
+
+export interface SignedInfo {
+  name: string
+  d: string
+  t: string
+}
+
+/** One line of a drawn signature, kept so it can be redrawn at any size. */
+export interface Stroke {
+  /** width ÷ height of the pad when the stroke was drawn */
+  aspect: number
+  /** x, y, x, y… as fractions (0–1) of that pad's width and height */
+  pts: number[]
+}
+
+export interface SignDraft {
+  name: string
+  id: string
+  read: boolean
+}
+
+/** The sections that fold once the contract is signed (Fold.tsx). */
+export type FoldKey = 'signed' | 'keyFacts' | 'clauses' | 'appendix' | 'talk'
+
+export interface LinkState {
+  view: View
+  sub: Sub
+  /** id of the open thread: a line, a clause or 'general' */
+  open: string | null
+  approving: boolean
+  custName: string
+  editing: FactKey | null
+  /** ids of the contract clauses the reader unfolded */
+  shown: string[]
+  /** the sections the reader opened in a signed view; every other one is folded there */
+  unfolded: FoldKey[]
+  changed: boolean
+  requests: Partial<Record<FactKey, ChangeRequest>>
+  signed: SignedInfo | null
+  /** the drawn signature as a data URL, in memory only */
+  sigData: string
+  /** the same signature as strokes: what the pad edits and the signed view draws */
+  sigStrokes: Stroke[]
+  sg: SignDraft
+  threads: Record<string, Message[]>
+  quote: Quote
+}
