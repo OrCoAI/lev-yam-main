@@ -17,7 +17,7 @@ Sunday report of 2026-12-20 flags nothing the owner paused.
 | 2 | ~~Turn on Dependabot alerts~~ — done 2026-12-17 (through the API, the owner's instruction) | GitHub → the repo → Settings → Advanced Security → Dependabot alerts → Enable | 12-16 |
 | 3 | ~~File the Google Business Profile API access request~~ — moved to step 5 on 2026-12-17 ([ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)): a dedicated Google account added to the profile as Manager, a Cloud project, the request from that account | the owner's setup, item 3, under "Delivery" in [marketing-weekly-report.md](marketing-weekly-report.md) | 12-16 (step 5 needs the approval on 2027-01-24, and Google's wait is unknown) |
 | 4 | ~~Have the quotes session rebase PR #222 onto `main`~~ — moved to the quotes parallel track on 2026-12-17 ([ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)) | that session | 12-16 |
-| 5 | Localhost confirmation and staging sign-off for tasks A, B and C (Tier A) | each session gives the commands | as each task reaches its gate |
+| 5 | ~~Localhost confirmation and staging sign-off for tasks A, B and C (Tier A)~~ — done 2026-12-17: A and C deployed to staging and merged after it; B has no staging surface (close-out below) | each session gives the commands | as each task reaches its gate |
 
 For PR #222's rebase: its base branch `q1-2027-early-review` is already merged; its text says "blocks 0–8" and "block
 2" where `main` says steps 0–9 and step 2; ADRs 0085–0087 are on `main` beside its 0082–0084, so both sets of index
@@ -146,6 +146,73 @@ Sunday 2026-12-13 is the first run of the weekly review and the marketing report
 (#217, merged two days ahead of ADR 0085's seven). No manual test run has been made since the bump. The scheduler is
 running hours late, so look on Monday morning: two issues, `Weekly review 2026-W50` and `Marketing report 2026-W50`.
 A missing one is read in the Actions tab first, and in the existing issue's comments.
+
+## Close-out
+
+**2026-12-17** — closed one day after its window (2026-12-10 → 12-16). Step 0 is not an initiative, so it has no
+Outcome metric and no outcome check.
+
+**Done when, read on the day:**
+- **Every box under step 0 is ticked** — yes, once its last two lines moved out
+  ([ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)).
+- **Item 1 is ticked in the closed Q4 block** — yes (#238).
+- **The Sunday report of 2026-12-20 flags nothing the owner paused** — not readable before 12-20. The owner ticked
+  the step on 2026-12-17 and moved this check to step 1 as a line to watch (ADR 0089).
+
+**What shipped:**
+- **The review's own PRs** — the early quarterly review's docs (#221) and the video guidelines W45–W50 (#220), both
+  2026-12-10.
+- **Work that lived only on the owner's machine is on GitHub** (2026-12-10): `social-publishing-draft`,
+  `adr-arize-ax-data-flow` and `video-group-visit`.
+- **A, prices out of the public repo** (#236, 2026-12-17) — the quotes defaults, the contract's fee defaults and the
+  dev fixtures. It went through staging.
+- **B, Dependabot auto-merge fixed** (#227, 2026-12-13) — the workflow now runs on `pull_request`. Both halves are
+  proven: a human PR's run ends `skipped`, and the dependabot npm PR #233 ended `success` with auto-merge queued,
+  then merged by itself on 2026-12-17.
+- **C, the lint warnings paid down** (#237, 2026-12-17) — from 30 to 22 with the bump applied, and the cap lowered to
+  22. It went through staging. #218's successor (#233) is merged.
+- **D, the pause made complete** (#235, 2026-12-17) — one `paused` block and the `retired:` state.
+- **E, item 1's close-out** (#238, 2026-12-17) — outcome **did not**.
+- **F, 1a's outcome check** (#238, 2026-12-17) — **did not**. `lev-yam-b2b` is archived.
+- **The owner's actions** — action 2 done: Dependabot security alerts were turned on 2026-12-17. Action 5 done: A and
+  C deployed to staging (the `deploy-staging.yml` run of 2026-12-17 11:16 UTC) and merged after it. Neither PR
+  records the sign-off in writing.
+- **The thing to watch** — the first runs on `claude-code-action` 1.0.296 produced both issues, `Weekly review
+  2026-W50` (#228) and `Marketing report 2026-W50` (#229), on 2026-12-14. Nothing to fix.
+- **The ticks and the moves** — #239 and #240.
+
+**Schema and permission changes:** none. No PR of this step touched `supabase/`, and nothing was applied to staging
+or prod by hand.
+
+**Decided on the way:**
+- [ADR 0039](../decisions/0039-dependabot-auto-merge-scope.md) amended (#227) — the workflow runs on `pull_request`.
+- [ADR 0069](../decisions/0069-every-published-piece-is-built-from-ids-and-recorded-content-records-additive-never-load-bearing.md)
+  amended (2026-12-17) — the `retired:` state.
+- [ADR 0080](../decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)'s
+  ratchet — lowered to 22. That needs no new ADR, because the cap only goes down.
+- [ADR 0088](../decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md) — the POS menu prices are exempt
+  from the no-prices rule.
+- [ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md) — the two last lines move out, the roadmap board runs as a parallel track, and the
+  2026-12-20 report check moves to step 1.
+
+**Left out, and where each one went:**
+- **The Google Business Profile API access request** → step 5, which needs the approval on 2027-01-24.
+- **#222's rebase and merge** → the quotes parallel track, in its own session.
+- **The POS exemption in CLAUDE.md's wording** → step 1 (Tier A, the leash).
+- **The 2026-12-20 report check** → step 1, as a line to watch.
+- **The stories' 90-day fact re-check** → step 3, left there on purpose by task D.
+- **The old prices in git history** → not rewritten (task A).
+
+**Alignment:**
+- **VISION** — housekeeping with no new surface. It serves the operating system the vision leans on: a clean board,
+  so the owner's time goes to the mandate's steps. Taking the prices out keeps the offer "inquiry by WhatsApp only".
+  No drift.
+- **ARCHITECTURE** — the invariants hold:
+  - permissions and schema are untouched;
+  - `docs/ROADMAP.md` stays the one tracker (the board reads it and never writes it, ADR 0089);
+  - the lint ratchet only went down.
+  The repo's no-prices rule (CLAUDE.md) is narrowed by ADR 0088, which is recorded, and its wording is due in step 1.
+  No conflict to raise.
 
 ## Where this came from
 

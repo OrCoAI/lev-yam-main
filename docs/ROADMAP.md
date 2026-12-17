@@ -169,12 +169,12 @@ time every week, and no empty week.*
 | 2027-02-08 → 02-27 | 8 Venue rental · 9 Google Ads (paid path proven by 02-20) |
 | 2027-02-22 → 02-26 | 7 The 2027 milestones session |
 
-- [ ] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
+- [x] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
       actions (action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*.
-      **Every line done (2026-12-17):** its last two moved out — the Google Business Profile request to step 5, which
-      needs it, and #222 to the quotes parallel track
-      ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)); the step is
-      ticked at the run sheet's close-out
+      **Closed 2026-12-17** — [the close-out](plans/close-the-quarter-2026-12.md#close-out). Its last two lines moved
+      out (the Google Business Profile request to step 5, #222 to the quotes parallel track), and the 12-20 report
+      check is a step 1 line to watch
+      ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md))
   - [x] Merge this review's docs PR (#221) — merged 2026-12-10
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
@@ -274,6 +274,10 @@ time every week, and no empty week.*
         day counted twice, `claude.yml` starting on a bot PR whose body says "@claude"); the two events follow-ups
         (`friendlyError`'s raw text; `events.tasks` readable with `events.view` alone) moved into
         [modules/events.md](modules/events.md); the `users-hardening` verdict dated
+  - [ ] **To watch: the Sunday report of 2026-12-20** carries none of the four flags the owner paused (the cadence,
+        per-channel overdue, stale idea cards, "drafted, never marked posted") — step 0's last done-when condition,
+        moved here when step 0 closed on 2026-12-17 (ADR 0089). If the report still flags one, this line becomes the
+        fix to #235's `paused` switch
 - [ ] **2. Community tiers — the design** *(2026-12-20 → 2027-01-09; the kickoff session with the owner is in
       December, beside step 1)* — three tiers, all in the platform: **followers** (marketing; a very easy sign-in),
       **deeper involvement**, **community leaders** (the Create circle, earlier than the removed Phase 3 planned —
