@@ -261,6 +261,9 @@ time every week, and no empty week.*
         step that links a plan as "in progress" (step 3 links one) and offers a lane item only once the block has none
         left, so a quotes PR never reaches the board; (i) ARCHITECTURE says "CI has exactly two secrets" (ten exist)
         and `supabase/README.md` that self-signup is open on prod
+  - [ ] **The POS menu exemption written into CLAUDE.md** (Tier A, the leash): the "No prices anywhere in the repo"
+        line names what [ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md) decided —
+        the rule covers the venue's offer; the POS menu prices in its schema seed are exempt
   - [ ] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
         passkey `login/options` (a pre-auth amplification vector)
   - [ ] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;
