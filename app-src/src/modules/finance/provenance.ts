@@ -44,21 +44,25 @@ export function useQuoteMap(rows: readonly ProvenanceRow[]): ReadonlyMap<string,
   for (const r of rows) {
     if (r.source_module !== 'quotes' || !r.source_ref) continue
     const id = expectedId(r.source_ref)
-    if (id && !requested.current.has(id)) needed.push(id)
+    if (id) needed.push(id)
   }
   const neededKey = needed.join(',')
 
   useEffect(() => {
-    if (!neededKey) return
-    const ids = neededKey.split(',')
-    for (const id of ids) requested.current.add(id)
+    // only the ids never asked for: `requested` is read here, never during render
+    const ids = neededKey.split(',').filter((id) => id && !requested.current.has(id))
+    if (!ids.length) return
+    const asked = requested.current // the same Set for the hook's lifetime
+    for (const id of ids) asked.add(id)
     let alive = true
+    let settled = false
     finance()
       .from('expected')
       .select('id, source_ref')
       .eq('source_module', 'quotes')
       .in('id', ids)
       .then(({ data }) => {
+        settled = true
         if (!alive || !data) return
         setMap((prev) => {
           const next = new Map(prev)
@@ -71,6 +75,8 @@ export function useQuoteMap(rows: readonly ProvenanceRow[]): ReadonlyMap<string,
       })
     return () => {
       alive = false
+      // a fetch the next run supersedes before it answers hands its ids back, so they are asked again
+      if (!settled) for (const id of ids) asked.delete(id)
     }
   }, [neededKey])
 

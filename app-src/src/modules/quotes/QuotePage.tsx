@@ -204,7 +204,7 @@ export default function QuotePage() {
         setDRaw({
           ...DEFAULT_CONTENT,
           ...content,
-          tweaks: { ...DEFAULT_CONTENT.tweaks, ...(content.tweaks ?? {}) },
+          tweaks: { ...DEFAULT_CONTENT.tweaks, ...content.tweaks },
         })
       })
       .catch(() => setNotFound(true))

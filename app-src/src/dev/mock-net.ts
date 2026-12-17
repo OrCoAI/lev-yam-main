@@ -194,7 +194,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     }
     const row: Row = {
       id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
-      ...(defaults[table] ?? {}),
+      ...defaults[table],
       ...body,
     }
     rows.push(row)
