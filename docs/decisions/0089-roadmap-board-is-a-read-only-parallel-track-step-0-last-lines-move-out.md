@@ -34,4 +34,5 @@ quotes kickoff PR #222, which its own session rebases and merges.
 - The board shows a "running in parallel" panel read from the roadmap's parallel-track sections.
 - Refreshing the board is a manual step of a session. Wiring it into `session-start` or a session's close would
   make that skill write; that is a Tier-A change to the leash and needs its own ADR.
-- #222's rebase meets this file's new section beside the place where it adds its own quotes section.
+- When #222 is rebased, its quotes section lands next to the roadmap's new board section, just above "Parked until a
+  trigger"; the two lanes stay separate sections.
