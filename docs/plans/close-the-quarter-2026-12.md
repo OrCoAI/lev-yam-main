@@ -14,9 +14,9 @@ Sunday report of 2026-12-20 flags nothing the owner paused.
 | # | Action | Where | Needed by |
 |---|---|---|---|
 | 1 | ~~Read the error of the failed auto-merge run~~ — not needed: the cause was found 2026-12-13 (task B) | — | — |
-| 2 | **Turn on Dependabot alerts** | GitHub → the repo → Settings → Advanced Security → Dependabot alerts → Enable | 12-16 |
-| 3 | **File the Google Business Profile API access request** — a dedicated Google account added to the profile as Manager, a Cloud project, the request from that account | the owner's setup, item 3, under "Delivery" in [marketing-weekly-report.md](marketing-weekly-report.md) | 12-16 (step 5 needs the approval on 2027-01-24, and Google's wait is unknown) |
-| 4 | **Have the quotes session rebase PR #222 onto `main`** and retarget it to `main` | that session | 12-16 |
+| 2 | ~~Turn on Dependabot alerts~~ — done 2026-12-17 (through the API, the owner's instruction) | GitHub → the repo → Settings → Advanced Security → Dependabot alerts → Enable | 12-16 |
+| 3 | ~~File the Google Business Profile API access request~~ — moved to step 5 on 2026-12-17 ([ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)): a dedicated Google account added to the profile as Manager, a Cloud project, the request from that account | the owner's setup, item 3, under "Delivery" in [marketing-weekly-report.md](marketing-weekly-report.md) | 12-16 (step 5 needs the approval on 2027-01-24, and Google's wait is unknown) |
+| 4 | ~~Have the quotes session rebase PR #222 onto `main`~~ — moved to the quotes parallel track on 2026-12-17 ([ADR 0089](../decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)) | that session | 12-16 |
 | 5 | Localhost confirmation and staging sign-off for tasks A, B and C (Tier A) | each session gives the commands | as each task reaches its gate |
 
 For PR #222's rebase: its base branch `q1-2027-early-review` is already merged; its text says "blocks 0–8" and "block

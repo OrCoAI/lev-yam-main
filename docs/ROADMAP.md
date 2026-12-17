@@ -145,9 +145,10 @@ record: [plans/quarterly-review-2026-12-early.md](plans/quarterly-review-2026-12
 **steps** (a *block* is a `## ` section — the Blocks rule). **Everything finishes by 2027-02-28** (owner, 2026-12-10):
 every step carries its own dates, the steps overlap, and each ships a first version. "Finished" means live and closed
 out; the outcome checks of steps 2b, 4, 5, 6, 8 and 9 fall in March. **The number is the rank:** when two steps need
-the owner in the same week the lower number goes first, and the mandate goes before the quotes parallel track
-(PR #222), which waits for March apart from its kickoff documents. Steps 2, 2b, 3, 4, 5, 6, 8 and 9 are each their own
-initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
+the owner in the same week the lower number goes first, and the mandate goes before the parallel tracks — quotes
+(PR #222), which waits for March apart from its kickoff documents, and the roadmap board
+([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). Steps 2, 2b, 3,
+4, 5, 6, 8 and 9 are each their own initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
 spec per session: overlapping steps run in separate sessions. The weekly content pack is **paused** until step 4 is
 live. Step 2's design may reorder the steps after it, inside the same deadline. Positioning, carried from ADR 0046 and
 not revisited at this review: **"Focus on private and business events — we want a lot of focus on the venue and what it
@@ -170,7 +171,10 @@ time every week, and no empty week.*
 
 - [ ] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
       actions (action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*.
-      **Two lines left (2026-12-17):** the Google Business Profile request (the owner's) and #222 (its own session)
+      **Every line done (2026-12-17):** its last two moved out — the Google Business Profile request to step 5, which
+      needs it, and #222 to the quotes parallel track
+      ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)); the step is
+      ticked at the run sheet's close-out
   - [x] Merge this review's docs PR (#221) — merged 2026-12-10
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
@@ -195,13 +199,6 @@ time every week, and no empty week.*
         week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
         and 9; `lev-yam-b2b` archived 2026-12-17.
   - [x] **Dependabot security alerts on** — enabled 2026-12-17 (the owner's instruction, through the API)
-  - [ ] **The Google Business Profile API access request filed** (owner; the steps are the owner's setup under
-        "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md): a dedicated Manager account,
-        a Cloud project, the request) — "Google's approval has no known duration", and step 5 needs it on 2027-01-24.
-        The click path was given to the owner on 2026-12-17
-  - [ ] **The quotes kickoff PR (#222)** rebased onto this block by its own session, then merged: its base branch is
-        already merged, its text says "blocks 0–8", and its schema files start at `62_`, the number the 1b draft also
-        takes — one of the two moves
 - [ ] **1. Hygiene** *(2026-12-14 → 12-31 — all of it before 2027-01-01: that morning the quarterly and monthly jobs
       run, and `VIDEO_GUIDELINES_PAT`, set 2026-10-06, may end on 01-04)* —
       [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) §3,
@@ -347,7 +344,7 @@ time every week, and no empty week.*
   - [ ] **The closed block's lines that wait here:** the render smoke in `ci.yml`, the Meta safe-zone re-layout, and
         the weekend copy's Arabic pass with the `/app/events` weekend hours (**blocks the first post**)
 - [ ] **5. Every channel connected and measured** *(2027-01-24 → 02-13)* — **connect Google Business** (the `GBP_*`
-      secrets have never been set; the access request is filed in step 0) and run its loop: posts, photos, review
+      secrets have never been set; the access request, below, is filed first) and run its loop: posts, photos, review
       replies — and, checked first against Google's current rules, Q&A and `AggregateRating` on the site (both may be
       moot: the Q&A API may be retired, and a business's own rating markup may earn no stars) → *GBP calls and
       direction requests*; the channel-profile fix list in [`content/channels/`](../content/channels/) — the fields a
@@ -365,6 +362,10 @@ time every week, and no empty week.*
       question for its kickoff: which networks "all the social networks" means beyond Instagram, Facebook, Google
       Business and WhatsApp (a TikTok account is already linked from the Facebook page) → *visible and measured on
       every network, every week*
+  - [ ] **The Google Business Profile API access request filed** (owner; moved here from step 0 on 2026-12-17; the
+        steps are the owner's setup under "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md):
+        a dedicated Manager account, a Cloud project, the request) — "Google's approval has no known duration", and this
+        step needs it on 2027-01-24. The click path was given to the owner on 2026-12-17
 - [ ] **6. AI search** *(2027-02-01 → 02-20)* — the same facts everywhere (site, GBP, socials), `facts.txt` / `llms.txt`
       expansion, answer-first FAQ, the AI-citation check (the manual check of ADR 0052 until a paid source is decided);
       the search half of the old item 3 — internal links between pages, the local queries the stories do not cover;
@@ -397,6 +398,19 @@ time every week, and no empty week.*
       source), then defined campaigns. Its kickoff also decides the home of the Meta paid track, which ADR 0068 left to
       this step. It needs step 5's UTM, step 1's renamed `source` parameter and step 2b's privacy page → *cost per
       WhatsApp conversation*
+
+## The roadmap board *(parallel track; owner, 2026-12-17)*
+
+*Runs beside the mandate and takes no rank in it
+([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). The quotes
+track (PR #222) is the other lane; its section arrives with that PR. This file stays the single tracker: the board reads it and never
+writes it, so a change is made here and the board follows at its next snapshot.*
+
+- [ ] **The roadmap board** — a private claude.ai page that shows the current block, its steps and dates, the
+      owner's actions, the outcome checks, the module logs, the open PRs and branches, the staging queue and the
+      night-shift issues on one screen; read-only, refreshed by a snapshot a session pushes (started 2026-12-17).
+      Its generator reads `origin/main` and GitHub only — public data, nothing from the Drive fence. Edits from the
+      page and an admin module in `/app` wait in `docs/ideas.md` for the January monthly batch
 
 ## Parked until a trigger *(deferred)*
 

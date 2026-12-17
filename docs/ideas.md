@@ -22,3 +22,7 @@ Format: `- YYYY-MM-DD — one line [#tags]`
 - 2026-10-07 — December-season push: paid test + business-event content live by mid-November (companies book year-end events 4–8 weeks ahead); create Meta retargeting audiences from the Pixel now [#marketing] *(ADR 0066)*
 - 2026-10-07 — Past clients + partners: consent-safe re-engagement of past corporate clients, referrals with event producers, Israeli venue directories (double as backlinks for mandate item 6, was 9) [#marketing] *(ADR 0066)*
 - 2026-10-07 — Named offers: packages without prices (team day half / full, private celebration, workshop day) on site, GBP and social; FACTS entries first [#marketing] *(ADR 0066)*
+
+## 2026-12
+
+- 2026-12-17 — The roadmap board as an admin-only module in `/app`: the board's view inside the platform, with edits made on the page written back to `docs/ROADMAP.md` (the prototype is a private claude.ai page, read-only, ADR 0089) [#platform] [#harness]
