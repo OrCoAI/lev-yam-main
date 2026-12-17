@@ -322,5 +322,5 @@ holds private working files), intact and not archived, until the outcome check.
   from — 0 clicks from 42 sessions on the page that carries the positioning, and paid traffic is not pointed
   at it until its conversion is understood; (b) GA4 gets the `pagePath × pageReferrer` read in the snapshot
   at step 5, so the next check needs no one-off query; (c) **`OrCoAI/lev-yam-b2b` is archived** (owner's decision,
-  2026-12-17; the owner clicks Archive in its settings): the move itself worked and `/business/` serves the page, so the old repo is kept read-only, not
+  2026-12-17; archived the same day): the move itself worked and `/business/` serves the page, so the old repo is kept read-only, not
   deleted.

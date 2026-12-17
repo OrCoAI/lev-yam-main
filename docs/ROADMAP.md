@@ -169,41 +169,36 @@ time every week, and no empty week.*
 | 2027-02-22 → 02-26 | 7 The 2027 milestones session |
 
 - [ ] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
-      actions (four left; action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*
+      actions (action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*.
+      **Two lines left (2026-12-17):** the Google Business Profile request (the owner's) and #222 (its own session)
   - [x] Merge this review's docs PR (#221) — merged 2026-12-10
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
         plan + ADR 0077, awaiting Gate 1), `adr-arize-ax-data-flow` (ADR 0074), `video-group-visit` (the reel)
   - [x] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
         — written 2026-12-17
-  - [ ] **The pause, made complete:** a `retired:` state for content records (`content/README.md`,
-        `scripts/content-freshness.mjs`, `scripts/check-content.mjs`, a line in ADR 0069); the **15** unposted pieces
-        retired (17 records, 2 posted on 2026-11-04); the cadence target in `content/channels.json` paused with the
-        pack — and the three flags that target does not reach: each channel's `freshness.pack_days` (the report prints
-        "overdue: ig, fb, gbp, wa" whatever the cadence says), the idea cards older than 56 days (11 cross on 12-17,
-        five more on 12-22), and the report's "drafted, never marked posted" line, which counts every record (17, where
-        15 are unposted). The Sunday report then stops flagging what the owner paused
+  - [x] **The pause, made complete** — #235 (2026-12-17): one `paused` block in `content/channels.json` switches off
+        the cadence, the per-channel overdue and the stale idea cards; the 15 unposted pieces carry `retired:` (ADR 0069,
+        amended 2026-12-17); the marketing report prints one "Paused by the owner" line in their place. To watch: the
+        Sunday report of 2026-12-20 carries none of the four flags
   - [x] **Dependabot auto-merge was broken** (`startup_failure` on every run from 2026-12-03: GitHub blocks
         `pull_request_target` by default in public repos from 2026-12-02) — fixed by #227 (2026-12-13), which moves it
         to `pull_request`: runs end `skipped` on human PRs again, and `success` with auto-merge queued on dependabot
         npm PRs (#233, 2026-12-17)
-  - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
-        [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
-        itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps
-        #216 and #217 (#217 two days ahead of [ADR 0085](decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
-        seven, on the owner's instruction — Sunday 2026-12-13 is the first report run on it)
-  - [ ] **Prices out of the public repo** (owner, 2026-12-10: "Remove this week"): the quotes module's default lines
-        carry price fields (`app-src/src/modules/quotes/defaults.ts`, since 2026-07-08). They are emptied in one Tier-A
-        PR, and the dev-preview fixtures are checked in the same pass. New quotes open without prefilled prices until
-        the quotes track moves the defaults into the database
+  - [x] **#218: the oxlint warnings paid down** — #237 (2026-12-17): 30 → 22 with the bump applied, the cap lowered to
+        22 (the ratchet, ADR 0080); #218's successor #233 then merged by itself through the fixed auto-merge
+  - [x] **Prices out of the public repo** — #236 (2026-12-17): the quotes module's default lines and the contract's
+        fee defaults are empty, and the dev fixtures carry plainly made-up money. New quotes open without prefilled prices
+        until the quotes track moves the defaults into the database. Git history keeps the old values (not rewritten);
+        the POS menu prices are exempt ([ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md))
   - [x] 1a's outcome check — **did not** (2026-12-17): 0 `whatsapp_click` on `/business/` in 22 days vs 5 a
         week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
-        and 9; `lev-yam-b2b` to be archived (owner).
-  - [ ] **Dependabot security alerts on** (owner, in the repo's settings) — they are disabled, so with the auto-merge
-        broken nothing watches the platform's dependencies
+        and 9; `lev-yam-b2b` archived 2026-12-17.
+  - [x] **Dependabot security alerts on** — enabled 2026-12-17 (the owner's instruction, through the API)
   - [ ] **The Google Business Profile API access request filed** (owner; the steps are the owner's setup under
         "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md): a dedicated Manager account,
-        a Cloud project, the request) — "Google's approval has no known duration", and step 5 needs it on 2027-01-24
+        a Cloud project, the request) — "Google's approval has no known duration", and step 5 needs it on 2027-01-24.
+        The click path was given to the owner on 2026-12-17
   - [ ] **The quotes kickoff PR (#222)** rebased onto this block by its own session, then merged: its base branch is
         already merged, its text says "blocks 0–8", and its schema files start at `62_`, the number the 1b draft also
         takes — one of the two moves
