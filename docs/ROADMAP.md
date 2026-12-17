@@ -105,7 +105,8 @@ not current.*
       outcome **did not**: 0 of 4 weeks with a pack on every channel; the weekly pack is paused until step 4
       (ADR 0081). Closed out 2026-12-17 (step 0)
 - [x] **1a. Site redesign, business first** — [plans/site-redesign-business-first.md](plans/site-redesign-business-first.md), PR #196 —
-      outcome check **2026-12-16** (step 0)
+      outcome **did not** (2026-12-17): the homepage sends 12.3% of its sessions to `/business/`, which turned none
+      into a WhatsApp click
 - [x] **2. Weekly marketing report** — [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md), PR #173 — outcome
       **did not** (the report ships every Sunday; the cadence it tracks was met 0 of 3 weeks). Facebook's post list
       is proven (the rerun on #193 lists the two reels of 2026-11-11); its reaction and comment counts are refused
@@ -195,11 +196,9 @@ time every week, and no empty week.*
         carry price fields (`app-src/src/modules/quotes/defaults.ts`, since 2026-07-08). They are emptied in one Tier-A
         PR, and the dev-preview fixtures are checked in the same pass. New quotes open without prefilled prices until
         the quotes track moves the defaults into the database
-  - [ ] 1a's outcome check, due **2026-12-16** — its second measure (the share of homepage sessions that go on to
-        `/business/`, target 15%) has no read today: `scripts/analytics-snapshot.mjs` asks GA4 for landing pages, not
-        for `page_view` by `page_referrer`, so the read is added first (by hand once, or in the snapshot). The first
-        measure stands at 0 and 1 `whatsapp_click` in the page's two reported weeks, against 5 a week. The verdict says
-        what follows it, and settles the old `lev-yam-b2b` repo, which the plan keeps "until the outcome check"
+  - [x] 1a's outcome check — **did not** (2026-12-17): 0 `whatsapp_click` on `/business/` in 22 days vs 5 a
+        week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
+        and 9; `lev-yam-b2b` to be archived (owner).
   - [ ] **Dependabot security alerts on** (owner, in the repo's settings) — they are disabled, so with the auto-merge
         broken nothing watches the platform's dependencies
   - [ ] **The Google Business Profile API access request filed** (owner; the steps are the owner's setup under
