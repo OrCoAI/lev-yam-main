@@ -7,6 +7,7 @@ utm: https://levyam.com/stories/team-day-by-the-sea/?utm_source=instagram&utm_me
 experiment:
 expires: 
 posted:
+retired: 2026-12-10
 ar_signed: 2026-10-28
 results:
 ---

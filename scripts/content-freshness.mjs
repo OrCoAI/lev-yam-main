@@ -9,6 +9,9 @@
  * `posted:` dates, content/media.json, content/backlog.md and the story pairs' dates in
  * sitemap.xml (gen-stories-index writes them: `levyam:updated`, else `published`; noindex skipped).
  * The marketing report reads the file (its queries.md §3).
+ * A `paused` block in channels.json (the owner paused the weekly pack — ADR 0081) switches off
+ * the flags that chase it: the cadence, each channel's overdue, the stale idea cards. A record
+ * with `retired:` was withdrawn unposted and leaves the unposted counts.
  * Never fails the job: a record it cannot read is reported in `errors`, and the exit code stays 0.
  */
 
@@ -27,6 +30,9 @@ const attempt = (name, fn, fallback) => { try { return fn() } catch (e) { errors
 const config = attempt('channels', () => JSON.parse(readFileSync(join(ROOT, 'content/channels.json'), 'utf8')), {})
 const channels = config.channels ?? []
 const posts = attempt('posts', () => readPosts(), [])
+const paused = config.paused && isDate(config.paused.from) && config.paused.from <= TODAY ? config.paused : null
+// a block that is there but unreadable would bring every paused flag back silently — say so
+if (config.paused && !isDate(config.paused.from)) errors.paused = 'paused.from is not a YYYY-MM-DD date'
 const posted = posts.filter((p) => isDate(p.fm.posted) && p.fm.posted <= TODAY)
 // the pack's channels: every live one with a pack cadence in channels.json (the site has none)
 const packChannels = channels.filter((c) => c.status === 'live' && c.freshness?.pack_days != null)
@@ -77,7 +83,7 @@ const perChannel = Object.fromEntries(packChannels.map((c) => {
     last_posted: last,
     days_since: days,
     pack_days: limit,
-    overdue: days === null || days > limit,
+    overdue: !paused && (days === null || days > limit),
     posted_last_28_days: mine.filter((d) => d > addDays(TODAY, -28)).length,
   }]
 }))
@@ -85,7 +91,8 @@ const perChannel = Object.fromEntries(packChannels.map((c) => {
 // drafted, never marked posted — the "posted" step to chase. Named only inside the outcome window,
 // counted before it, so the lists stay the size of a month however long the history grows.
 const since = weeks[0].start
-const unposted = posts.filter((p) => !p.fm.posted)
+const notPosted = posts.filter((p) => !p.fm.posted)
+const unposted = notPosted.filter((p) => !isDate(p.fm.retired))
 const recent = (list) => ({ count: list.length, recent: list.filter((p) => p.date >= since).map((p) => p.id) })
 const unmarked = recent(unposted.filter((p) => p.date < addDays(TODAY, -7)))
 const expiredUnposted = recent(unposted.filter((p) => isDate(p.fm.expires) && p.fm.expires < TODAY))
@@ -118,13 +125,14 @@ const out = {
     count: weeks.filter((w) => w.every_channel).length,
     of: WEEKS,
   },
-  cadence: config.cadence ? attempt('cadence', () => cadenceOf(config.cadence), null) : null,
+  paused,
+  cadence: config.cadence && !paused ? attempt('cadence', () => cadenceOf(config.cadence), null) : null,
   channels: perChannel,
-  posts: { drafted: posts.length, posted: posted.length, unmarked_past_a_week: unmarked, expired_unposted: expiredUnposted },
+  posts: { drafted: posts.length, posted: posted.length, retired: notPosted.length - unposted.length, unposted: unposted.length, unmarked_past_a_week: unmarked, expired_unposted: expiredUnposted },
   photos_published: { [thisMonth]: published(thisMonth), [lastMonth]: published(lastMonth) },
   backlog: {
     cards: cards.length,
-    older_than_8_weeks: cards.filter((c) => c.added && daysBetween(c.added, TODAY) > CARD_STALE_DAYS).map((c) => c.id),
+    older_than_8_weeks: paused ? [] : cards.filter((c) => c.added && daysBetween(c.added, TODAY) > CARD_STALE_DAYS).map((c) => c.id),
     undated: cards.filter((c) => !c.added).map((c) => c.id),
   },
   stories: {
@@ -137,4 +145,4 @@ const out = {
 
 writeJson(OUT, out)
 const overdue = Object.entries(perChannel).filter(([, c]) => c.overdue).map(([id]) => id)
-console.log(`content freshness: outcome ${out.outcome.count} of ${WEEKS} weeks · cadence ${out.cadence ? `${out.cadence.met} of ${out.cadence.of}` : 'n/a'} · overdue channels: ${overdue.join(', ') || 'none'} · stories to re-check: ${out.stories.overdue.length}${out.errors ? ` · errors: ${Object.keys(errors).join(', ')}` : ''} → ${OUT}`)
+console.log(`content freshness: outcome ${out.outcome.count} of ${WEEKS} weeks · cadence ${paused ? `paused since ${paused.from}` : out.cadence ? `${out.cadence.met} of ${out.cadence.of}` : 'n/a'} · overdue channels: ${overdue.join(', ') || 'none'} · stories to re-check: ${out.stories.overdue.length}${out.errors ? ` · errors: ${Object.keys(errors).join(', ')}` : ''} → ${OUT}`)

@@ -7,6 +7,7 @@ utm: https://levyam.com/stories/strategy-offsite-by-the-sea/?utm_source=facebook
 experiment:
 expires: 
 posted:
+retired: 2026-12-10
 ar_signed: 2026-10-28
 results:
 ---

@@ -36,10 +36,12 @@
  *   alt       a non-empty page alt equals the record's alt in that page's language (HE + AR)
  *   consent   recognisable people are used only within their consent scope (ADR 0069 §4)
  *   channels  modes and presets are valid; a live channel has content/channels/<id>.md; `publish` only
- *             with an ADR whose title says publish and names the channel id in backticks
+ *             with an ADR whose title says publish and names the channel id in backticks · the `paused`
+ *             block (from, until, an ADR that exists — ADR 0081)
  *   posts     front matter, the post id is the utm_campaign, built from media IDs only, three captions
  *             (HE / AR / Mixed), no posting without the Arabic sign-off (ADR 0069 §2, §7)
  *             · `results` only as scripts/post-results.mjs writes it, over the 7 days from `posted` (PR D)
+ *             · `retired` a date, never beside `posted` (a piece withdrawn unposted — ADR 0069, amended 2026-12-17)
  *   drive     no Drive / Docs link or Drive-ID-shaped string in any text file in the repo (ADR 0069 §1)
  *   pii       no email or phone number in the records but the venue's; the records are .md / .json only (invariant 3)
  *   tokens    css/styles.css --color/space/radius-* ⇄ brand/tokens.json both ways; theme.ts colours and theme-color too
@@ -415,8 +417,10 @@ const brandAssets = readJson('brand/assets.json')?.assets ?? []
 // `publish` only with an ADR whose title names the channel (ADR 0068 §2)
 // — the title says "publish … `ig`" (the channel id in backticks, in the same clause) and negates nothing, so
 // neither a title that merely mentions "site" nor "no publishing to `ig`" can authorise a channel.
+// the file of ADR <num> (four digits) in docs/decisions/, or falsy
+const adrFile = (num) => /^\d{4}$/.test(num ?? '') && readdirSync(join(ROOT, 'docs/decisions')).find((f) => f.startsWith(num + '-'))
 const adrNames = (num, c) => {
-  const file = /^\d{4}$/.test(num ?? '') && readdirSync(join(ROOT, 'docs/decisions')).find((f) => f.startsWith(num + '-'))
+  const file = adrFile(num)
   const title = file ? read(`docs/decisions/${file}`).split('\n')[0] : ''
   return new RegExp(`\\bpublish(es|ed|ing)?\\b[^.;]*\`${c.id}\``, 'i').test(title) && !/\b(never|not|no|without|until|stays?)\b/i.test(title)
 }
@@ -427,6 +431,13 @@ if (channels?.cadence) {
   for (const k of ['from', 'reels_from', 'by']) if (!isDate(t[k])) C('channels', `cadence.${k} "${t[k]}" is not a YYYY-MM-DD date`)
   for (const k of ['weeks', 'reels_per_week', 'reels']) if (!Number.isInteger(t[k]) || t[k] < 1) C('channels', `cadence.${k} "${t[k]}" is not a positive whole number`)
   if (isDate(t.from) && new Date(`${t.from}T00:00:00Z`).getUTCDay() !== 1) C('channels', `cadence.from ${t.from} is not a Monday`)
+}
+// the owner's pause of the weekly pack (ADR 0081): a bad block would silently switch the report's flags back on
+if (channels?.paused) {
+  const z = channels.paused
+  if (!isDate(z.from)) C('channels', `paused.from "${z.from}" is not a YYYY-MM-DD date`)
+  if (typeof z.until !== 'string' || !z.until.trim()) C('channels', 'paused.until says nothing — name what ends the pause')
+  if (!adrFile(z.adr)) C('channels', `paused.adr "${z.adr}" is not an ADR in docs/decisions/`)
 }
 // which stemmed preset a committed file was cut at — media.sh names it <stem>[-<width>].<format>
 const STEMMED = Object.entries(channels?.presets ?? {}).filter(([, p]) => p.stem && p.sizes)
@@ -516,6 +527,10 @@ for (const rel of filesUnder('content/posts', /./).filter((r) => !r.endsWith('/.
   if (fm.reel && !ID.reel.test(fm.reel)) P('posts', `reel "${fm.reel}" is not a slug (${ID.reel})`)
   if (fm.posted && !isDate(fm.posted)) P('posts', `posted "${fm.posted}" is not a YYYY-MM-DD date`)
   if (fm.posted && !isDate(fm.ar_signed)) P('posts', 'marked posted without the Arabic sign-off date (ADR 0069 §7)')
+  if (fm.retired && !isDate(fm.retired)) P('posts', `retired "${fm.retired}" is not a YYYY-MM-DD date`)
+  if (isDate(fm.retired) && fm.retired > new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)) // a day's slack: CI runs on UTC, the owner on Israel time
+    P('posts', `retired ${fm.retired} is in the future — retire on the day it is withdrawn`)
+  if (fm.retired && fm.posted) P('posts', 'both posted and retired — a retired piece is one that never went out')
   // results are written by scripts/post-results.mjs: the post's first RESULT_DAYS days, totals only
   if (fm.results) {
     const r = fm.results.match(RESULTS)
