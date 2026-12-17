@@ -7,6 +7,7 @@ utm: https://levyam.com/stories/team-day-by-the-sea/?utm_source=instagram&utm_me
 experiment: format — a 5-slide carousel ending on the WhatsApp slide vs last week's single photo (2026-11-04-ig-the-window); hypothesis: the carousel brings more WhatsApp inquiries; judged at +7 days on the owner's IG insights (reach, saves, profile taps) and the WhatsApp inquiries the owner counts that week — GA4 cannot see Instagram (no link carries the UTM), so post-results will show nothing for either arm
 expires: 2026-12-31
 posted:
+retired: 2026-12-10
 ar_signed: 2026-11-08
 results:
 ---

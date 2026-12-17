@@ -162,6 +162,7 @@ utm: https://levyam.com/stories/team-day-by-the-sea/?utm_source=instagram&utm_me
 experiment:                 # one hypothesis per pack, or empty
 expires:                    # YYYY-MM-DD when time-bound
 posted:                     # empty until the owner marks it — the outcome metric counts this
+retired:                    # YYYY-MM-DD the owner withdrew it unposted — never beside posted: (ADR 0069, amended 2026-12-17)
 ar_signed:                  # YYYY-MM-DD, the owner's Arabic sign-off (ADR 0069 §7)
 results:                    # scripts/post-results.mjs — e.g. sessions 12 · whatsapp_click 2 · 2026-10-29..2026-11-04
 ---
@@ -192,7 +193,9 @@ connector — they read these files.
 
 Adding a channel is one row: status, mode, connector, presets, limits, freshness, UTM source, referrers.
 The file's `cadence` block is the marketing report's dated target (ADR 0073): a new month's target is a
-change to that block.
+change to that block. Its `paused` block (`from`, `until`, `adr`) is the owner's pause of the weekly pack
+(ADR 0081): while it stands, the freshness numbers set no cadence, no channel overdue and no stale idea
+card, and the report says the pack is paused. Removing the block turns them back on.
 The skills never name a vendor.
 
 ## A card — `backlog.md`

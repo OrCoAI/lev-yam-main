@@ -7,6 +7,7 @@ utm:
 experiment:
 expires: 2026-11-01
 posted:
+retired: 2026-12-10
 ar_signed: 2026-10-28
 results:
 ---

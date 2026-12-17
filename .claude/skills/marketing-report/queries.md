@@ -85,13 +85,16 @@ Rules:
 ## 3. Cadence and freshness — `.reports/freshness.json` (content PR D, ADR 0073)
 
 Locally: `node scripts/content-freshness.mjs` (no key needed). `Read` it whole. Shape:
+`paused` (null, or `{from, until, adr}` — the owner paused the weekly pack),
 `cadence.{reels_per_week, weeks[{week, start, end, channels_posted[], every_channel, reels[], met}], met,
-of, reels_total.{reels, by, posted}}` — the target is `cadence` in `content/channels.json`, null when it has none,
+of, reels_total.{reels, by, posted}}` — the target is `cadence` in `content/channels.json`, null when it has none
+or while `paused` is set,
 
 `outcome.{count, of, channels[], weeks[{week, start, end, channels_posted[], every_channel}]}`,
 `channels.<id>.{last_posted, days_since, pack_days, overdue, posted_last_28_days}`,
-`posts.{drafted, posted, unmarked_past_a_week, expired_unposted}` (the first two numbers, the last two
-`{count, recent[]}` — `recent` names only those inside the outcome window),
+`posts.{drafted, posted, retired, unposted, unmarked_past_a_week, expired_unposted}` (the first four numbers —
+`unposted` is neither posted nor retired; the last two `{count, recent[]}` — `recent` names only those inside
+the outcome window),
 `photos_published.{<YYYY-MM>: n}` (this month and last — records hold a month, not a day),
 `backlog.{cards, older_than_8_weeks[], undated[]}`, `stories.{recheck_days, pairs, overdue[{page, updated}]}`.
 
@@ -100,6 +103,13 @@ owner marks it posted, so `unmarked_past_a_week` is the "posted" step to chase, 
 quiet. A reel counts once its record carries `reel:`. `cadence.weeks` lists only the weeks finished so
 far, so it grows to `of`. `cadence` and `outcome` differ on purpose: `cadence` includes the week ending
 on the run's Sunday, `outcome` stops a week earlier (the content plan's check reads it). A missing file or an `errors` entry prints `n/a — <reason>`.
+
+**While `paused` is set** the pack is off by the owner's choice, not behind: the script already sets no
+cadence, no channel `overdue` and no stale card. Print `Paused by the owner since <from>, until <until>
+(ADR <adr>).` in place of the cadence table, the Cadence line and the reels bar, and in place of the Outcome and Days-since
+lines of Content freshness; never call a channel overdue, the cadence missed or the drafts unposted. The
+**Next:** line picks from what is not paused. An `errors.paused` means the block could not be read: print
+the numbers as though nothing were paused, and one line `n/a — pause unreadable: <reason>`.
 
 ## 4. Outcome checks due — plan files
 

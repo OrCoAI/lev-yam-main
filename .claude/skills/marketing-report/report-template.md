@@ -11,8 +11,8 @@
 | 🟢 `whatsapp_click` | n | ▲ +N (+P%) |
 | 🔴 Sessions | n | ▼ −N (−P%) |
 | ⚪ Search clicks | n | … |
-| ⚪ Reels posted | `posted` of `reels` by `by` | — |
-| ⚪ Cadence | `met` of `of` weeks, or `first week ends YYYY-MM-DD` | — |
+| ⚪ Reels posted | `posted` of `reels` by `by`, or `paused until …` | — |
+| ⚪ Cadence | `met` of `of` weeks, or `first week ends YYYY-MM-DD`, or `paused until …` | — |
 
 **Next:** the one thing the owner should do this week.
 
@@ -21,11 +21,12 @@
 
 ## Did it go out? — cadence
 <!-- queries.md §3. One row per entry of `cadence.weeks`. When it is empty, no table, only:
-     `The target's first week, YYYY-Www, ends YYYY-MM-DD — nothing to count yet.` (from `content/channels.json` `cadence.from`) -->
+     `The target's first week, YYYY-Www, ends YYYY-MM-DD — nothing to count yet.` (from `content/channels.json` `cadence.from`).
+     While `paused` is set: only the paused line (queries.md §3) — no table, no Cadence line, no bar. -->
 | Week | Pack on every channel | Different reels (target N) | Met |
 |---|---|---|---|
 
-Cadence: `met` of `of` weeks · reels `posted` of `reels` by `by` · drafted, never marked posted: N
+Cadence: `met` of `of` weeks · reels `posted` of `reels` by `by` · drafted, not marked posted a week on: `posts.unmarked_past_a_week.count`
 
 <!-- Shape only: every label and number in this block comes from the files, never from this example. -->
 ```text
@@ -93,7 +94,7 @@ Google Business search terms (YYYY-MM): `…` n
 Not here by nature: Instagram stories (their numbers last 24 hours), the slides inside a carousel.
 
 ## Content freshness
-<!-- queries.md §3 -->
+<!-- queries.md §3. While `paused` is set, the paused line replaces the first two bullets. -->
 - Outcome: `count` of `of` weeks with a pack posted on every channel in `outcome.channels` — each week ✓/✗
 - Days since the last post: one `<channel> <days_since>/<pack_days>` per channel, `never` for a `null` — overdue: …
 - Photos published YYYY-MM … (last month …) · backlog … cards, … stale · story pairs past re-check: …
