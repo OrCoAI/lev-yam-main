@@ -1,0 +1,112 @@
+// The customer page's own dictionary: Hebrew + Levantine Arabic (both RTL — only `lang`
+// changes). Self-contained on purpose: the link code imports nothing from the staff client
+// (ADR 0083), so it carries a tiny hook of its own. The language lives in memory only.
+import { createContext, createElement, Fragment, useContext, useMemo, type ReactNode } from 'react'
+import type { Lang } from './types'
+
+const he = {
+  docTitle: 'לב ים · הצעת מחיר', demoMark: 'דוגמה', needName: 'נא לכתוב שם מלא.', needValue: 'נא למלא ערך.', demo: 'דוגמה · כל הנתונים בדויים', sQuote: 'הצעה פתוחה', sContract: 'הסכם לחתימה', sSigned: 'נחתם', sDeposit: 'התקבלה מקדמה', sExpired: 'פג תוקף',
+  lang: 'العربية', quote: 'הצעת מחיר', contract: 'הסכם', version: 'גרסה', updatedOn: 'עודכנה', tag: 'המקום שבו הלב פוגש את הים',
+  customer: 'לקוח', contact: 'איש קשר', type: 'סוג האירוע', date: 'תאריך', hours: 'שעות', guests: 'משתתפים',
+  step1: 'אישור ההצעה', step2: 'חתימה על ההסכם', step3: 'מקדמה', step4: 'תשלום מלא', stepsAria: 'שלבי התהליך', stepOf: 'שלב {n} מתוך 4',
+  nowQuoteT: 'עברו על ההצעה ואשרו אותה',
+  nowQuoteB: 'יש שאלה או בקשה לשינוי? כתבו לנו מתחת לשורה המתאימה. כשהכול מתאים, אשרו את ההצעה וההסכם ייפתח כאן לחתימה.',
+  nowContractT: 'ההצעה אושרה. עכשיו חותמים על ההסכם',
+  nowContractB: 'ההסכם נוצר מההצעה שאישרתם. קראו אותו, ואם יש שאלה על סעיף כתבו לנו מתחתיו. החתימה בסוף העמוד.',
+  nowSignedT: 'ההסכם נחתם. נשאר להעביר מקדמה',
+  nowSignedB: 'נתאם אתכם את התשלום בוואטסאפ. ההעתק החתום נשאר זמין בקישור הזה.',
+  nowDepositT: 'המקדמה התקבלה. נשארה היתרה',
+  nowDepositB: 'היתרה משולמת עד יום האירוע. נתאם אתכם את התשלום בוואטסאפ. ההעתק החתום נשאר זמין בקישור הזה.',
+  nowExpiredT: 'תוקף ההצעה הסתיים ב־{d}',
+  nowExpiredB: 'אפשר עדיין לקרוא אותה. כדי לאשר, בקשו מלב ים להאריך את התוקף.',
+  total: 'סה״כ לתשלום', inclVat: 'כולל מע״מ', exVat: '{a} לפני מע״מ', depositLab: 'מקדמה {p}%', until: 'עד {d}', balanceLab: 'יתרה', onDay: 'ביום האירוע', depositNow: 'מקדמה לתשלום', contractTotal: 'סה״כ ההסכם',
+  balanceNow: 'יתרה לתשלום', untilEvent: 'עד יום האירוע, {d}', depositGot: 'מקדמה שהתקבלה',
+  usOk: 'לב ים אישרו', yourOk: 'ממתין לאישור שלכם', bothOk: 'שני הצדדים אישרו את ההצעה', bothSigned: 'שני הצדדים חתמו', depositOk: 'המקדמה התקבלה', validLine: 'ההצעה בתוקף עד {d}',
+  newReply: 'תשובה חדשה מלב ים: {l}', pendingReq: 'בקשת השינוי שלכם ממתינה לאישור לב ים: {l}',
+  details: 'פרטי האירוע', tapEdit: 'משהו לא מדויק? לחצו ועדכנו כדי לבקש שינוי', reqTitle: 'בקשת שינוי', reqNow: 'כרגע:', reqSend: 'שליחת הבקשה', cancelBtn: 'ביטול', reqTag: 'ביקשתם', reqWait: 'ממתין לאישור', reqWithdraw: 'ביטול הבקשה',
+  reqNote: 'הבקשה נשלחה ללב ים. הפרט יתעדכן כאן אחרי שיאשרו.', reqDemo: 'הדגמה: לב ים מאשרים', reqDone: 'לב ים אישרו את השינוי.', from: 'משעה', to: 'עד שעה', hoursOrder: 'שעת הסיום צריכה להיות אחרי שעת ההתחלה.',
+  breakdown: 'פירוט ההצעה', lineHint: 'שאלה על שורה? כתבו לנו מתחתיה', ask: 'שאלה או הערה', comments: '{n} הודעות', comments1: 'הודעה אחת', isNew: 'תשובה חדשה', you: 'אתם', write: 'כתבו שאלה או בקשה לשינוי', generalWrite: 'כתבו שאלה כללית על ההצעה', name: 'השם שלך', asName: 'נשלח בשם {n}', send: 'שליחה', levyam: 'לב ים',
+  summary: 'סיכום מחיר', subtotal: 'סה״כ', discount: 'הנחה {p}%', before: 'סה״כ לפני מע״מ', vat: 'מע״מ {p}%', payTitle: 'מועדי תשלום', terms: 'תנאים כלליים', cancel: 'מדיניות ביטול',
+  approveCta: 'אישור ההצעה', approveHelp: 'האישור הוא על גרסה {v} בדיוק כפי שהיא מופיעה כאן. אם ההצעה תתעדכן, נבקש אישור מחדש.', approveGo: 'אני מאשר/ת את ההצעה', approveBack: 'חזרה להצעה', approveNext: 'אחרי האישור ההסכם ייפתח כאן לחתימה.', fullName: 'שם מלא',
+  talk: 'שאלות והודעות', talkEmpty: 'עדיין אין הודעות.', general: 'שאלה כללית', wa: 'וואטסאפ ללב ים', pdf: 'הורדת PDF', pdfSigned: 'הורדת ההסכם החתום (PDF)', pdfHow: 'ייפתח חלון הדפסה: שמרו ממנו קובץ PDF.', pdfNoPrint: 'חלון ההדפסה לא נפתח? פתחו את הקישור בדפדפן (Safari או Chrome) ונסו שוב.', pdfFile: 'הסכם לב ים {n}', pdfQuote: 'הורדת ההצעה שסוכמה (PDF)', pdfQuoteFile: 'הצעת מחיר לב ים {n} גרסה {v}', pdfNote: 'בדף האמיתי הכפתור מוריד את ההצעה המעוצבת כ-PDF.',
+  contractTitle: 'הסכם לאירוע', parties: 'בין לב ים לבין {c}', keyFacts: 'עיקרי ההסכם', price: 'התמורה', pay: 'תנאי תשלום', payVal: 'מקדמה של {p}% עד {d}, היתרה ביום האירוע', clauses: 'סעיפי ההסכם', clauseHint: 'לחצו על סעיף כדי לקרוא אותו. שאלה? כתבו לנו מתחתיו', showAll: 'פתיחת כל הסעיפים', foldAll: 'סגירת כל הסעיפים',
+  appendix: 'נספח א׳: ההצעה שסוכמה, גרסה {v}', appendixHint: 'ההצעה שאישרתם היא חלק מההסכם.', showQuote: 'הצגת ההצעה', backContract: 'חזרה להסכם',
+  sign: 'חתימה על ההסכם', idNum: 'מספר זהות או ח.פ.', sigLab: 'חתימה', drawHere: 'חתמו כאן באצבע או בעכבר', clear: 'ניקוי', read: 'קראתי את ההסכם ואת נספח א׳ ואני מאשר/ת אותם.',
+  privacy: 'כדי לתעד את החתימה נשמור את השם, מספר הזהות, החתימה, השעה, כתובת ה-IP וסוג המכשיר.', signGo: 'חתימה על ההסכם', signFirst: 'מעבר לחתימה', missing: 'כדי לחתום חסר:', readWord: 'סימון האישור', ready: 'הכול מוכן, אפשר לחתום.',
+  signedTitle: 'ההסכם החתום', signedAt: 'נחתם ב־{d} בשעה {t}. שני הצדדים יכולים לפתוח את ההעתק החתום מהקישור הזה בכל עת.', sigYou: 'חתימת הלקוח', sigUs: 'חתימת לב ים', demoSig: 'חתימה לדוגמה',
+  payWa: 'תיאום תשלום בוואטסאפ', askExtend: 'בקשת הארכה בוואטסאפ', waText: 'שלום, כתבתי לכם בהצעה {n}',
+  changedTag: 'חדש בגרסה {v}', dockTotal: 'סה״כ כולל מע״מ', dockDeposit: 'מקדמה עד {d}', dockBalance: 'יתרה עד {d}',
+  closedT: 'ההצעה אינה זמינה', closedB: 'ייתכן שהקישור הוחלף או נסגר. לכל שאלה אפשר לכתוב לנו בוואטסאפ.',
+}
+
+export type DictKey = keyof typeof he
+
+const ar: Record<DictKey, string> = {
+  docTitle: 'ليف يام · عرض سعر', demoMark: 'مثال', needName: 'الرجاء كتابة الاسم الكامل.', needValue: 'الرجاء تعبئة قيمة.', demo: 'نموذج · كل البيانات غير حقيقية', sQuote: 'عرض مفتوح', sContract: 'اتفاقية للتوقيع', sSigned: 'تم التوقيع', sDeposit: 'تم استلام العربون', sExpired: 'انتهت الصلاحية',
+  lang: 'עברית', quote: 'عرض سعر', contract: 'اتفاقية', version: 'نسخة', updatedOn: 'آخر تحديث', tag: 'حيث يلتقي القلب بالبحر',
+  customer: 'الزبون', contact: 'جهة الاتصال', type: 'نوع المناسبة', date: 'التاريخ', hours: 'الساعات', guests: 'المشاركون',
+  step1: 'الموافقة على العرض', step2: 'توقيع الاتفاقية', step3: 'العربون', step4: 'الدفع الكامل', stepsAria: 'مراحل العملية', stepOf: 'الخطوة {n} من 4',
+  nowQuoteT: 'راجعوا العرض ووافقوا عليه',
+  nowQuoteB: 'عندكم سؤال أو طلب تغيير؟ اكتبوا لنا تحت البند المناسب. لما كل شي يكون مناسب، وافقوا على العرض وبتنفتح الاتفاقية هون للتوقيع.',
+  nowContractT: 'تمت الموافقة على العرض. هلأ بنوقّع الاتفاقية',
+  nowContractB: 'الاتفاقية مبنية على العرض اللي وافقتم عليه. اقرأوها، وإذا في سؤال على بند اكتبوا لنا تحته. التوقيع بآخر الصفحة.',
+  nowSignedT: 'تم توقيع الاتفاقية. بقي تحويل العربون',
+  nowSignedB: 'بننسّق معكم الدفع على واتساب. النسخة الموقّعة بتضل متوفرة على هذا الرابط.',
+  nowDepositT: 'استلمنا العربون. بقي الباقي',
+  nowDepositB: 'الباقي بيندفع حتى يوم المناسبة. بننسّق معكم الدفع على واتساب. النسخة الموقّعة بتضل متوفرة على هذا الرابط.',
+  nowExpiredT: 'انتهت صلاحية العرض في {d}',
+  nowExpiredB: 'ممكن تقرأوه بعد. للموافقة، اطلبوا من ليف يام تمديد الصلاحية.',
+  total: 'المجموع للدفع', inclVat: 'شامل الضريبة', exVat: '{a} قبل الضريبة', depositLab: 'عربون {p}%', until: 'حتى {d}', balanceLab: 'الباقي', onDay: 'يوم المناسبة', depositNow: 'العربون للدفع', contractTotal: 'مجموع الاتفاقية',
+  balanceNow: 'الباقي للدفع', untilEvent: 'حتى يوم المناسبة، {d}', depositGot: 'العربون المستلم',
+  usOk: 'ليف يام وافقوا', yourOk: 'بانتظار موافقتكم', bothOk: 'الطرفان وافقا على العرض', bothSigned: 'الطرفان وقّعا', depositOk: 'تم استلام العربون', validLine: 'العرض ساري حتى {d}',
+  newReply: 'رد جديد من ليف يام: {l}', pendingReq: 'طلب التغيير تبعكم بانتظار موافقة ليف يام: {l}',
+  details: 'تفاصيل المناسبة', tapEdit: 'في شي مش دقيق؟ اضغطوا على التفصيل لطلب تغييره', reqTitle: 'طلب تغيير', reqNow: 'حاليًا:', reqSend: 'إرسال الطلب', cancelBtn: 'إلغاء', reqTag: 'طلبتم', reqWait: 'بانتظار الموافقة', reqWithdraw: 'إلغاء الطلب',
+  reqNote: 'تم إرسال الطلب إلى ليف يام. التفصيل بيتحدّث هون بعد موافقتهم.', reqDemo: 'نموذج: ليف يام يوافقون', reqDone: 'ليف يام وافقوا على التغيير.', from: 'من الساعة', to: 'حتى الساعة', hoursOrder: 'ساعة النهاية لازم تكون بعد ساعة البداية.',
+  breakdown: 'تفاصيل العرض', lineHint: 'سؤال على بند؟ اكتبوا لنا تحته', ask: 'سؤال أو ملاحظة', comments: '{n} رسائل', comments1: 'رسالة واحدة', isNew: 'رد جديد', you: 'أنتم', write: 'اكتبوا سؤال أو طلب تغيير', generalWrite: 'اكتبوا سؤال عام عن العرض', name: 'اسمك', asName: 'بيتبعت باسم {n}', send: 'إرسال', levyam: 'ليف يام',
+  summary: 'ملخص السعر', subtotal: 'المجموع', discount: 'خصم {p}%', before: 'المجموع قبل الضريبة', vat: 'ضريبة {p}%', payTitle: 'مواعيد الدفع', terms: 'شروط عامة', cancel: 'سياسة الإلغاء',
+  approveCta: 'الموافقة على العرض', approveHelp: 'الموافقة هي على النسخة {v} تمامًا مثل ما هي ظاهرة هون. إذا تغيّر العرض، بنطلب موافقة من جديد.', approveGo: 'أوافق على العرض', approveBack: 'رجوع للعرض', approveNext: 'بعد الموافقة بتنفتح الاتفاقية هون للتوقيع.', fullName: 'الاسم الكامل',
+  talk: 'أسئلة ورسائل', talkEmpty: 'ما في رسائل بعد.', general: 'سؤال عام', wa: 'واتساب ليف يام', pdf: 'تنزيل PDF', pdfSigned: 'تنزيل الاتفاقية الموقّعة (PDF)', pdfHow: 'رح تنفتح نافذة الطباعة: احفظوا منها ملف PDF.', pdfNoPrint: 'ما انفتحت نافذة الطباعة؟ افتحوا الرابط بالمتصفح (Safari أو Chrome) وجرّبوا كمان مرة.', pdfFile: 'اتفاقية ليف يام {n}', pdfQuote: 'تنزيل العرض المتفق عليه (PDF)', pdfQuoteFile: 'عرض سعر ليف يام {n} نسخة {v}', pdfNote: 'في الصفحة الحقيقية الزر بينزّل العرض المصمَّم كملف PDF.',
+  contractTitle: 'اتفاقية المناسبة', parties: 'بين ليف يام و{c}', keyFacts: 'أهم ما في الاتفاقية', price: 'المبلغ', pay: 'شروط الدفع', payVal: 'عربون {p}% حتى {d}، والباقي يوم المناسبة', clauses: 'بنود الاتفاقية', clauseHint: 'اضغطوا على البند لقراءته. سؤال؟ اكتبوا لنا تحته', showAll: 'فتح كل البنود', foldAll: 'إغلاق كل البنود',
+  appendix: 'ملحق أ: العرض المتفق عليه، نسخة {v}', appendixHint: 'العرض اللي وافقتم عليه هو جزء من الاتفاقية.', showQuote: 'عرض السعر', backContract: 'رجوع للاتفاقية',
+  sign: 'التوقيع على الاتفاقية', idNum: 'رقم الهوية أو رقم الشركة', sigLab: 'التوقيع', drawHere: 'وقّعوا هون بالإصبع أو بالفأرة', clear: 'مسح', read: 'قرأت الاتفاقية والملحق أ وأوافق عليهما.',
+  privacy: 'لتوثيق التوقيع بنحفظ الاسم، رقم الهوية، التوقيع، الوقت، عنوان الـIP ونوع الجهاز.', signGo: 'التوقيع على الاتفاقية', signFirst: 'للتوقيع', missing: 'ناقص للتوقيع:', readWord: 'تأكيد القراءة', ready: 'كل شي جاهز، ممكن توقّعوا.',
+  signedTitle: 'الاتفاقية الموقّعة', signedAt: 'تم التوقيع في {d} الساعة {t}. الطرفان بيقدروا يفتحوا النسخة الموقّعة من هذا الرابط بأي وقت.', sigYou: 'توقيع الزبون', sigUs: 'توقيع ليف يام', demoSig: 'توقيع نموذجي',
+  payWa: 'تنسيق الدفع على واتساب', askExtend: 'طلب تمديد على واتساب', waText: 'مرحبا، كتبت لكم في العرض {n}',
+  changedTag: 'جديد في النسخة {v}', dockTotal: 'المجموع شامل الضريبة', dockDeposit: 'عربون حتى {d}', dockBalance: 'الباقي حتى {d}',
+  closedT: 'العرض غير متوفر', closedB: 'ممكن الرابط تبدّل أو تسكّر. لأي سؤال اكتبوا لنا على واتساب.',
+}
+
+const DICT: Record<Lang, Record<DictKey, string>> = { he, ar }
+
+const SLOT = /\{(\w+)\}/g
+
+/** A dictionary line with `{x}` slots filled by plain text — for attributes and links. */
+export function translate(lang: Lang, key: DictKey, vars: Record<string, string | number> = {}): string {
+  return DICT[lang][key].replace(SLOT, (_, x: string) => String(vars[x] ?? ''))
+}
+
+/** The same line with slots filled by elements (an LTR-isolated number, a name) — never HTML. */
+function translateNodes(lang: Lang, key: DictKey, vars: Record<string, ReactNode>): ReactNode {
+  const parts = DICT[lang][key].split(SLOT) // odd indexes are slot names
+  return parts.map((part, i) => createElement(Fragment, { key: i }, i % 2 ? vars[part] ?? '' : part))
+}
+
+export const LangContext = createContext<Lang>('he')
+
+interface Translator {
+  lang: Lang
+  t: (key: DictKey, vars?: Record<string, string | number>) => string
+  tn: (key: DictKey, vars: Record<string, ReactNode>) => ReactNode
+}
+
+export function useT(): Translator {
+  const lang = useContext(LangContext)
+  return useMemo(
+    () => ({
+      lang,
+      t: (key, vars) => translate(lang, key, vars),
+      tn: (key, vars) => translateNodes(lang, key, vars),
+    }),
+    [lang],
+  )
+}

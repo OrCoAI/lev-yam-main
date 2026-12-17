@@ -175,7 +175,7 @@ and staging.
 | 2 | Saved lists and lead sources in settings; lead source at creation; totals in the database | `62_quotes_catalog.sql` |
 | 3 | The vertical editor for new quotes; sample prices leave `defaults.ts` | — |
 | 4 | Calendar home, stage colours, the next step on every quote and the "waiting for you" list, the projection fix | `63_quotes_spine.sql`, `69_quotes_board.sql` |
-| 5 | Contract template in settings; generation in the database; fee figures leave `contract-defaults.ts` | `64_quotes_contract_template.sql` |
+| 5 | Contract template in settings; generation in the database; fee figures leave `contract-defaults.ts`; the template wording is aligned with the customer page ("לב ים" and "עיקרי ההסכם" in place of "המשכיר" / "השוכר" / "טבלת הפרטים למילוי") — owner, 2026-12-17 | `64_quotes_contract_template.sql` |
 | 6 | Publish, the share link, the read-only customer page, validity and extending it, WhatsApp buttons | `65_quotes_share.sql`, function `quote-link` |
 | 7 | Comments, change requests on the event details, and "new" badges, both sides | `66_quotes_comments.sql` |
 | 8 | Two-sided approval, the manual fallback, the contract on the link | `67_quotes_agreement.sql` |
@@ -211,7 +211,8 @@ an approval and has no decline button; after signing nothing changes — a chang
 the customer never sees the working copy, older versions, the stored phone or email, or anything
 about expenses; a quote becomes `paid` when the owner records the payment that completes the total (two
 records, deposit then balance; no online payment), and collecting the balance becomes Lev Yam's task
-on the event day; the two approvals come in either order; an old flat quote keeps the manual `paid` step; the fallback upload accepts PDF, JPG or PNG up to
+on the event day; the two approvals come in either order; the contract's clauses open folded and
+the customer may sign without opening them (owner, 2026-12-17); an old flat quote keeps the manual `paid` step; the fallback upload accepts PDF, JPG or PNG up to
 10 MB; profit is income before VAT (the quote's discount spread across the verticals) less the
 expenses as entered.
 
@@ -270,10 +271,36 @@ and posted finance entries stay in the books.
 
 Per PR: the local Supabase stack (`supabase start && supabase db reset`), `supabase functions
 serve` from PR 6 on, Node 22 `npm run dev`; `npm run lint`, `npm test`, `npm run build`;
-`scripts/verify/screenshot.mjs` on the owner routes and on `localhost:5173/app/quote/#<token>`;
+`scripts/verify/screenshot.mjs` on the owner routes and on `localhost:5174/quote/#<token>`;
 the RLS matrix to `RLS MATRIX: ALL ASSERTIONS PASSED`; the gateway by curl (no Origin 403, GET
 405, unknown token 404, oversize 413, rate limit 429, stale version 409); then the gate and a
 staging click-list on two phones and a PC browser — the owner logged in, the customer on the link.
+
+### Carried into later PRs (from PR 1's reviews)
+
+- **PR 6** — `connect-src` is derived per tier from `VITE_SUPABASE_URL`: the exact origin, and the
+  build fails if the variable is unset.
+- **PR 6** — the gate's verify for this surface runs against `vite preview`, because the dev server
+  serves no CSP.
+- **PR 6** — the demo is compiled out of the production build once real links exist.
+- **PR 6** — rate limits per IP and per link.
+- **PR 6** — `sealed` gates the fetch itself: a framed page never calls the function.
+- **PR 6** — a `hashchange` on a real link closes the page or reloads it from scratch; it never
+  swaps in the demo.
+- **PR 6** — when the page gains its `fetch` and a `connect-src`, the expected policy and the
+  forbidden-token list in `scripts/check-quote-build.mjs` change in the same PR.
+- **PR 7** — never `dangerouslySetInnerHTML` or markdown on this page: it shares an origin with the
+  staff session.
+- **PR 2** — credit lines or three-decimal quantities need the rounding edges of the totals revisited.
+- **PR 6** — the page never rewrites a real link's fragment and never puts the token in the title,
+  the WhatsApp text, an error message or telemetry.
+- **PRs 8–9** — the approved, signed and deposit states render only from the function's response,
+  never optimistically.
+- **PR 9** — the function accepts a signature only as a size-capped `data:image/png;base64,…` and
+  re-encodes it; the owner's view never puts a stored URL in `<img src>`.
+- **PR 9** — the ID number is never logged, and its format is validated server-side.
+- **PR 9** — the drawn signature is cleared from memory once the server confirms it.
+- **Open** — a keyboard alternative for the signature pad; an Arabic web font.
 
 ## Close-out
 

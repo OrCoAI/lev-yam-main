@@ -37,6 +37,13 @@ no-build HTML/CSS/JS forever (fast, unbreakable, editable in place); everything
 interactive lives in the platform SPA. Supabase is the single backend: database, auth,
 file storage, and the only place privileged code runs.
 
+**A third, narrow surface: `/quote/`** ([ADR 0083](decisions/0083-a-customer-reaches-one-quote-through-a-private-link-own-surface-capability-access-through-one-function.md)).
+A customer reaches one shared quote through a private link, with no login. It is its own build of
+`app-src` (`vite.quote.config.ts`), served outside `/app`, and shares no code path with the staff
+app: its module (`src/modules/quotes/link/`) may not import the Supabase client, the auth layer or
+the shell, and a test enforces that. Its only backend is one Edge Function, `quote-link`; it never
+holds a Supabase client or key.
+
 ## 2. Security
 
 **The trust model in one sentence: the browser is untrusted, Postgres RLS is the law.**
@@ -66,8 +73,17 @@ file storage, and the only place privileged code runs.
   client cannot violate them.
 - **Auditability.** Signing captures who/when/IP/user-agent; tables carry timestamps;
   auth events live in Supabase Auth logs.
+- **The quote link is a capability, not an identity.** Whoever holds the link sees that one
+  quote and nothing else. The token travels in the URL fragment and in POST bodies only, `anon`
+  is granted nothing on `quotes`, and one Edge Function is the only door (ADR 0083). The page
+  carries no analytics tag and a Content-Security-Policy written at build. Inside another site's
+  frame it opens no quote and shows the closed card — it never navigates the top window.
 - **What robots.txt is not.** `/app` and `pos.html` are excluded from crawlers, but
-  that's etiquette, not security — the login + RLS are the actual gate.
+  that's etiquette, not security — the login + RLS are the actual gate. `/quote/` is deliberately
+  **not** in `robots.txt`: it carries a `noindex` tag, and a crawler barred from the page could
+  never read it and might list the bare address. The page itself holds no customer data — a
+  quote loads only with the link's token, which lives in the URL fragment and is never sent to a
+  crawler (ADR 0083).
 - **Backups.** Code: git/GitHub. Data: Supabase automated backups (verify PITR tier as
   data grows). Legacy quotes app: the private backup repo.
 
@@ -217,6 +233,12 @@ password, token, WebAuthn credential, or **any error message text** — an invit
 embeds the invitee's address. This is enforced by the wrapper (`supabase/functions/_shared/otel.ts`),
 not by call-site discipline: `report()` accepts a fixed type and `sanitize()` gates every value,
 including the span name. Adding a field is a decision, not a convenience.
+
+**The quote link's function is under the same allow-list** (ADR 0083 §7). `quote-link` is called by
+people who are not staff, so its spans never carry the link's token, a typed name, an ID number, an
+IP address, or any comment or change-request text — action, step, outcome, error class and code,
+duration and HTTP status only. What the signing record keeps (name, time, IP, device) lives in the
+database, never in telemetry.
 
 **Telemetry is additive and never load-bearing** (the general rule is §6, *Side systems*). With no `OTEL_*` secrets the SDK is never even
 imported and the functions behave exactly as before (invariant 7). A broken exporter degrades to
