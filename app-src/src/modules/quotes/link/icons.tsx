@@ -18,6 +18,12 @@ export const PenIcon = () => <Svg><path d="M4 20h4L19 9l-4-4L4 16v4Z" /><path d=
 export const FwdIcon = () => <Svg w={2.4}><path d="m14 6-6 6 6 6" /></Svg>
 export const BackIcon = () => <Svg w={2.4}><path d="m10 6 6 6-6 6" /></Svg>
 export const ChevIcon = () => <Svg w={2.4}><path d="m6 9 6 6 6-6" /></Svg>
+export const EyeIcon = () => (
+  <Svg>
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+    <circle cx="12" cy="12" r="3" />
+  </Svg>
+)
 export const DownIcon = () => <Svg><path d="M12 4v11M7 11l5 5 5-5M5 20h14" /></Svg>
 
 export function Wave() {

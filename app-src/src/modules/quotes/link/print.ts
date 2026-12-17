@@ -8,8 +8,8 @@
 import { translate } from './i18n'
 import type { Lang } from './types'
 
-/** What a print puts in the PDF: the whole contract, or only the agreed quote (appendix A). */
-export type PrintWhat = 'contract' | 'quote'
+/** What a print puts in the PDF: the whole contract, only the agreed quote, or the open quote as it stands (offer). */
+export type PrintWhat = 'contract' | 'quote' | 'offer'
 
 /** The restore of the print in progress, if any: a new print ends the previous one before starting. */
 let pendingRestore: (() => void) | null = null

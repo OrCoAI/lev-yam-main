@@ -1,6 +1,5 @@
 // A section of the page that folds once the contract is signed. Before the signing every section
-// is open, as it always was; after it only the signed contract stays open and the rest fold to
-// their headings, so the signatures and the PDF button are what the customer sees first. Printing
+// is open, as it always was; after it every section, the signatures included, folds to its heading. Printing
 // unfolds everything (link.css), so the PDF always carries the whole contract.
 import type { ReactNode } from 'react'
 import { ChevIcon } from './icons'
