@@ -28,6 +28,9 @@ quotes kickoff PR #222, which its own session rebases and merges.
 4. **The `/app` module and editing from the page are parked** in `docs/ideas.md` for the January monthly batch.
 5. **Step 0's last two lines move out:** the Google Business Profile request becomes a line of step 5, and #222
    belongs to the quotes track. Step 0 has no open line left and is ticked at its run sheet's close-out.
+6. **Step 0 closes before its last done-when** (owner, 2026-12-17, the same session): the close-out is written and the
+   step ticked on 2026-12-17, three days before the Sunday report of 2026-12-20 can show that the pause flags are
+   gone. That check moves to step 1 as a line to watch.
 
 ## Consequences
 
