@@ -101,11 +101,12 @@ not current.*
   - [ ] Re-lay out the two existing reels to the Meta safe zone
   - [ ] Arabic native-reader pass on the weekend copy; the owner sets the `/app/events` weekend item to the FACTS
         hours (**blocks the first post**)
-- [ ] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
+- [x] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
       outcome **did not**: 0 of 4 weeks with a pack on every channel; the weekly pack is paused until step 4
-      (ADR 0081). **Close-out owed — step 0**; ticked when it is written
+      (ADR 0081). Closed out 2026-12-17 (step 0)
 - [x] **1a. Site redesign, business first** — [plans/site-redesign-business-first.md](plans/site-redesign-business-first.md), PR #196 —
-      outcome check **2026-12-16** (step 0)
+      outcome **did not** (2026-12-17): the homepage sends 12.3% of its sessions to `/business/`, which turned none
+      into a WhatsApp click
 - [x] **2. Weekly marketing report** — [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md), PR #173 — outcome
       **did not** (the report ships every Sunday; the cadence it tracks was met 0 of 3 weeks). Facebook's post list
       is proven (the rerun on #193 lists the two reels of 2026-11-11); its reaction and comment counts are refused
@@ -173,7 +174,8 @@ time every week, and no empty week.*
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
         plan + ADR 0077, awaiting Gate 1), `adr-arize-ax-data-flow` (ADR 0074), `video-group-visit` (the reel)
-  - [ ] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
+  - [x] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
+        — written 2026-12-17
   - [ ] **The pause, made complete:** a `retired:` state for content records (`content/README.md`,
         `scripts/content-freshness.mjs`, `scripts/check-content.mjs`, a line in ADR 0069); the **15** unposted pieces
         retired (17 records, 2 posted on 2026-11-04); the cadence target in `content/channels.json` paused with the
@@ -181,10 +183,10 @@ time every week, and no empty week.*
         "overdue: ig, fb, gbp, wa" whatever the cadence says), the idea cards older than 56 days (11 cross on 12-17,
         five more on 12-22), and the report's "drafted, never marked posted" line, which counts every record (17, where
         15 are unposted). The Sunday report then stops flagging what the owner paused
-  - [ ] **Dependabot auto-merge is broken:** `dependabot-auto-merge.yml` has ended `startup_failure` on every run since
-        2026-12-03 (17 runs, human PRs included). Cause (2026-12-13): GitHub blocks `pull_request_target` by default
-        in public repos from 2026-12-02; the fix moves it to `pull_request` (plan task B). Tier A. Until it is merged,
-        npm minor/patch bumps are merged by hand (as #219 was)
+  - [x] **Dependabot auto-merge was broken** (`startup_failure` on every run from 2026-12-03: GitHub blocks
+        `pull_request_target` by default in public repos from 2026-12-02) — fixed by #227 (2026-12-13), which moves it
+        to `pull_request`: runs end `skipped` on human PRs again, and `success` with auto-merge queued on dependabot
+        npm PRs (#233, 2026-12-17)
   - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
         [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
         itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps
@@ -194,11 +196,9 @@ time every week, and no empty week.*
         carry price fields (`app-src/src/modules/quotes/defaults.ts`, since 2026-07-08). They are emptied in one Tier-A
         PR, and the dev-preview fixtures are checked in the same pass. New quotes open without prefilled prices until
         the quotes track moves the defaults into the database
-  - [ ] 1a's outcome check, due **2026-12-16** — its second measure (the share of homepage sessions that go on to
-        `/business/`, target 15%) has no read today: `scripts/analytics-snapshot.mjs` asks GA4 for landing pages, not
-        for `page_view` by `page_referrer`, so the read is added first (by hand once, or in the snapshot). The first
-        measure stands at 0 and 1 `whatsapp_click` in the page's two reported weeks, against 5 a week. The verdict says
-        what follows it, and settles the old `lev-yam-b2b` repo, which the plan keeps "until the outcome check"
+  - [x] 1a's outcome check — **did not** (2026-12-17): 0 `whatsapp_click` on `/business/` in 22 days vs 5 a
+        week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
+        and 9; `lev-yam-b2b` to be archived (owner).
   - [ ] **Dependabot security alerts on** (owner, in the repo's settings) — they are disabled, so with the auto-merge
         broken nothing watches the platform's dependencies
   - [ ] **The Google Business Profile API access request filed** (owner; the steps are the owner's setup under
@@ -260,6 +260,9 @@ time every week, and no empty week.*
         step that links a plan as "in progress" (step 3 links one) and offers a lane item only once the block has none
         left, so a quotes PR never reaches the board; (i) ARCHITECTURE says "CI has exactly two secrets" (ten exist)
         and `supabase/README.md` that self-signup is open on prod
+  - [ ] **The POS menu exemption written into CLAUDE.md** (Tier A, the leash): the "No prices anywhere in the repo"
+        line names what [ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md) decided —
+        the rule covers the venue's offer; the POS menu prices in its schema seed are exempt
   - [ ] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
         passkey `login/options` (a pre-auth amplification vector)
   - [ ] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;

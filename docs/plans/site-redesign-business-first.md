@@ -302,4 +302,25 @@ holds private working files), intact and not archived, until the outcome check.
 **Outcome check:** 2026-12-16.
 
 ## Outcome check
-*(appended on the check date: metric value vs target, verdict, what it changes)*
+**2026-12-17** (one day after the check date; window 2026-11-25 → 12-16, 22 days) — **did not.**
+
+- **(1) `whatsapp_click` with `page_slug = business`: 0 in 22 days vs target ≥ 5 a week.** GA4, read once by
+  the owner with a one-off query of the property (step 0, task F). Not an instrumentation gap: a click on a
+  `/business/` WhatsApp button sends `whatsapp_click` with `page_slug: business` (checked on localhost
+  2026-12-17), and the reports' landing-page tables agree (0 and 1 clicks from 16 and 5 `/business` landing
+  sessions, #206, #214; none in #229).
+- **(2) Homepage sessions that went on to `/business/`: 12.3% vs target ≥ 15%** — 33 of the 268 sessions that
+  viewed the homepage reached `/business/` with the homepage as referrer (34 views); 1 more came from another
+  page of the site and 8 from outside. Close to the target, not at it.
+- **The guard — site-wide `whatsapp_click` not below its 4-week average on the ship date: broken, slightly.**
+  51 in 22 days ≈ 16 a week vs about 18 a week (the four weeks before W48, report #206); the late-November
+  peak was the `/happening/` pages, not the business offer.
+- **What it changes.** The homepage now sends people to the business page — the link works — but the page
+  turns none of them into a conversation: 42 sessions, 0 clicks. The visitors who reach it are mostly the
+  homepage's community and initiatives audience, not business buyers, and no step brings it business traffic
+  before step 9. So: (a) this verdict is the baseline step 8 (venue rental) and step 9 (Google Ads) start
+  from — 0 clicks from 42 sessions on the page that carries the positioning, and paid traffic is not pointed
+  at it until its conversion is understood; (b) GA4 gets the `pagePath × pageReferrer` read in the snapshot
+  at step 5, so the next check needs no one-off query; (c) **`OrCoAI/lev-yam-b2b` is archived** (owner's decision,
+  2026-12-17; the owner clicks Archive in its settings): the move itself worked and `/business/` serves the page, so the old repo is kept read-only, not
+  deleted.
