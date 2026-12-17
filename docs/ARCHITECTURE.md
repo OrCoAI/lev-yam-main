@@ -200,13 +200,13 @@ flexible"* — maps to specific structural choices:
 
 **Two environments, deliberately separate, both the owner's.** Dynatrace RUM + business events
 cover the **public marketing site** *(the environment that held them was deactivated — found
-2026-09-09; a new dedicated environment replaces it, ADR 0038; until the tag is swapped the RUM
-line is dead on production)* (`index.html`, `js/wa-track.js`, `/stories/`). The **Bluebox**
+2026-09-09; the home is **retired**, ADR 0079: the dead tag is removed and the events worth keeping
+move to GA4 in the hygiene block — until then this line is dead on production)* (`index.html`, `js/wa-track.js`, `/stories/`). The **Bluebox**
 environment holds **platform edge-function traces**. They are not merged; the Meta/GA4/Dynatrace
 split described in `CLAUDE.md` is untouched by platform telemetry.
 
-**What is instrumented:** the three Supabase Edge Functions — the only server-side code the
-platform owns. `app-src/` is deliberately **not** instrumented (it is a browser app; RUM already
+**What is instrumented:** the five Supabase Edge Functions (`admin-invite`, `admin-user-ops`,
+`passkey-verify`, `rebuild-site`, `translate`) — the only server-side code the platform owns. `app-src/` is deliberately **not** instrumented (it is a browser app; RUM already
 covers it, and an ingest token must never reach a `VITE_*` variable). Postgres is a managed
 service, not ours to instrument.
 
@@ -235,8 +235,8 @@ and decisions: [plans/bluebox-observability.md](plans/bluebox-observability.md).
 rule stopped being honor-system).*
 
 - **`main` is branch-protected** (GitHub setting, applied 2026-09-09 through the API and
-  confirmed by the owner): a pull request is required, the `build` job of `ci.yml` must be
-  green, direct pushes are rejected **for admins too**, force-pushes and deletion are disabled.
+  confirmed by the owner): a pull request is required, the `build` job of `ci.yml` and the `tier`
+  job of `tier.yml` must be green, direct pushes are rejected **for admins too**, force-pushes and deletion are disabled.
   No approval count is required — one-person org; review depth comes from the **risk tiers** in
   `CLAUDE.md` instead (declared per PR, floor-checked by `scripts/check-tier.mjs`, ADR 0015). Changing this setting is an owner action, recorded as an ADR.
 - **`ci.yml` is the required check** on every PR: permission-mirror, migration-baseline and

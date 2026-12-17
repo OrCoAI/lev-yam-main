@@ -683,4 +683,22 @@ CLAUDE.md; the paged hub keeps the full list in the built HTML (P4, crawlable); 
 prod that the grant audit cannot see. **Verdict: aligned.**
 
 ## Outcome check
-*(appended on the check date: metric value vs target, verdict, what it changes)*
+**2026-12-10** (50 days after the check date) — **worked.**
+
+- **(1) `whatsapp_click` on `happening` / `happening-*`, first 21 days (2026-09-30 → 10-21):
+  11 vs target ≥ 10.** From the weekly reviews' per-page lists, which are complete in these
+  windows (each week's top pages sum to its total): W40 (09-27→10-03) 2 — `happening-sunday-community`
+  1, `happening-walking` 1, both item pages that exist only since PR 2 on 09-30, so inside the
+  window · W41 (10-04→10-10) 6 — `happening-walking` 4, `happening` 2 · W42 (10-11→10-17) 3 —
+  `happening-walking` 2, `happening` 1 · W43 (10-18→10-24) 0.
+- **(2) Sessions on `/happening/*` (first read, no pass line):** not broken out per landing page until
+  the marketing report began (W44). Since then the initiative pages lead: `/happening/walking` 94
+  sessions (W47), `/happening/singingwithmiri` 87 (W46) and 113 (W48), `/happening/tomerf` 31 (W48);
+  in W49 singingwithmiri was the top landing page of the whole site (40 of 90).
+- **(3) GSC impressions for `/happening/*`:** first appear in the W49 report (11-27→12-03:
+  singingwithmiri and walking 1 click each); not readable for the 21-day window.
+- **(4) `share_click` by channel:** not read by any report — cannot tell.
+- **What it changes:** the bet held, and more strongly after the window than inside it. The monthly
+  review of 2026-12-02 (#208, signal 2) ranks these pages above every social channel as a traffic
+  source; that is input for the item-1 alignment. Two read gaps to close: `share_click` in the
+  marketing report, and per-URL GSC impressions for `/happening/*`.

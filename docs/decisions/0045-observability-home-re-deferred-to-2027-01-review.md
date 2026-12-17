@@ -1,7 +1,7 @@
 # 0045 — The observability home is re-deferred to the 2027-01-01 quarterly review; the dated re-check list for that review
 
 - **Date:** 2026-09-22
-- **Status:** deferred — 2027-01-01 quarterly review — re-defers the open half of [0038](0038-new-dedicated-dynatrace-environment.md), carried in by [0041](0041-observability-home-deferred-to-first-quarterly-review.md); re-check list extended by [0065](0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md)
+- **Status:** decided — had been deferred to the 2027-01-01 quarterly review; re-defers the open half of [0038](0038-new-dedicated-dynatrace-environment.md), carried in by [0041](0041-observability-home-deferred-to-first-quarterly-review.md); re-check list extended by [0065](0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md) — **decided 2026-12-10 by [0079](0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)** (closed)
 - **Decided by:** owner (first quarterly review, agenda item 3, [issue #62](https://github.com/OrCoAI/lev-yam-main/issues/62))
 - **Source:** issue #62 §8; owner's verdicts in session
 
@@ -50,6 +50,7 @@ The next review's evidence pack must carry these, and the agenda decides each:
 4. **Break-glass account** — email confirmation verified, or still unknown (roadmap item).
 5. **`GOOGLE_SA_KEY`** rotation, in the same session as item 3; delete the unused
    `ANTHROPIC_API_KEY` secret there too. *(added 2026-10-07, [0065](0065-roadmap-consolidated-q4-mandate-merged-to-five-lines.md))*
+   Rotate `META_ACCESS_TOKEN` with it: it does not expire by itself. *(added 2026-11-25, [plans/marketing-weekly-report.md](../plans/marketing-weekly-report.md), Delivery item 4 and Close-out)*
 6. **The dead Dynatrace RUM tag** on the marketing site (404 since 2026-09-09) — follows item 1's
    verdict. *(added 2026-10-07, 0065)*
 7. **Skill evals** — the first real run of every `.claude/skills/*/EVALS.md`, done before the review
