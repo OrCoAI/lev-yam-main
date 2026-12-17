@@ -101,9 +101,9 @@ not current.*
   - [ ] Re-lay out the two existing reels to the Meta safe zone
   - [ ] Arabic native-reader pass on the weekend copy; the owner sets the `/app/events` weekend item to the FACTS
         hours (**blocks the first post**)
-- [ ] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
+- [x] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
       outcome **did not**: 0 of 4 weeks with a pack on every channel; the weekly pack is paused until step 4
-      (ADR 0081). **Close-out owed — step 0**; ticked when it is written
+      (ADR 0081). Closed out 2026-12-17 (step 0)
 - [x] **1a. Site redesign, business first** — [plans/site-redesign-business-first.md](plans/site-redesign-business-first.md), PR #196 —
       outcome check **2026-12-16** (step 0)
 - [x] **2. Weekly marketing report** — [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md), PR #173 — outcome
@@ -173,7 +173,8 @@ time every week, and no empty week.*
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
         plan + ADR 0077, awaiting Gate 1), `adr-arize-ax-data-flow` (ADR 0074), `video-group-visit` (the reel)
-  - [ ] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
+  - [x] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
+        — written 2026-12-17
   - [ ] **The pause, made complete:** a `retired:` state for content records (`content/README.md`,
         `scripts/content-freshness.mjs`, `scripts/check-content.mjs`, a line in ADR 0069); the **15** unposted pieces
         retired (17 records, 2 posted on 2026-11-04); the cadence target in `content/channels.json` paused with the
@@ -181,10 +182,10 @@ time every week, and no empty week.*
         "overdue: ig, fb, gbp, wa" whatever the cadence says), the idea cards older than 56 days (11 cross on 12-17,
         five more on 12-22), and the report's "drafted, never marked posted" line, which counts every record (17, where
         15 are unposted). The Sunday report then stops flagging what the owner paused
-  - [ ] **Dependabot auto-merge is broken:** `dependabot-auto-merge.yml` has ended `startup_failure` on every run since
-        2026-12-03 (17 runs, human PRs included). Cause (2026-12-13): GitHub blocks `pull_request_target` by default
-        in public repos from 2026-12-02; the fix moves it to `pull_request` (plan task B). Tier A. Until it is merged,
-        npm minor/patch bumps are merged by hand (as #219 was)
+  - [x] **Dependabot auto-merge was broken** (`startup_failure` on every run from 2026-12-03: GitHub blocks
+        `pull_request_target` by default in public repos from 2026-12-02) — fixed by #227 (2026-12-13), which moves it
+        to `pull_request`: runs end `skipped` on human PRs again, and `success` with auto-merge queued on dependabot
+        npm PRs (#233, 2026-12-17)
   - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
         [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
         itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps
