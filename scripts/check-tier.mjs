@@ -34,6 +34,9 @@ const RULES = [
   ['A', /^(\.claude\/|\.mcp\.json$|\.gitignore$|AGENTS\.md$|(.*\/)?CLAUDE\.md$|video\/GUIDELINES\.md$)/],   // instructions, permissions, publication allowlist; the video guidelines (ADR 0064)
   ['A', /^(scripts\/check-tier\.mjs$|scripts\/verify\/|\.github\/pull_request_template\.md$)/], // the gate's own tooling
   ['A', /^(\.node-version$|app-src\/(\.oxlintrc\.json|vitest\.config\.ts)$)/],   // what decides whether lint/test can fail (Step 3)
+  ['A', /^app-src\/src\/modules\/quotes\/link\/boundary\.test\.ts$/],              // not a unit test but the guard that keeps the customer page off the staff client (ADR 0083 §8)
+  ['A', /^app-src\/src\/modules\/quotes\/link\/(?!.*\.test\.tsx?$)/],                // the customer's signing page: its CSS and dictionary decide what a customer sees and agrees to, so no exception below may demote them
+  ['A', /^scripts\/check-quote-build\.mjs$/],                                    // the build-time guard of that page's CSP and "no network" (ADR 0083)
   // ── 2. exceptions inside A directories ─────────────────────────────────────
   ['C', /^app-src\/src\/.*\.test\.tsx?$/],                                        // vitest (Step 3)
   ['C', /^app-src\/src\/modules\/[a-z]+\/i18n\.ts$/],                              // module dictionaries (lib/i18n.tsx is the runtime → A)
@@ -47,6 +50,7 @@ const RULES = [
   ['A', /^\.github\/workflows\//],
   ['A', /^scripts\/.*\.sh$/],                                                     // assemble/build/audit — the deploy path
   ['A', /^js\/(vendor-tags|wa-track)\.js$/],                                      // analytics / RUM wiring (three vendors)
+  ['A', /^app-src\/(quote\/|vite\.quote\.config\.ts$)/],                              // the customer-facing quote page: its entry, CSP and build (ADR 0083)
   ['A', /^app-src\/src\/(lib|shell)\//],                                          // auth, passkeys, permissions, client, i18n runtime
   ['A', /^app-src\/src\/modules\/(finance|pos|quotes|users)\//],                  // money spine, payments, signing, identity admin
   // ── 4. Tier C ────────────────────────────────────────────────────────────────
@@ -98,7 +102,8 @@ try { execFileSync('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}
 // Shallow CI clone (fetch-depth 2, base = HEAD^1) has no merge base beyond the parent; two-dot is exact there.
 let from = base
 try { from = execFileSync('git', ['merge-base', base, 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { /* shallow */ }
-const files = git('diff', '--name-only', from, 'HEAD').split('\n').filter(Boolean)
+// --no-renames: a renamed file is listed under its old path too, so moving a leash file out of its path cannot shed its tier
+const files = git('diff', '--name-only', '--no-renames', from, 'HEAD').split('\n').filter(Boolean)
 if (files.length === 0) { console.log('check-tier: no changed files against base — nothing to check'); process.exit(0) }
 
 const mapped = files.map((f) => [f, tierFor(f, dependabot)])

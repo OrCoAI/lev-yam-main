@@ -101,11 +101,12 @@ not current.*
   - [ ] Re-lay out the two existing reels to the Meta safe zone
   - [ ] Arabic native-reader pass on the weekend copy; the owner sets the `/app/events` weekend item to the FACTS
         hours (**blocks the first post**)
-- [ ] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
+- [x] **1. Content & media optimization** — [plans/content-media-foundation.md](plans/content-media-foundation.md), PRs #133–#161 —
       outcome **did not**: 0 of 4 weeks with a pack on every channel; the weekly pack is paused until step 4
-      (ADR 0081). **Close-out owed — step 0**; ticked when it is written
+      (ADR 0081). Closed out 2026-12-17 (step 0)
 - [x] **1a. Site redesign, business first** — [plans/site-redesign-business-first.md](plans/site-redesign-business-first.md), PR #196 —
-      outcome check **2026-12-16** (step 0)
+      outcome **did not** (2026-12-17): the homepage sends 12.3% of its sessions to `/business/`, which turned none
+      into a WhatsApp click
 - [x] **2. Weekly marketing report** — [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md), PR #173 — outcome
       **did not** (the report ships every Sunday; the cadence it tracks was met 0 of 3 weeks). Facebook's post list
       is proven (the rerun on #193 lists the two reels of 2026-11-11); its reaction and comment counts are refused
@@ -144,9 +145,10 @@ record: [plans/quarterly-review-2026-12-early.md](plans/quarterly-review-2026-12
 **steps** (a *block* is a `## ` section — the Blocks rule). **Everything finishes by 2027-02-28** (owner, 2026-12-10):
 every step carries its own dates, the steps overlap, and each ships a first version. "Finished" means live and closed
 out; the outcome checks of steps 2b, 4, 5, 6, 8 and 9 fall in March. **The number is the rank:** when two steps need
-the owner in the same week the lower number goes first, and the mandate goes before the quotes parallel track
-(PR #222), which waits for March apart from its kickoff documents. Steps 2, 2b, 3, 4, 5, 6, 8 and 9 are each their own
-initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
+the owner in the same week the lower number goes first, and the mandate goes before the parallel tracks — quotes
+(building since 2026-12-17, [ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)), and the roadmap board
+([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). Steps 2, 2b, 3,
+4, 5, 6, 8 and 9 are each their own initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
 spec per session: overlapping steps run in separate sessions. The weekly content pack is **paused** until step 4 is
 live. Step 2's design may reorder the steps after it, inside the same deadline. Positioning, carried from ADR 0046 and
 not revisited at this review: **"Focus on private and business events — we want a lot of focus on the venue and what it
@@ -167,46 +169,36 @@ time every week, and no empty week.*
 | 2027-02-08 → 02-27 | 8 Venue rental · 9 Google Ads (paid path proven by 02-20) |
 | 2027-02-22 → 02-26 | 7 The 2027 milestones session |
 
-- [ ] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
-      actions (four left; action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*
+- [x] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
+      actions (action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*.
+      **Closed 2026-12-17** — [the close-out](plans/close-the-quarter-2026-12.md#close-out). Its last two lines moved
+      out (the Google Business Profile request to step 5, #222 to the quotes parallel track), and the 12-20 report
+      check is a step 1 line to watch
+      ([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md))
   - [x] Merge this review's docs PR (#221) — merged 2026-12-10
   - [x] Merge #220 (video guidelines W45–W50) — merged 2026-12-10, before the Monday refresh
   - [x] The work that lived only on the owner's machine is on GitHub (2026-12-10): `social-publishing-draft` (the 1b
         plan + ADR 0077, awaiting Gate 1), `adr-arize-ax-data-flow` (ADR 0074), `video-group-visit` (the reel)
-  - [ ] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
-  - [ ] **The pause, made complete:** a `retired:` state for content records (`content/README.md`,
-        `scripts/content-freshness.mjs`, `scripts/check-content.mjs`, a line in ADR 0069); the **15** unposted pieces
-        retired (17 records, 2 posted on 2026-11-04); the cadence target in `content/channels.json` paused with the
-        pack — and the three flags that target does not reach: each channel's `freshness.pack_days` (the report prints
-        "overdue: ig, fb, gbp, wa" whatever the cadence says), the idea cards older than 56 days (11 cross on 12-17,
-        five more on 12-22), and the report's "drafted, never marked posted" line, which counts every record (17, where
-        15 are unposted). The Sunday report then stops flagging what the owner paused
-  - [ ] **Dependabot auto-merge is broken:** `dependabot-auto-merge.yml` has ended `startup_failure` on every run since
-        2026-12-03 (17 runs, human PRs included). Cause (2026-12-13): GitHub blocks `pull_request_target` by default
-        in public repos from 2026-12-02; the fix moves it to `pull_request` (plan task B). Tier A. Until it is merged,
-        npm minor/patch bumps are merged by hand (as #219 was)
-  - [ ] #218: the oxlint warnings paid down (30 against the cap of 24; the ratchet stands,
-        [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md)); #218
-        itself is closed until the fix lands, then recreated. Merged 2026-12-10: #219, and the two GitHub-Actions bumps
-        #216 and #217 (#217 two days ahead of [ADR 0085](decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)'s
-        seven, on the owner's instruction — Sunday 2026-12-13 is the first report run on it)
-  - [ ] **Prices out of the public repo** (owner, 2026-12-10: "Remove this week"): the quotes module's default lines
-        carry price fields (`app-src/src/modules/quotes/defaults.ts`, since 2026-07-08). They are emptied in one Tier-A
-        PR, and the dev-preview fixtures are checked in the same pass. New quotes open without prefilled prices until
-        the quotes track moves the defaults into the database
-  - [ ] 1a's outcome check, due **2026-12-16** — its second measure (the share of homepage sessions that go on to
-        `/business/`, target 15%) has no read today: `scripts/analytics-snapshot.mjs` asks GA4 for landing pages, not
-        for `page_view` by `page_referrer`, so the read is added first (by hand once, or in the snapshot). The first
-        measure stands at 0 and 1 `whatsapp_click` in the page's two reported weeks, against 5 a week. The verdict says
-        what follows it, and settles the old `lev-yam-b2b` repo, which the plan keeps "until the outcome check"
-  - [ ] **Dependabot security alerts on** (owner, in the repo's settings) — they are disabled, so with the auto-merge
-        broken nothing watches the platform's dependencies
-  - [ ] **The Google Business Profile API access request filed** (owner; the steps are the owner's setup under
-        "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md): a dedicated Manager account,
-        a Cloud project, the request) — "Google's approval has no known duration", and step 5 needs it on 2027-01-24
-  - [ ] **The quotes kickoff PR (#222)** rebased onto this block by its own session, then merged: its base branch is
-        already merged, its text says "blocks 0–8", and its schema files start at `62_`, the number the 1b draft also
-        takes — one of the two moves
+  - [x] Item 1's close-out in [plans/content-media-foundation.md](plans/content-media-foundation.md); then tick it above
+        — written 2026-12-17
+  - [x] **The pause, made complete** — #235 (2026-12-17): one `paused` block in `content/channels.json` switches off
+        the cadence, the per-channel overdue and the stale idea cards; the 15 unposted pieces carry `retired:` (ADR 0069,
+        amended 2026-12-17); the marketing report prints one "Paused by the owner" line in their place. To watch: the
+        Sunday report of 2026-12-20 carries none of the four flags
+  - [x] **Dependabot auto-merge was broken** (`startup_failure` on every run from 2026-12-03: GitHub blocks
+        `pull_request_target` by default in public repos from 2026-12-02) — fixed by #227 (2026-12-13), which moves it
+        to `pull_request`: runs end `skipped` on human PRs again, and `success` with auto-merge queued on dependabot
+        npm PRs (#233, 2026-12-17)
+  - [x] **#218: the oxlint warnings paid down** — #237 (2026-12-17): 30 → 22 with the bump applied, the cap lowered to
+        22 (the ratchet, ADR 0080); #218's successor #233 then merged by itself through the fixed auto-merge
+  - [x] **Prices out of the public repo** — #236 (2026-12-17): the quotes module's default lines and the contract's
+        fee defaults are empty, and the dev fixtures carry plainly made-up money. New quotes open without prefilled prices
+        until the quotes track moves the defaults into the database. Git history keeps the old values (not rewritten);
+        the POS menu prices are exempt ([ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md))
+  - [x] 1a's outcome check — **did not** (2026-12-17): 0 `whatsapp_click` on `/business/` in 22 days vs 5 a
+        week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
+        and 9; `lev-yam-b2b` archived 2026-12-17.
+  - [x] **Dependabot security alerts on** — enabled 2026-12-17 (the owner's instruction, through the API)
 - [ ] **1. Hygiene** *(2026-12-14 → 12-31 — all of it before 2027-01-01: that morning the quarterly and monthly jobs
       run, and `VIDEO_GUIDELINES_PAT`, set 2026-10-06, may end on 01-04)* —
       [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) §3,
@@ -260,6 +252,9 @@ time every week, and no empty week.*
         step that links a plan as "in progress" (step 3 links one) and offers a lane item only once the block has none
         left, so a quotes PR never reaches the board; (i) ARCHITECTURE says "CI has exactly two secrets" (ten exist)
         and `supabase/README.md` that self-signup is open on prod
+  - [ ] **The POS menu exemption written into CLAUDE.md** (Tier A, the leash): the "No prices anywhere in the repo"
+        line names what [ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md) decided —
+        the rule covers the venue's offer; the POS menu prices in its schema seed are exempt
   - [ ] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
         passkey `login/options` (a pre-auth amplification vector)
   - [ ] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;
@@ -279,6 +274,10 @@ time every week, and no empty week.*
         day counted twice, `claude.yml` starting on a bot PR whose body says "@claude"); the two events follow-ups
         (`friendlyError`'s raw text; `events.tasks` readable with `events.view` alone) moved into
         [modules/events.md](modules/events.md); the `users-hardening` verdict dated
+  - [ ] **To watch: the Sunday report of 2026-12-20** carries none of the four flags the owner paused (the cadence,
+        per-channel overdue, stale idea cards, "drafted, never marked posted") — step 0's last done-when condition,
+        moved here when step 0 closed on 2026-12-17 (ADR 0089). If the report still flags one, this line becomes the
+        fix to #235's `paused` switch
 - [ ] **2. Community tiers — the design** *(2026-12-20 → 2027-01-09; the kickoff session with the owner is in
       December, beside step 1)* — three tiers, all in the platform: **followers** (marketing; a very easy sign-in),
       **deeper involvement**, **community leaders** (the Create circle, earlier than the removed Phase 3 planned —
@@ -349,7 +348,7 @@ time every week, and no empty week.*
   - [ ] **The closed block's lines that wait here:** the render smoke in `ci.yml`, the Meta safe-zone re-layout, and
         the weekend copy's Arabic pass with the `/app/events` weekend hours (**blocks the first post**)
 - [ ] **5. Every channel connected and measured** *(2027-01-24 → 02-13)* — **connect Google Business** (the `GBP_*`
-      secrets have never been set; the access request is filed in step 0) and run its loop: posts, photos, review
+      secrets have never been set; the access request, below, is filed first) and run its loop: posts, photos, review
       replies — and, checked first against Google's current rules, Q&A and `AggregateRating` on the site (both may be
       moot: the Q&A API may be retired, and a business's own rating markup may earn no stars) → *GBP calls and
       direction requests*; the channel-profile fix list in [`content/channels/`](../content/channels/) — the fields a
@@ -367,6 +366,10 @@ time every week, and no empty week.*
       question for its kickoff: which networks "all the social networks" means beyond Instagram, Facebook, Google
       Business and WhatsApp (a TikTok account is already linked from the Facebook page) → *visible and measured on
       every network, every week*
+  - [ ] **The Google Business Profile API access request filed** (owner; moved here from step 0 on 2026-12-17; the
+        steps are the owner's setup under "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md):
+        a dedicated Manager account, a Cloud project, the request) — "Google's approval has no known duration", and this
+        step needs it on 2027-01-24. The click path was given to the owner on 2026-12-17
 - [ ] **6. AI search** *(2027-02-01 → 02-20)* — the same facts everywhere (site, GBP, socials), `facts.txt` / `llms.txt`
       expansion, answer-first FAQ, the AI-citation check (the manual check of ADR 0052 until a paid source is decided);
       the search half of the old item 3 — internal links between pages, the local queries the stories do not cover;
@@ -382,7 +385,7 @@ time every week, and no empty week.*
       removed from this file on 2026-12-10,
       [ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)). It
       decides where the unpicked candidates and the internal bookings half (reservations and a staff calendar on the
-      events spine) go, where the quotes track runs from March, and what becomes of anything in this block that is not
+      events spine) go, what the quotes track's state means for the year, and what becomes of anything in this block that is not
       finished. It also places what the block's review found without a home: the Futura licence decision; the site's
       proof section and one URL per language (out of scope in
       `plans/site-redesign-business-first.md`); the pre-drafting routine and the
@@ -399,6 +402,40 @@ time every week, and no empty week.*
       source), then defined campaigns. Its kickoff also decides the home of the Meta paid track, which ADR 0068 left to
       this step. It needs step 5's UTM, step 1's renamed `source` parameter and step 2b's privacy page → *cost per
       WhatsApp conversation*
+
+## The roadmap board *(parallel track; owner, 2026-12-17)*
+
+*Runs beside the mandate and takes no rank in it
+([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). The quotes
+track is the other lane; its section is below. This file stays the single tracker: the board reads it and never
+writes it, so a change is made here and the board follows at its next snapshot.*
+
+- [ ] **The roadmap board** — a private claude.ai page that shows the current block, its steps and dates, the
+      owner's actions, the outcome checks, the module logs, the open PRs and branches, the staging queue and the
+      night-shift issues on one screen; read-only, refreshed by a snapshot a session pushes (started 2026-12-17).
+      Its generator reads `origin/main` and GitHub only — public data, nothing from the Drive fence. Edits from the
+      page and an admin module in `/app` wait in `docs/ideas.md` for the January monthly batch
+
+## Quotes — the shared quote *(parallel track; owner, 2026-12-10)*
+
+*Runs beside the mandate above and takes no rank in it
+([ADR 0082](decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)).
+One initiative through `feature-spec`; its first customer-link PR is re-checked against step 2's
+tiers design before it is built. **Building since 2026-12-17**
+([ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)): the mandate's
+deadline does not move, and in a week both need the owner the mandate step goes first.*
+
+- [ ] **The shared quote** — the quote becomes a working document shared with the customer by a private
+      link: built from three verticals (מקום / אוכל / תוכן), commented on by the customer, approved by both
+      sides, then turned into a contract generated from it and signed on the link; the calendar is the
+      module's home; every approved quote carries its expenses per vertical in the finance books and shows
+      its profit. Outcome: *deals closed through the link*.
+      [plans/quotes-shared-document.md](plans/quotes-shared-document.md) — kickoff 2026-12-10
+      (ADRs 0082–0084); **Gate 1 approved 2026-12-10**; both design mocks approved 2026-12-17, which added
+      the next step on every quote and the two recorded payments
+      ([ADR 0091](decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md))
+  - [ ] PR 1 — the customer page at `/quote/` with made-up data
+  - [ ] PRs 2–11 — per the plan's build sequence
 
 ## Parked until a trigger *(deferred)*
 

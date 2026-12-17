@@ -1,0 +1,41 @@
+// Numbers, dates, hours, the phone and ₪ amounts sit in an LTR-isolated span inside the RTL page.
+import type { ReactNode } from 'react'
+import type { Quote } from './types'
+
+export function Num({ children }: { children: ReactNode }) {
+  return <span className="num">{children}</span>
+}
+
+/** An amount with its agorot whenever it has any, so the rows of a summary add up to its total. */
+export const money = (n: number): string => {
+  // not a number: say so with a dash, never a made-up 0
+  if (!Number.isFinite(n)) return '—'
+  const v = Math.round(n * 100) / 100 || 0 // `|| 0`: an amount that rounds to nothing is 0, never −0
+  const digits = Number.isInteger(v) ? 0 : 2
+  return v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+}
+
+export function Nis({ n }: { n: number }) {
+  return <Num>{Number.isFinite(n) ? '₪' : ''}{money(n)}</Num>
+}
+
+/** yyyy-mm-dd → dd.mm.yyyy */
+export const dmy = (iso: string): string => iso.split('-').reverse().join('.')
+
+export const hoursOf = (h: Pick<Quote, 'hoursFrom' | 'hoursTo'>): string => `${h.hoursFrom}–${h.hoursTo}`
+
+const WA_NUMBER = '972506669138'
+/** the same number as people dial it */
+export const WA_DISPLAY = '050-666-9138'
+
+const waHref = (text?: string): string =>
+  `https://wa.me/${WA_NUMBER}${text ? `?text=${encodeURIComponent(text)}` : ''}`
+
+/** A link that opens WhatsApp to Lev Yam, with `text` already typed. A plain link: nothing is tracked. */
+export function WaLink({ className, text, children }: { className: string; text?: string; children: ReactNode }) {
+  return (
+    <a className={className} href={waHref(text)} target="_blank" rel="noopener noreferrer">
+      {children}
+    </a>
+  )
+}

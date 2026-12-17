@@ -1,0 +1,143 @@
+// The raised card: what to do now, how much it costs, the one action. Also the pieces the
+// dock, the price summary and the approval sheet share with it (the action button, a payment
+// row, the quote's two payments).
+import type { ReactNode } from 'react'
+import { Nis, Num, WaLink } from './format'
+import { useT, type DictKey } from './i18n'
+import { FwdIcon, TickIcon } from './icons'
+import { useLink } from './store'
+import { hasNew } from './Thread'
+import type { FactKey, View } from './types'
+import { currentStep, useDue, usePayLines } from './view'
+
+/** The page's single action. Payment happens outside the page, so after signing it is WhatsApp. */
+export function Cta({ wide = false }: { wide?: boolean }) {
+  const { t } = useT()
+  const { s, q, act } = useLink()
+  const cls = `btn cta${wide ? ' wide' : ''}`
+  if (s.view === 'quote') {
+    return (
+      <button className={cls} type="button" onClick={act.openApprove}>
+        {t('approveCta')}
+        <FwdIcon />
+      </button>
+    )
+  }
+  if (s.view === 'contract') {
+    return (
+      <button className={cls} type="button" onClick={act.toSign}>
+        {t('signFirst')}
+        <FwdIcon />
+      </button>
+    )
+  }
+  return (
+    <WaLink className={cls} text={t('waText', { n: q.number })}>
+      {s.view === 'expired' ? t('askExtend') : t('payWa')}
+    </WaLink>
+  )
+}
+
+export function PayRow({ label, n }: { label: ReactNode; n: number }) {
+  return (
+    <div className="pay-row">
+      <span>{label}</span>
+      <span className="v"><Nis n={n} /></span>
+    </div>
+  )
+}
+
+/** The quote's two payments: the deposit by its due date, the balance on the event day. */
+export function PayRows() {
+  return usePayLines().map((row) => <PayRow key={row.key} label={row.label} n={row.n} />)
+}
+
+function Ok({ children }: { children: ReactNode }) {
+  return (
+    <li className="ok">
+      <i><TickIcon /></i>
+      {children}
+    </li>
+  )
+}
+
+/** The card's title and body in each state. Only the expired title has a slot: the date the quote ran out. */
+const NOW: Record<View, readonly [title: DictKey, body: DictKey]> = {
+  quote: ['nowQuoteT', 'nowQuoteB'],
+  contract: ['nowContractT', 'nowContractB'],
+  signed: ['nowSignedT', 'nowSignedB'],
+  deposit: ['nowDepositT', 'nowDepositB'],
+  expired: ['nowExpiredT', 'nowExpiredB'],
+}
+
+export function ActionCard() {
+  const { t, tn } = useT()
+  const { s, q, canWrite, label, act } = useLink()
+  const due = useDue()
+  const v = s.view
+  const [title, body] = NOW[v]
+
+  const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
+  const pending = Object.keys(s.requests) as FactKey[]
+
+  return (
+    <section className="now" data-tone={v === 'expired' ? 'warm' : ''}>
+      <div className="now-top">
+        <span className="eyebrow">{t('stepOf', { n: currentStep(v) + 1 })}</span>
+        <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
+        <p>{t(body)}</p>
+        {fresh.map((id) => (
+          <button key={id} className="notice" type="button" onClick={() => act.gotoThread(id)}>
+            <span className="dot" />
+            <span>{t('newReply', { l: label(id) })}</span>
+            <FwdIcon />
+          </button>
+        ))}
+        {v === 'quote' && pending.length > 0 && (
+          <div className="notice">
+            <span className="dot" />
+            <span>{t('pendingReq', { l: pending.map((k) => t(k)).join(', ') })}</span>
+          </div>
+        )}
+      </div>
+      <div className="now-body">
+        <div>
+          <div className="amt-row">
+            <span className="amt-lab">{due.label}</span>
+            <span className="amt"><Nis n={due.amount} /></span>
+          </div>
+          <p className="amt-sub">{due.sub}</p>
+        </div>
+        <div className="pay">
+          {due.rows.map((row) => (
+            <PayRow key={row.key} label={row.label} n={row.n} />
+          ))}
+        </div>
+        <div className="desk-cta">
+          <Cta wide />
+        </div>
+        <ul className="oks">
+          {v === 'contract' ? (
+            <Ok>{t('bothOk')}</Ok>
+          ) : v === 'signed' ? (
+            <Ok>{t('bothSigned')}</Ok>
+          ) : v === 'deposit' ? (
+            <>
+              <Ok>{t('bothSigned')}</Ok>
+              <Ok>{t('depositOk')}</Ok>
+            </>
+          ) : (
+            <>
+              <Ok>{t('usOk')}</Ok>
+              <li>
+                <i />
+                {t('yourOk')}
+              </li>
+            </>
+          )}
+        </ul>
+        {v === 'quote' && <p className="small soft">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
+      </div>
+    </section>
+  )
+}

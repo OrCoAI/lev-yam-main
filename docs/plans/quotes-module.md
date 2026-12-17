@@ -1,5 +1,9 @@
 # Quotes Module — Migration Plan
 
+*2026-12-10: the module's next step is [quotes-shared-document.md](quotes-shared-document.md). It builds the
+online signing this plan deferred (§5, §8) and replaces §2's "`document_path` required for signed
+contracts" for contracts signed on the link ([ADR 0084](../decisions/0084-quotes-agreed-by-version-contract-generated-in-the-database-link-signed-record-is-the-row.md)).*
+
 Bring the quotes & contracts manager (today a separate local app at `~/lev-yam-quotes`:
 Python API `serve.py` + React dashboard + `quotes-tracker.json`) into the platform as the
 `quotes` module at `/app/quotes`. Slot: **the first migration** (Phase 1 in

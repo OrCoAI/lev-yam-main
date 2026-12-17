@@ -39,7 +39,8 @@ the last four weeks. Plan: `docs/plans/content-media-foundation.md` §The weekly
 
 ## 0. Last week
 
-- The post records with an empty `posted:` — one closed multi-select question: which went out?
+- The post records with an empty `posted:` and no `retired:` (a retired piece was withdrawn and never goes
+  out — ADR 0069, amended 2026-12-17) — one closed multi-select question: which went out?
   Each yes gets `posted: YYYY-MM-DD` (the day the owner names; today if they don't know). A reel's
   record carries `reel: <slug>`, or the cadence does not count it (ADR 0073). The session's PR is merged
   by Sunday evening: the marketing report reads these marks that night.
