@@ -1,16 +1,18 @@
 // Default document body for a new quote — ported verbatim from the master
 // template's DEFAULT_DATA (~/lev-yam-quotes/Lev Yam Price Quote.html), minus
-// the client fields (those live as columns on quotes.quotes).
+// the client fields (those live as columns on quotes.quotes). The lines carry no
+// price: this repo is public and holds no prices (CLAUDE.md), so a new quote opens
+// with empty price fields until the defaults move into the database.
 // Document content is Hebrew: these are customer-facing business documents.
 import type { QuoteContent } from './types'
 
 export const DEFAULT_CONTENT: QuoteContent = {
   greeting: 'מצורפת הצעת מחיר מפורטת — נשמח לתאם ולענות על כל שאלה.',
   items: [
-    { id: 'i1', desc: 'השכרת המתחם - יום שלם', qty: '1', price: '4500' },
-    { id: 'i2', desc: 'כיבוד וארוחת צהריים (לאדם)', qty: '25', price: '140' },
-    { id: 'i3', desc: 'הנחיית יום גיבוש ופעילות', qty: '1', price: '2200' },
-    { id: 'i4', desc: 'ציוד הגברה, מקרן ומסך', qty: '1', price: '850' },
+    { id: 'i1', desc: 'השכרת המתחם - יום שלם', qty: '1', price: '' },
+    { id: 'i2', desc: 'כיבוד וארוחת צהריים (לאדם)', qty: '25', price: '' },
+    { id: 'i3', desc: 'הנחיית יום גיבוש ופעילות', qty: '1', price: '' },
+    { id: 'i4', desc: 'ציוד הגברה, מקרן ומסך', qty: '1', price: '' },
   ],
   included: [
     'שימוש חופשי במתחם לב ים במלואו',

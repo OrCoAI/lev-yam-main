@@ -47,6 +47,10 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   ...over,
 })
 
+// Quote money here is plainly made up — subtotals 1000, 2000, … 10000 in list order (drafts
+// carry none), VAT on top, deposits 30% of the total, and the finance rows tied to them — so
+// no quote figure mirrors a real price (this repo is public). The POS menu lines further down
+// mirror the menu seed in supabase/schema/51_pos_menu.sql, which the POS needs.
 export const quotesFixture: QuoteRow[] = [
   q({
     quote_number: 'LY-260706-019',
@@ -81,8 +85,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-4),
     status: 'sent',
     sent_date: iso(-4),
-    subtotal: 7200,
-    final_price: 8496,
+    subtotal: 1000,
+    final_price: 1180,
   }),
   q({
     quote_number: 'LY-260701-017',
@@ -96,8 +100,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-8),
     status: 'sent',
     sent_date: iso(-7),
-    subtotal: 4200,
-    final_price: 4956,
+    subtotal: 2000,
+    final_price: 2360,
   }),
   q({
     // fixed id: finance fixtures point their provenance refs here (quote links)
@@ -111,14 +115,14 @@ export const quotesFixture: QuoteRow[] = [
     guests: '28',
     issue_date: iso(-11),
     status: 'approved',
-    subtotal: 12500,
-    final_price: 14750,
+    subtotal: 3000,
+    final_price: 3540,
     notes: 'סגרו תפריט דגים — לוודא ספק',
     content: {
       items: [
-        { id: 'a1', desc: 'אירוח במתחם לב ים — יום שלם', qty: '1', price: '6500' },
-        { id: 'a2', desc: 'ארוחת דגים מלאה', qty: '28', price: '180' },
-        { id: 'a3', desc: 'סדנת רשתות עם דייג מקומי', qty: '1', price: '960' },
+        { id: 'a1', desc: 'אירוח במתחם לב ים — יום שלם', qty: '1', price: '2000' },
+        { id: 'a2', desc: 'ארוחת דגים מלאה', qty: '28', price: '25' },
+        { id: 'a3', desc: 'סדנת רשתות עם דייג מקומי', qty: '1', price: '300' },
       ],
     },
   }),
@@ -133,8 +137,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-17),
     status: 'approved',
     event_confirmed: true,
-    subtotal: 8400,
-    final_price: 9912,
+    subtotal: 4000,
+    final_price: 4720,
     prep_checklist: [
       { text: 'אישור סופי של מספר אורחים', done: true },
       { text: 'הזמנת דגים מהמזח', done: true },
@@ -153,8 +157,8 @@ export const quotesFixture: QuoteRow[] = [
     guests: '60',
     issue_date: iso(-24),
     status: 'declined',
-    subtotal: 22000,
-    final_price: 25960,
+    subtotal: 5000,
+    final_price: 5900,
     notes: 'גדול מדי למתחם — הפניתי לחוף הצפוני',
   }),
   q({
@@ -166,8 +170,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-29),
     status: 'expired',
     sent_date: iso(-29),
-    subtotal: 5100,
-    final_price: 6018,
+    subtotal: 6000,
+    final_price: 7080,
   }),
   q({
     quote_number: 'LY-260601-012',
@@ -179,8 +183,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-38),
     status: 'paid',
     paid_date: iso(-17),
-    subtotal: 10500,
-    final_price: 12390,
+    subtotal: 7000,
+    final_price: 8260,
   }),
   q({
     quote_number: 'LY-260520-011',
@@ -193,8 +197,8 @@ export const quotesFixture: QuoteRow[] = [
     status: 'paid',
     paid_date: iso(-38),
     archived: true,
-    subtotal: 7800,
-    final_price: 9204,
+    subtotal: 8000,
+    final_price: 9440,
   }),
   // Confirmed + event date passed + not yet paid — exercises the
   // "waiting for payment" tint/badge/filter (2026-07-13 batch).
@@ -208,8 +212,8 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-25),
     status: 'approved',
     event_confirmed: true,
-    subtotal: 6600,
-    final_price: 7788,
+    subtotal: 9000,
+    final_price: 10620,
   }),
   // Confirmed + already paid — exercises the calendar "confirmed only" fix:
   // must still show up on the calendar even though it's out of the live view.
@@ -224,8 +228,8 @@ export const quotesFixture: QuoteRow[] = [
     status: 'paid',
     event_confirmed: true,
     paid_date: iso(-28),
-    subtotal: 5400,
-    final_price: 6372,
+    subtotal: 10000,
+    final_price: 11800,
   }),
 ]
 
@@ -421,7 +425,7 @@ export const financeEntriesFixture = [
   },
   {
     id: '00000000-0000-4000-8000-00000000f002',
-    kind: 'income', category: 'events', amount: 2520, payment_method: 'bank',
+    kind: 'income', category: 'events', amount: 1062, payment_method: 'bank',
     entry_date: iso(-7), note: 'מקדמה', source_module: 'quotes',
     source_ref: 'expected:00000000-0000-4000-8000-00000000e001', event_id: null,
     created_by: '00000000-0000-4000-8000-00000000dead',
@@ -451,7 +455,7 @@ export const financeEntriesFixture = [
 export const financeExpectedFixture = [
   {
     id: '00000000-0000-4000-8000-00000000e002',
-    direction: 'in', category: 'events', amount: 5880, paid_amount: 0, due_date: iso(33),
+    direction: 'in', category: 'events', amount: 2478, paid_amount: 0, due_date: iso(33),
     reason: 'balance', event_id: null, source_module: 'quotes',
     source_ref: '00000000-0000-4000-8000-00000000c001:balance',
     status: 'open', fulfilled_by: null, note: 'יתרה — אירוע', created_by: null,
@@ -459,7 +463,7 @@ export const financeExpectedFixture = [
   },
   {
     id: '00000000-0000-4000-8000-00000000e003',
-    direction: 'in', category: 'events', amount: 1800, paid_amount: 600, due_date: iso(-10),
+    direction: 'in', category: 'events', amount: 354, paid_amount: 100, due_date: iso(-10),
     reason: 'deposit', event_id: null, source_module: 'quotes',
     source_ref: '00000000-0000-4000-8000-00000000c002:deposit',
     status: 'open', fulfilled_by: null, note: '', created_by: null,
@@ -467,7 +471,7 @@ export const financeExpectedFixture = [
   },
   {
     id: '00000000-0000-4000-8000-00000000e001',
-    direction: 'in', category: 'events', amount: 2520, paid_amount: 2520, due_date: iso(-7),
+    direction: 'in', category: 'events', amount: 1062, paid_amount: 1062, due_date: iso(-7),
     reason: 'deposit', event_id: null, source_module: 'quotes',
     source_ref: '00000000-0000-4000-8000-00000000c001:deposit',
     status: 'fulfilled', fulfilled_by: '00000000-0000-4000-8000-00000000f002', note: '',
