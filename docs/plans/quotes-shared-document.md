@@ -1,7 +1,7 @@
 # Quotes — the shared quote
 
 *Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · branch `quotes-shared-document-kickoff` (this docs PR; one branch per PR
-after it) · roadmap block: a parallel track beside Phase 2b
+after it) · roadmap: a parallel track beside the Dec–Feb mandate, building since 2026-12-17 (ADR 0090)
 ([ADR 0082](../decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)) ·
 tier: A (ADR 0015) — `supabase/`, the quotes module, `scripts/assemble-site.sh`,
 `.github/workflows/` (smoke routes), `CLAUDE.md`*
@@ -75,12 +75,19 @@ share of held events that have expenses recorded.
 14. **Expenses per vertical** on every approved quote, saved once in the finance books and
     linked to the event; an expense already in finance can be attached instead of retyped.
 15. **Profit on each quote:** income against expenses per vertical.
+16. **The next step on every quote.** Each quote names one next step and whose turn it is — Lev Yam's,
+    the customer's or nobody's. The home screen opens with the quotes waiting for Lev Yam; every row,
+    the calendar and the quote screen show the same answer
+    ([ADR 0091](../decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md)).
+17. **Two recorded payments** on every signed quote: the deposit, then the balance. Each is recorded by
+    the owner with the amount actually received, the date and the method; a quote is paid only when
+    everything was received. The customer's page shows both as its third and fourth steps.
 
 ## Explicitly out of scope
 
 - **Automatic messages** (WhatsApp API, email) — the notifications channel is Phase 4 work.
 - **Customer accounts** — how people sign in is the community-tiers design's question (mandate
-  block 2, ADR 0081); this work changes nothing about sign-up.
+  step 2, ADR 0081); this work changes nothing about sign-up.
 - **The venue-wide calendar** — stays in the deferred half of Phase 2; only its data is kept right.
 - **An English customer page** — Hebrew and Arabic are the requirement (invariant 5).
 - **Online deposit payment** — needs a payment provider and its own security work.
@@ -92,8 +99,11 @@ share of held events that have expenses recorded.
   Dashboards v2 (Phase 5).
 - **Estimated costs at quote time, and splitting one invoice across quotes** — an expense is
   actual money and belongs to one quote in full.
-- **Moving "waiting for payment" onto `finance.expected`** — stays the open item in
-  [modules/finance.md](../modules/finance.md); old hand-approved quotes have no expectations to read.
+- **Moving "waiting for payment" onto `finance.expected` for old quotes** — quotes signed through this
+  work are paid by fulfilling their two expectations (ADR 0091); old hand-approved quotes have no
+  expectations to read and stay the open item in [modules/finance.md](../modules/finance.md).
+- **Part-payments of the balance, and time-based reminders** — the balance is recorded in full, and a
+  quote waiting on the customer returns to Lev Yam's list only when it expires.
 
 ## Schema, RLS, permissions
 
@@ -108,13 +118,14 @@ existing `finance.*` keys cover everything. Every new table has RLS on; grants g
 | `quotes.catalog_items`, `quotes.lead_sources`; `quotes.quotes.lead_source` (62) | The saved list per vertical; lead-source options | read `quotes.view`, write `quotes.settings` |
 | `quotes.compute_totals(content)` + trigger (62) | Totals computed in Postgres; the editor's preview is a tested mirror | — |
 | `content.items[]` gains optional `vertical`, `name`, `catalog_id`; `content.layout = 'verticals'` | New quotes are vertical; anything else renders as today's flat list | existing policies |
-| `quotes.project_quote` v2, `quotes.quote_board` view (63, 69) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · paid · declined · expired` and unseen counts for the calendar and the table | `quotes.view` |
+| `quotes.project_quote` v2, `quotes.quote_board` view (63, 69) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · deposit paid · paid · declined · expired`, unseen counts, and **the next step with whose turn it is** — the one place that rule lives — for the calendar, the table and the quote screen | `quotes.view` |
 | `settings.contract_template`, `quotes.generate_contract` (64) | The contract is built in the database from a template the owner edits | `quotes.settings` / `quotes.contracts` |
 | `quotes.quote_versions`, `quotes.share_links`, `quotes.link_rate`; `valid_until`; `quotes.extend_validity` (65) | Immutable published versions; one link per quote; rate limits; validity | read `quotes.view` / `quotes.manage`; writes through functions only |
 | `quotes.comments`, `quotes.change_requests` (66) | Comments anchored to a line, a section or a contract clause; a customer's requested change to one event detail (field, requested value, who asked, pending / accepted / declined, who decided) | read `quotes.view`; writes through functions |
 | `quotes.approvals` (67) | Per version and side; method `link · owner · owner_manual` (note required) | read `quotes.view`; append-only through functions |
 | `quotes.contract_signatures`; policies on the `quotes-docs` bucket (68, `50_storage.sql`) | Signer name, ID, drawn signature, time, IP, device; the uploaded signed file | read `quotes.contracts` only; immutable |
 | `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (70) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
+| `quotes.payments`, `quotes.record_payment`, `quotes.void_payment` (70) | The deposit and the balance of a signed quote, each recorded once: amount received, date, method, reference. Recording fulfils the matching `finance.expected` row that signing planned and posts to the books; the quote becomes `paid` when nothing is left | write `quotes.manage` **and** `finance.manage`; read `finance.view` |
 | Lockdown (71) | Contracts are born only through functions; "signed" requires a signature record or an uploaded file | — |
 
 Rules the database enforces: a published version never changes; an approval belongs to one
@@ -123,7 +134,7 @@ only when both sides approved that version; signing writes the signature record,
 signer fields, the content hash and the owner's signature in one statement, and a hash that does
 not match what the customer was shown is refused; a change request never writes to the quote — accepting it is the owner's edit, and it reaches
 the customer in the next published version; an expense posts exactly one finance entry and
-a correction is a reversal, never an edit. The six stored status values do not change, so an old
+a correction is a reversal, never an edit; the balance is recorded only after the deposit and only in full, a payment above what is left is refused, and `paid` is reached only through the payment that completes the total. The six stored status values do not change, so an old
 client and old quotes keep working through every step.
 
 `supabase/tests/rls_matrix.sql` gains, PR by PR: staff and anon denied on every new table; anon
@@ -131,7 +142,10 @@ and authenticated cannot execute any `link_*` function; the working copy is invi
 the link; a switched-off link answers like an unknown one; rate limits hold; a new version voids
 approvals; a change request cannot alter a quote and only a `quotes.manage` holder can decide one; extending reopens an expired quote; a direct flip to `approved` is refused for a
 versioned quote; signing locks and a second signature is refused; the storage path prefix holds;
-an expense needs both permissions and an approved quote, posts one entry, and a void nets to zero.
+an expense needs both permissions and an approved quote, posts one entry, and a void nets to zero;
+a payment needs both permissions and a signed quote, the balance is refused before the deposit and
+refused in part, a second deposit is refused, and the next step of a quote in each stage is the
+expected one.
 
 ## UI surface
 
@@ -157,16 +171,16 @@ and staging.
 | PR | Ships | Schema / function |
 |---|---|---|
 | 0 | This plan, ADRs 0082–0084, the roadmap line, the module log | — |
-| 1 | The customer page as a mock with made-up data (page shell, deploy allowlist, smoke check, signature pad, read-only A4 sheet, totals mirror); preview fixtures swapped to invented names | — |
+| 1 | The customer page as a mock with made-up data, built to the look approved on 2026-12-17 and with four steps (page shell, deploy allowlist, smoke check, signature pad, read-only A4 sheet, totals mirror); preview fixtures swapped to invented names | — |
 | 2 | Saved lists and lead sources in settings; lead source at creation; totals in the database | `62_quotes_catalog.sql` |
 | 3 | The vertical editor for new quotes; sample prices leave `defaults.ts` | — |
-| 4 | Calendar home, stage colours, the projection fix | `63_quotes_spine.sql`, `69_quotes_board.sql` |
+| 4 | Calendar home, stage colours, the next step on every quote and the "waiting for you" list, the projection fix | `63_quotes_spine.sql`, `69_quotes_board.sql` |
 | 5 | Contract template in settings; generation in the database; fee figures leave `contract-defaults.ts` | `64_quotes_contract_template.sql` |
 | 6 | Publish, the share link, the read-only customer page, validity and extending it, WhatsApp buttons | `65_quotes_share.sql`, function `quote-link` |
 | 7 | Comments, change requests on the event details, and "new" badges, both sides | `66_quotes_comments.sql` |
 | 8 | Two-sided approval, the manual fallback, the contract on the link | `67_quotes_agreement.sql` |
 | 9 | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql` |
-| 10 | Expenses per vertical in the finance books; profit on each quote | `70_quotes_expenses.sql` |
+| 10 | The two payments (deposit, balance) and the customer page's payment steps; expenses per vertical in the finance books; profit on each quote | `70_quotes_expenses.sql` |
 | 11 | Lockdown, the old page and defaults files retired, close-out | `71_quotes_lockdown.sql` |
 
 PR 10 depends only on PRs 3–4 and can be pulled forward if the owner wants to start recording
@@ -182,8 +196,8 @@ client. Documents that change on the way: `CLAUDE.md` (the surface table and the
 
 | When | What | Who |
 |---|---|---|
-| Before PR 2's staging apply | The staging database password reset — the management API cannot log in to staging (found 2026-12-10; step zero of the mandate's hygiene block). PRs 0–1 do not need it | owner, hygiene block |
-| Before PR 6, the first link PR | A re-check against the community-tiers design (mandate block 2), which plans a customer-facing link of its own and decides how people sign in. If its ADR identifies customers differently, that is raised before PR 6 is built. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
+| Before PR 2's staging apply | The staging database password reset — the management API cannot log in to staging (found 2026-12-10; the first task of the mandate's hygiene step). PRs 0–1 do not need it | owner, hygiene step |
+| Before PR 6, the first link PR | A re-check against the community-tiers design (mandate step 2), which plans a customer-facing link of its own and decides how people sign in. If its ADR identifies customers differently, that is raised before PR 6 is built. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
 | Before PR 9 reaches production | A lawyer's word on the drawn signature, on storing ID numbers and on the privacy line shown before signing | owner |
 | At the first link-signed contract | PITR revisited ([ADR 0002](../decisions/0002-pitr-deferred-until-20-signed-contracts.md)) | owner |
 
@@ -195,7 +209,9 @@ archived or switched-off link shows a closed card with no data; a link lives unt
 date + 30 days; a typed name is required to comment or to approve; the customer cannot withdraw
 an approval and has no decline button; after signing nothing changes — a change is a new quote;
 the customer never sees the working copy, older versions, the stored phone or email, or anything
-about expenses; `paid` stays a manual step; the fallback upload accepts PDF, JPG or PNG up to
+about expenses; a quote becomes `paid` when the owner records the payment that completes the total (two
+records, deposit then balance; no online payment), and collecting the balance becomes Lev Yam's task
+on the event day; the two approvals come in either order; an old flat quote keeps the manual `paid` step; the fallback upload accepts PDF, JPG or PNG up to
 10 MB; profit is income before VAT (the quote's discount spread across the verticals) less the
 expenses as entered.
 
@@ -209,8 +225,9 @@ and posted finance entries stay in the books.
 
 ## Checks
 
-- **Roadmap:** not in the current block (Phase 2b, ADR 0081). The conflict was raised at kickoff;
-  the owner decided it runs in parallel (ADR 0082) and it is listed as a parallel track. The
+- **Roadmap:** not in the mandate (ADR 0081). The conflict was raised at kickoff;
+  the owner decided it runs in parallel (ADR 0082) and it is listed as a parallel track. ADR 0087 then
+  held the build until March; on 2026-12-17 the owner started it now (ADR 0090). The
   deferred Phase 2 line "confirmed quote events in the same calendar" stays deferred — this work
   fixes only the projection gap under it.
 - **Architecture:** invariants walked. (1) RLS on every new table; the link tables have no client
@@ -245,6 +262,8 @@ and posted finance entries stay in the books.
 | 2026-12-10 | Agreed version by version; contract generated in the database; the link-signed record is the row; the owner's signature added at the customer's signing; fallbacks recorded as the owner's | [0084](../decisions/0084-quotes-agreed-by-version-contract-generated-in-the-database-link-signed-record-is-the-row.md) |
 | 2026-12-10 | The customer comments, only the owner edits; saved lists per vertical in the database; calendar as home; badges and WhatsApp by hand; the customer page works on a phone and on a PC; a valid-until date the owner can extend; comments per contract clause; lead source in; expenses in the finance books with profit per quote | this plan |
 | 2026-12-10 | On the mock: the event details are six tidy tiles, and a customer's edit to one is a **request the owner accepts** — chosen over saving at once, over per-person lines following the count, and over keeping the details read-only | this plan |
+| 2026-12-17 | The build starts now, beside the mandate, not from March; the mandate's deadline and "mandate first" stand | [0090](../decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md) |
+| 2026-12-17 | On the two mocks, approved that day: every quote names its next step and whose turn it is; two recorded payments, deposit then balance, through the finance spine; "deposit paid" is a derived stage; the balance is Lev Yam's task on the event day; approvals in either order; four steps on the customer's page; the customer page's look | [0091](../decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md) |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification

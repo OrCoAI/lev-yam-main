@@ -10,12 +10,13 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): `react(set-state-in-effect)` ×3 in UsersAdmin.tsx — see `npm run lint`
 
-## Done (cont.)
+- **`admin-user-ops` / `admin-invite` on staging — verify.** The bug filed 2026-07-30 said their `ALLOWED_ORIGINS`
+  missed `https://staging.levyam.com`. The fix is in code since 2026-08-12 (ff9578b; today
+  `supabase/functions/_shared/http.ts:18`) but was never confirmed on the staging site. Re-test invite / delete /
+  deactivate / password / confirm-email there after the staging database password reset (roadmap Phase 2b, step 1),
+  then move this to Done.
 
-- **2026-12-10** — **`admin-user-ops` / `admin-invite` on staging** — the open bug said their
-  `ALLOWED_ORIGINS` missed `https://staging.levyam.com`. Fixed in code on 2026-08-12 (ff9578b; today
-  `supabase/functions/_shared/http.ts:18`); the line was never moved here. Found stale at the early
-  quarterly review; the deployed functions are re-checked on the next staging users test.
+## Done (cont.)
 
 - **2026-08-05** — **PROD privilege escalation: any signed-up user could make themselves
   owner.** `core.admin_assign_role()` is `SECURITY DEFINER` with no internal permission

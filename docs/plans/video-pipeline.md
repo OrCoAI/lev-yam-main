@@ -262,7 +262,9 @@ invariants 1, 2, 4, 6, 7 untouched; invariant 5 (both languages) carried into th
 - **Reels published from a `new-video` brief (primary): 0 vs 4** in the four weeks after ship
   (2026-10-06 → 11-10). The publish log above is empty; the marketing reports' reel line reads 0
   through W49 (#214). Reels were *built* (weekend, team-day, moments, strategy-day, group-visit)
-  but none was posted: each waits on one or more of consent, an Arabic native-reader sign-off, a
+  but none is recorded as posted — Instagram's own list shows two reels dated 2026-11-11 that no record mentions ([#193](https://github.com/OrCoAI/lev-yam-main/issues/193), the 2026-11-25 run), a day after the check date; whether they came
+  from a brief is not confirmed. The owner (2026-12-10): the past numbers are not re-argued; auto-publishing starts
+  the count from the beginning (roadmap Phase 2b, step 4). The verdict stands. Each built reel waits on one or more of consent, an Arabic native-reader sign-off, a
   render, and the `video/GUIDELINES.md` §7 "one ask" amendment.
 - **Weekly refresh (process): met.** A run every Monday from 10-12 produced a PR (W42 #131, W43
   #144, W44 #154, W45 #167 …), 0 auto-merged — but from W45 on the PRs stacked unmerged (six, #167–#215, folded into

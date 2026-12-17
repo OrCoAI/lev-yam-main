@@ -23,11 +23,11 @@ blocks to 2027-02-28, says "nothing jumps ahead", and does not list the quotes w
 
 1. **The shared quote runs as a parallel track.** It has its own `## ` section in
    `docs/ROADMAP.md`, marked *parallel track*, as the roadmap's **Blocks** rule defines one.
-2. **The mandate's ranks stand.** Blocks 0–8 of ADR 0081 keep their order; this work is beside
+2. **The mandate's ranks stand.** The ranked steps of ADR 0081 keep their order; this work is beside
    the list, not inside it, and takes no rank.
 3. **It is one initiative** through `feature-spec`, Tier A, with its own Outcome metric and check
    date, built one PR at a time.
-4. **It checks in with block 2 before its first customer-link PR.** The community-tiers design
+4. **It checks in with step 2 (the community-tiers design) before its first customer-link PR.** The community-tiers design
    plans a customer-facing link of its own and decides how people sign in; the shared quote's link
    is re-checked against that design's ADR before it is built.
 
@@ -36,7 +36,7 @@ blocks to 2027-02-28, says "nothing jumps ahead", and does not list the quotes w
 - Eleven build PRs after the kickoff documents, each needing the owner's localhost check and
   staging sign-off, run beside a mandate that is full to 2027-02-28. The cost is the owner's
   time, and it was stated at kickoff.
-- The first schema PR waits for the hygiene block's step zero, the staging database password
+- The first schema PR waits for the hygiene step's first task, the staging database password
   reset. The kickoff documents and the customer-page mock do not.
 - The deferred Phase 2 line "confirmed quote events surface in the same calendar" stays deferred.
   This work fixes the projection gap under it and builds no venue-wide calendar.

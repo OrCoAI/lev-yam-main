@@ -62,12 +62,13 @@ is a later decision, not a launch requirement.
   Invariants held through the quarter (prod grant audit: 0 drift).
 - **Built, not yet working as intended:** the content system (Drive fence, media script, weekly pack)
   and the Remotion video pipeline. They draft well; the posting step — the owner's hands — is where
-  pieces stop: 0 of 10 reels and 2 of 17 drafted pieces posted in November.
+  pieces stop: in November no reel and 2 of 17 drafted pieces were recorded as posted (Instagram shows two reels
+  the records do not — what does go out is not always recorded).
 - **Not live:** Google Business is not connected; no member of the community has an account, so the
   Create circle is empty; bookings still live in WhatsApp; the Dynatrace observability home is retired
   ([ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)).
 - **The months ahead (to 2027-02-28):** close the quarter, pay the debt, design the three community
-  tiers, then take the owner's hands out of the posting loop and be visible and measured on every
+  tiers, rethink the stories, then take the owner's hands out of the posting loop and be visible and measured on every
   network and in AI search ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
 
 The path from here to the dream is [ROADMAP.md](ROADMAP.md).

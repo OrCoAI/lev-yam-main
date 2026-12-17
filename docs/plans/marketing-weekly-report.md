@@ -237,7 +237,7 @@ narrower than before and says plainly what it does not close. **No drift.**
 **2026-12-10** (10 days after the check date) — **did not.**
 
 - **Cadence (primary): 0 of 3 weeks vs target 2 of 3** (W46, W47, W48: no pack on every channel,
-  0 reels each week; [#206](https://github.com/OrCoAI/lev-yam-main/issues/206)). Reels: 0 of 10 by
+  0 reels each week; [#206](https://github.com/OrCoAI/lev-yam-main/issues/206)). Reels: 0 of 10 recorded (Instagram shows two, dated 2026-11-11, that no record mentions — #193) by
   2026-11-30 (ADR 0072).
 - **Reports delivered (secondary): 3 of 3** with real GA4 + Search Console numbers — W46 #186
   (11-15), W47 #193 (11-22), W48 #206 (11-29), all on their Sunday; the run has not missed a week since.

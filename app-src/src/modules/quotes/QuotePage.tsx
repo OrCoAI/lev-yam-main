@@ -204,7 +204,7 @@ export default function QuotePage() {
         setDRaw({
           ...DEFAULT_CONTENT,
           ...content,
-          tweaks: { ...DEFAULT_CONTENT.tweaks, ...(content.tweaks ?? {}) },
+          tweaks: { ...DEFAULT_CONTENT.tweaks, ...content.tweaks },
         })
       })
       .catch(() => setNotFound(true))
@@ -501,7 +501,7 @@ export default function QuotePage() {
                 </table>
                 <button
                   className="lq-add"
-                  onClick={() => set({ items: [...d.items, { id: uid(), desc: 'שירות נוסף', qty: '1', price: '0' }] })}
+                  onClick={() => set({ items: [...d.items, { id: uid(), desc: 'שירות נוסף', qty: '1', price: '' }] })}
                 >
                   {qt.addRow}
                 </button>

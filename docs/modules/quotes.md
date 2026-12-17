@@ -17,6 +17,7 @@ design (its PRs 3–4); the entry stays open here until that ships.
 
 ## Open bugs
 
+
 - Quote page at phone widths: the A4 document (798px) makes the whole page scroll sideways and the control pane sits far below it (seen on `main` 2026-09-09 via `screenshot.mjs`, pre-existing — the editor is desktop-first). Decide: scale the document to fit, or accept and document.
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): incomplete effect deps in QuotePage.tsx/ContractPage.tsx, a ref read during render — see `npm run lint`
@@ -27,6 +28,7 @@ design (its PRs 3–4); the entry stays open here until that ships.
 
 ## Done
 
+- 2026-12-17 — prices out of the public repo (step 0, task A): the four default quote lines open with empty prices (a new quote totals ₪0 until priced), the contract's cleaning- and late-fee defaults and the cleaning-fee note are empty, "add line" seeds an empty price, and the dev-preview fixtures carry plainly made-up quote money. Git history still holds the old values (public since 2026-07-08); not rewritten. The POS menu prices in `51_pos_menu.sql` (and the fixtures mirroring them) stay — the POS needs them.
 - 2026-10-07 — `new Date()` was read during render in `Calendar.tsx` and `QuotesModule.tsx`'s day chip; oxlint 1.86's `react/purity` flagged both, taking the total to 26 and failing dependabot PR #111 against the cap of 24. Now one `useToday()` hook (read outside render; re-read just after midnight and when the tab becomes visible again) feeds the header chip and the calendar's today highlight (a prop). Total back to 24 under both 1.85 and 1.86. Not changed: the calendar's shown month does not follow a month rollover, and row chips / the waiting-payment split still read the live clock inside `format.ts` / `types.ts` helpers (both pre-existing).
 
 - 2026-09-09 — `Toggle` in QuotePage.tsx was declared inside render (a new component identity per keystroke remounted the three toggles and dropped keyboard focus); hoisted to module scope. Found by the Step 3 lint pass.

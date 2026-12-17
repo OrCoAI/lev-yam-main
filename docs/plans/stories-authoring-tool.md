@@ -323,6 +323,8 @@ rendering from `_template*.html`, or delete it; not a third path.
 *(appended on 2026-10-25: metric value vs target, verdict, what it changes)*
 
 **2026-12-10 — open, by the owner's choice.** At the early review the draft verdict was *did not* (5 pairs live vs
-16 by 2026-10-24, none since 2026-10-06, about 0 sessions a week on `/stories/`). The owner chose to think the
-stories question through together before a verdict; it is decided inside the AI-search block
-([ADR 0081](../decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
+16 by 2026-10-24, none since 2026-10-06, about 0 sessions a week on `/stories/`). The owner chose not to close it:
+*"the stories should be defined as part of the new roadmap — I want to rethink about it this initiative."* The stories
+are step 3 of the Dec–Feb mandate, an initiative of their own; its kickoff settles this check
+([ADR 0081](../decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)). Until then the
+Sunday report does not list this check as due — the roadmap's step 3 carries it.

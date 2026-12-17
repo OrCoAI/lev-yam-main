@@ -28,7 +28,8 @@ Read the three files first, whole: `.reports/analytics.json`, `.reports/freshnes
 `n/a — <reason>`. In a local session, run the scripts named there first.
 
 1. **Cadence** (§3): each week so far met or not, packs and different reels; reels against the target
-   and date in the file. A `null` cadence prints `n/a — no target set`, or `errors.cadence` if the file has one.
+   and date in the file. While `paused` is set, the one paused line (§3) instead. A `null` cadence otherwise
+   prints `n/a — no target set`, or `errors.cadence` if the file has one.
    Before the target's first week has ended, `cadence.weeks` is empty: print the one line the template
    gives for it and no table. Never fill the cadence table from `outcome.weeks`, which is another count.
 2. **Website** (§1): the headline with deltas, then the deep read: landing pages with engagement and
@@ -57,7 +58,8 @@ The email is plain HTML: it shows tables and code blocks, never a drawn chart. S
 - **Reels:** one cell per reel of the target, `▓` posted and `░` not yet.
 - **Markers in *At a glance*:** 🟢 at +10% or more against the 4-week average, 🔴 at −10% or less, ⚪
   otherwise. ⚪ also when both numbers are under 10, because on this traffic that is noise, and for
-  `n/a`. The arrow ▲/▼ follows the sign of Δ. Reels and cadence are ⚪ until the target's first week
+  `n/a`. The arrow ▲/▼ follows the sign of Δ. While `paused` is set, Reels and cadence are ⚪ and read
+  `paused until <until>`. Otherwise they are ⚪ until the target's first week
   ends; after that 🟢 when on pace (`met` equals the weeks ended; reels at least `reels_per_week` ×
   weeks ended), 🔴 when behind.
 - Every number in a graph or in *At a glance* is one the report already states below. A graph adds no

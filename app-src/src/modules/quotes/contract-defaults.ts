@@ -49,7 +49,7 @@ export const DEFAULT_DETAILS_FIELDS: ContractField[] = [
   { key: 'paymentTerms', label: 'תנאי תשלום', notes: '' },
   { key: 'deposit', label: 'פיקדון (אם נגבה)', notes: 'אופציונלי' },
   { key: 'depositReturn', label: 'מועד החזר פיקדון', notes: 'בכפוף לבדיקה שאין נזק' },
-  { key: 'cleaningFee', label: 'דמי ניקיון חריג', notes: 'ברירת מחדל מומלצת: 1,000 ₪' },
+  { key: 'cleaningFee', label: 'דמי ניקיון חריג', notes: '' },
   { key: 'gracePeriod', label: 'זמן חסד לפינוי', notes: '' },
   { key: 'lateFee', label: 'דמי איחור בפינוי', notes: 'לכל חצי שעה או חלק ממנה' },
   { key: 'signerName', label: 'שם מורשה חתימה - משכיר ', notes: '' },
@@ -58,8 +58,8 @@ export const DEFAULT_DETAILS_FIELDS: ContractField[] = [
 export const DEFAULT_CONTRACT_DATA: Record<string, string> = {
   paymentTerms: 'מקדמה בהזמנה, יתרה ביום האירוע',
   depositReturn: '7 ימים',
-  cleaningFee: '1,000 ש״ח',
+  cleaningFee: '', // no amounts in this public repo (CLAUDE.md) — typed per contract
   gracePeriod: '30 דקות',
-  lateFee: '500 ש״ח',
+  lateFee: '',
   signerName: 'אור כהן',
 }

@@ -11,6 +11,13 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 ## Open bugs
 
+- **The kitchen-tap guard never matches** (found 2026-12-17, the review of step 0's lint PR #237):
+  `usePosData.ts` `markDone` keys a pending mark as `tableId + ' ' + itemId` (a space), while
+  `keepPending` in the reload looks it up as `t.id + '<NUL>' + it.id` (a literal NUL byte) — both from
+  2026-07-28. So a poll or realtime reload that lands before `markItemRpc` commits reverts the chef's
+  optimistic tap: the "tap does nothing, re-tap, double count" case the comment says is prevented. Fix:
+  one separator, written `'\u0000'` or `':'`. The raw NUL byte is also why git shows the file as binary,
+  which hides POS diffs from review.
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): `react(refs)` during render + one `unicorn` spread in usePosData.ts — see `npm run lint`
 
 ## Done — POS menu-as-data + kitchen reliability (kickoff 2026-07-28, closed 2026-07-30)

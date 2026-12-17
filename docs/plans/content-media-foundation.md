@@ -543,7 +543,51 @@ Non-blocking:
   so the best primary number on 2026-11-26 is 2 of 4 · [ADR 0072](../decisions/0072-november-content-output-one-idea-pack-ten-reels-a-story-pair-a-week.md)
 
 ## Close-out
-*(appended when done — CLAUDE.md "Roadmap item close-out")*
+**2026-12-17** — built, and closed with the outcome **did not** (below). Written in step 0 of the
+Dec 2026 – Feb 2027 mandate ([plans/close-the-quarter-2026-12.md](close-the-quarter-2026-12.md), task E).
+
+**What shipped** — the four PRs of the scope and the packs they made possible:
+- **PR A** (#133, 2026-10-14) — the eight live defects of the inventory fixed, and
+  `scripts/check-content.mjs` in CI.
+- **PR B** (#145, 2026-10-24) — the fenced Drive area and the migration into it, the `content/`
+  records (`media.json`, `posts/`, `backlog.md`, `calendar.md`, `channels.json`, one profile per
+  channel), `brand/` (tokens, assets), `content/VOICE.md`, the check v2.
+- **PR C** (#152, 2026-10-26) — `scripts/media.sh` (every derivative from the presets, pixels only),
+  the `content-week` and `media-intake` skills, the check v3.
+- **PR D** (#161, 2026-11-02) — per-post results (`scripts/post-results.mjs`) and the freshness
+  numbers (`scripts/content-freshness.mjs`) that the Sunday marketing report reads.
+- **Around them:** the ADR amendments and ADR 0070 (#135, #136), a fresh design every week
+  (ADR 0071, #156), November's output (ADR 0072, #168), the channel profiles read (#169), and three
+  content weeks (#155, #164, #178): 17 pieces drafted, 2 posted.
+- **Paused, 2026-12-10:** the weekly pack, until auto-publishing is live (ADR 0081). Step 0 made the
+  pause complete — a `paused` block in `channels.json`, the 15 unposted pieces `retired:` (ADR 0069,
+  amended 2026-12-17), and the report says so in place of the flags.
+
+**Schema and permission changes:** none in the database. The records are files in the repo,
+additive, never load-bearing (ADR 0069 §5); nothing live reads them.
+
+**Decided on the way:** ADRs 0068, 0069 (amended 2026-10-14, 10-23, 12-17), 0070, 0071, 0072 — the
+list above, "Decisions made on the way".
+
+**Left out, and where each one went:**
+- The Futura licence decision (open question 5) and the **pre-drafting routine** → step 7's session
+  (the 2027 milestones), which places what the block review found without a home.
+- The **channel-spec refresh job** (the ADR 0064 pattern for presets) → step 7's session.
+- **Where every CTA goes** (open question 7, owner 2026-10-28) → step 5's kickoff (every channel
+  connected and measured).
+- **Big media out of the repo** → the roadmap's parked list, with its trigger (`img/` past 100 MB).
+- **The paid track** (the paid test, the Monday paid review) → step 9's kickoff (Google Ads).
+- **Claude publishing** and reading the channels back → step 4 (auto-publishing) and step 5.
+
+**Alignment.**
+- **VISION:** serves the Create circle — the venue's story told from one set of records — and the
+  Join circle through the channels. The bet the vision leans on, that the owner's time goes only
+  where judgment is needed, did not hold for the posting step: drafting was cheap, posting was not.
+  That is not drift from the vision; it is the evidence that moved the mandate to hands-off
+  publishing (ADR 0081, step 4).
+- **ARCHITECTURE:** the invariants hold — no prices, no PII and no Drive IDs in the repo (the check
+  enforces the last two), the HE + AR captions with the owner's Arabic sign-off (ADR 0069 §7), the
+  records additive and never load-bearing, `docs/ROADMAP.md` the one tracker. No conflict to raise.
 
 ## Outcome check
 **2026-12-10** (14 days after the check date) — **did not.**
@@ -557,7 +601,9 @@ Non-blocking:
   green on `main` — green on every merged PR (CI runs on PRs). Minutes per Sunday session — not read
   (the sort notes live in the Drive fence).
 - **Why — the plan's own rule:** this is not "cannot tell". Posts were marked (2 of 17), so the
-  marking step works; the pieces themselves were not posted. The monthly review of 2026-12-02 raised
+  marking step works for these pieces; the owner confirmed on 2026-12-10 that none of the other 15 was posted.
+  (Two reels did reach Instagram on 2026-11-11 with no record at all — outside these 17 — so recording is not
+  complete either; step 4 of Phase 2b makes publishing and recording one act.) The monthly review of 2026-12-02 raised
   it as a queue-jumper (#208): the drafting outruns the owner's posting step.
 - **What it changes:** item 1's bet — "the tooling drafts, the owner spends 20–30 min a week, content
   goes out" — did not hold. The fix is in the posting step, not more drafting: it goes to the
