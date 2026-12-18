@@ -22,7 +22,6 @@ export interface LinkActions {
   /** unfold every clause, or fold them all */
   showClauses: (all: boolean) => void
   setSub: (sub: Sub) => void
-  togglePdf: () => void
   setSignDraft: (patch: Partial<SignDraft>) => void
   setSignature: (strokes: Stroke[], pngDataUrl: string) => void
   sign: () => void

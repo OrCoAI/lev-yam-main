@@ -12,7 +12,9 @@ export function ClosedCard() {
         <p>{t('closedB')}</p>
       </div>
       <div className="now-body">
-        <WaLink className="btn cta wide">{t('wa')}</WaLink>
+        <WaLink className="btn cta wide" text={t('waClosed')}>
+          {t('wa')}
+        </WaLink>
       </div>
     </section>
   )

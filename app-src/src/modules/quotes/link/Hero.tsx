@@ -59,7 +59,7 @@ export function Hero() {
       )}
       <p className="meta">
         {appendix ? (
-          t('appendix', { v: q.version })
+          t('agreedQuote', { v: q.version })
         ) : (
           <>
             {t('quote')} <Num>{q.number}</Num> · {t('version')} <Num>{q.version}</Num> · {t('updatedOn')} <Num>{q.updated}</Num>
@@ -72,8 +72,6 @@ export function Hero() {
       <HeroFacts />
       {s.view === 'quote' && (
         <>
-          {/* a function, so a `$&` in a name is the name and not a replacement pattern */}
-          <p className="greet">{q.greeting.replace('{name}', () => q.contact)}</p>
           {q.changeNote && (
             <p className="changed">
               <span className="tag">{t('changedTag', { v: q.version })}</span>

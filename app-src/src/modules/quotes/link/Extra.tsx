@@ -1,16 +1,16 @@
-// Questions and messages: the four newest across all threads, a general question, WhatsApp,
-// and, before the signing, the quote's PDF button (in the demo it only says what the real one
-// downloads). Once signed the section folds (Fold) and the signed contract carries its own PDF button.
+// Questions and messages: the four newest across all threads, a general question, WhatsApp.
+// Once signed the section folds (Fold). The PDF buttons live in the documents (QuoteDoc, ContractDoc).
 import { WaLink } from './format'
 import { useT } from './i18n'
 import { Fold } from './Fold'
-import { DownIcon, IMG } from './icons'
+import { IMG } from './icons'
 import { useLink } from './store'
 import { authorOf, Thread } from './Thread'
+import { hasContract } from './view'
 
 export function Extra() {
   const { t } = useT()
-  const { s, q, isDemo, isSigned, canWrite, label, act } = useLink()
+  const { s, q, canWrite, label, act } = useLink()
   const feed = Object.entries(s.threads)
     .flatMap(([id, list]) => list.map((m, i) => ({ id, m, key: `${id}-${i}` })))
     .sort((x, y) => y.m.seq - x.m.seq)
@@ -40,20 +40,11 @@ export function Extra() {
             {t('general')}
           </button>
         )}
-        <WaLink className="btn ghost sm" text={t('waText', { n: q.number })}>
+        <WaLink className="btn ghost sm" text={t(hasContract(s.view) ? 'waAskContract' : 'waAskQuote', { n: q.number })}>
           {t('wa')}
         </WaLink>
       </div>
       {s.open === 'general' && <Thread id="general" placeholder={t('generalWrite')} />}
-      {!isSigned && (
-        <div className="pdf-row">
-          <button className="link-btn" type="button" onClick={act.togglePdf}>
-            <DownIcon />
-            <span>{t('pdf')}</span>
-          </button>
-          {isDemo && s.pdf && <p className="small soft">{t('pdfNote')}</p>}
-        </div>
-      )}
     </Fold>
   )
 }

@@ -9,7 +9,6 @@ import { ContractDoc } from './ContractDoc'
 import { acceptRequests } from './demo'
 import { DemoStrip } from './DemoStrip'
 import { Dock } from './Dock'
-import { Extra } from './Extra'
 import { Hero } from './Hero'
 import { QuoteDoc } from './QuoteDoc'
 import { Steps } from './Steps'
@@ -61,23 +60,60 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     document.title = translate(lang, 'docTitle')
   }, [lang])
 
-  // The real heights of the sticky block at the top (it grows with the demo strip) and of the footer,
-  // given to the stylesheet: the desktop side column fits between them, and a scrolled-to target
-  // stops below the block.
+  // The real height of the sticky block at the top (it grows with the demo strip), given to the
+  // stylesheet: the desktop side column starts under it, and a scrolled-to target stops below it.
   const stick = useRef<HTMLDivElement>(null)
   const foot = useRef<HTMLElement>(null)
+  const aside = useRef<HTMLElement>(null)
+  const body = useRef<HTMLElement>(null)
   useEffect(() => {
     const top = stick.current
     const end = foot.current
     if (!top || !end || typeof ResizeObserver === 'undefined') return
+    // How far the page's end (its bottom padding and the footer) has come up into the window: the
+    // desktop side column reaches the window's bottom edge and gives up exactly that much at the end.
+    let frame = 0
+    const onScroll = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const css = document.documentElement.style
+        const pageEnd = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-end')) || 0
+        const inView = window.innerHeight - (end.getBoundingClientRect().top - pageEnd)
+        // Before the column sticks (the page's top, the step bar still above it) it sits lower than
+        // where it will stick: it gives up that much too, so its bottom still meets the window's.
+        const side = aside.current
+        const sticks = side ? getComputedStyle(side) : null
+        const down = side && sticks?.position === 'sticky' ? side.getBoundingClientRect().top - parseFloat(sticks.top) : 0
+        // never taller than the document beside it, or on a short page it alone would push the footer down
+        const mainH = body.current?.getBoundingClientRect().height ?? 0
+        // every read above, every write below (a write between reads forces a second layout), and
+        // only a value that changed, so a scroll in the page's middle restyles nothing
+        const put = (name: string, px: number) => {
+          const v = `${Math.max(0, Math.round(px))}px`
+          if (css.getPropertyValue(name) !== v) css.setProperty(name, v)
+        }
+        put('--end-in', inView)
+        put('--side-down', down)
+        put('--main-h', mainH + 8)
+      })
+    }
     const watch = new ResizeObserver(() => {
-      const css = document.documentElement.style
-      css.setProperty('--top-h', `${Math.round(top.getBoundingClientRect().height) + TOP_AIR}px`)
-      css.setProperty('--foot-h', `${Math.ceil(end.getBoundingClientRect().height)}px`)
+      document.documentElement.style.setProperty('--top-h', `${Math.round(top.getBoundingClientRect().height) + TOP_AIR}px`)
+      onScroll()
     })
     watch.observe(top)
     watch.observe(end)
-    return () => watch.disconnect()
+    // a fold opening or closing moves the footer without a scroll: measure again
+    if (body.current) watch.observe(body.current)
+    onScroll()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      watch.disconnect()
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
   }, [])
 
   // runs after the render that the same action caused, so the target is already on the page
@@ -176,7 +212,6 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
         setScrollAsk({ want: 'top' })
         update((p) => ({ ...p, sub, open: null }))
       },
-      togglePdf: () => update((p) => ({ ...p, pdf: !p.pdf })),
       setSignDraft: (patch) => update((p) => ({ ...p, sg: { ...p.sg, ...patch } })),
       setSignature: (sigStrokes, sigData) => update((p) => ({ ...p, sigStrokes, sigData })),
       sign: () => {
@@ -259,18 +294,15 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
             </nav>
             <div className="gutter">
               <div className="wrap page">
-                <main className="main">
+                <main className="main" ref={body}>
                   <div id="hero">
                     <Hero />
                   </div>
                   <div id="doc">{ctx.isContractDoc ? <ContractDoc /> : <QuoteDoc />}</div>
                 </main>
-                <aside className="side">
+                <aside className="side" ref={aside}>
                   <div id="action">
                     <ActionCard />
-                  </div>
-                  <div id="extra">
-                    <Extra />
                   </div>
                 </aside>
               </div>

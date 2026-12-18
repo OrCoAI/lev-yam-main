@@ -2,13 +2,13 @@
 // either the sign form or — once signed — the two signatures with the PDF button. Once signed the
 // other sections fold to their headings (Fold). The PDF is the browser's print-to-PDF of this
 // view: the print styles unfold every section and add the agreed quote as the appendix.
-import { useState } from 'react'
-import { dmy, hoursOf, Nis, Num } from './format'
+import { dmy, hoursOf, Nis, Num, termsOf } from './format'
 import { useT } from './i18n'
+import { Extra } from './Extra'
 import { Fold } from './Fold'
-import { ChevIcon, DownIcon, IMG, SectionTitle } from './icons'
+import { ChevIcon, EyeIcon, IMG } from './icons'
+import { PdfButton } from './PdfButton'
 import { PriceSummary } from './PriceSummary'
-import { printPdf, type PrintWhat } from './print'
 import { SignForm } from './SignForm'
 import { useLink } from './store'
 import { hasNew, Thread, ThreadButton } from './Thread'
@@ -79,30 +79,20 @@ function DemoMark() {
   )
 }
 
-/**
- * A button that saves part of the signed contract as a PDF, with the line under it that says how
- * (or, when no print window opened, what to do instead). `what` picks the print mode: the whole
- * contract, or only the agreed quote of appendix A.
- */
-function PdfButton({ what, label, fileTitle }: { what: PrintWhat; label: string; fileTitle: string }) {
+/** Appendix A's body, before and after signing: what it is, then open it or save it as a PDF. */
+function AgreedQuote() {
   const { t } = useT()
-  const [noPrint, setNoPrint] = useState(false)
+  const { q, act } = useLink()
   return (
-    <div className="pdf-signed">
-      <button
-        className="btn ghost sm"
-        type="button"
-        onClick={() => {
-          setNoPrint(false)
-          printPdf(what, fileTitle, setNoPrint)
-        }}
-      >
-        <DownIcon />
-        <span>{label}</span>
-      </button>
-      <p className="small soft" role="status">
-        {t(noPrint ? 'pdfNoPrint' : 'pdfHow')}
-      </p>
+    <div className="aq">
+      <p className="soft">{t('appendixHint')}</p>
+      <div className="aq-actions">
+        <button className="btn ghost sm" type="button" onClick={() => act.setSub('quote')}>
+          <EyeIcon />
+          <span>{t('showQuote')}</span>
+        </button>
+        <PdfButton what="quote" label={t('pdfQuoteShort')} fileTitle={t('pdfQuoteFile', { n: q.number, v: q.version })} />
+      </div>
     </div>
   )
 }
@@ -112,11 +102,7 @@ function Signatures() {
   const { s, q, isDemo } = useLink()
   if (!s.signed) return null
   return (
-    <section className="sheet" id="sec-signed">
-      <div className="sheet-h">
-        <SectionTitle k="signedTitle" />
-        {isDemo && <span className="demo-tag">{t('demoMark')}</span>}
-      </div>
+    <Fold k="signed" icon={IMG.signedTitle} title={t('signedTitle')} tools={isDemo && <span className="demo-tag">{t('demoMark')}</span>}>
       <p className="soft signed-at">
         {tn('signedAt', {
           d: <Num>{s.signed.d}</Num>,
@@ -150,7 +136,7 @@ function Signatures() {
           </div>
         </div>
       </div>
-    </section>
+    </Fold>
   )
 }
 
@@ -160,14 +146,14 @@ function PrintAppendix() {
   const { q } = useLink()
   return (
     <div className="print-only print-appendix">
-      <h2 className="t">{t('appendix', { v: q.version })}</h2>
+      <h2 className="t">{t('agreedQuote', { v: q.version })}</h2>
       {q.verticals.map((v) => (
         <Vertical key={v.key} vertical={v} />
       ))}
       <PriceSummary />
       <section className="sheet">
         <h3>{t('terms')}</h3>
-        <p>{q.terms}</p>
+        <p>{termsOf(q)}</p>
         <h3>{t('cancel')}</h3>
         <p>{q.cancel}</p>
       </section>
@@ -215,6 +201,9 @@ export function ContractDoc() {
           </div>
         </dl>
       </Fold>
+      <div id="extra">
+        <Extra />
+      </div>
       <Fold
         k="clauses"
         icon={IMG.clauses}
@@ -249,27 +238,19 @@ export function ContractDoc() {
         })}
       </Fold>
       {isSigned ? (
-        <Fold k="appendix" title={t('appendix', { v: q.version })}>
-          <div className="between">
-            <p className="small soft">{t('appendixHint')}</p>
-            <button className="btn ghost sm" type="button" onClick={() => act.setSub('quote')}>
-              {t('showQuote')}
-            </button>
-          </div>
-          <PdfButton what="quote" label={t('pdfQuote')} fileTitle={t('pdfQuoteFile', { n: q.number, v: q.version })} />
+        <Fold k="appendix" title={t('agreedQuote', { v: q.version })}>
+          <AgreedQuote />
         </Fold>
       ) : (
-        <section className="sheet between">
-          <div>
-            <b>{t('appendix', { v: q.version })}</b>
-            <p className="small soft">{t('appendixHint')}</p>
-          </div>
-          <button className="btn ghost sm" type="button" onClick={() => act.setSub('quote')}>
-            {t('showQuote')}
-          </button>
+        <section className="sheet" id="sec-appendix">
+          <h2 className="t">
+            <img src={IMG.summary} alt="" />
+            {t('agreedQuote', { v: q.version })}
+          </h2>
+          <AgreedQuote />
         </section>
       )}
-      {isSigned && <PrintAppendix />}
+      <PrintAppendix />
       {!isSigned && <SignForm />}
     </>
   )

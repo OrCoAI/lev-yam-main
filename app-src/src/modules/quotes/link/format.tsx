@@ -22,6 +22,9 @@ export function Nis({ n }: { n: number }) {
 /** yyyy-mm-dd → dd.mm.yyyy */
 export const dmy = (iso: string): string => iso.split('-').reverse().join('.')
 
+/** The terms as written, with `{validUntil}` filled in. */
+export const termsOf = (q: Pick<Quote, 'terms' | 'validUntil'>): string => q.terms.split('{validUntil}').join(q.validUntil)
+
 export const hoursOf = (h: Pick<Quote, 'hoursFrom' | 'hoursTo'>): string => `${h.hoursFrom}–${h.hoursTo}`
 
 const WA_NUMBER = '972506669138'

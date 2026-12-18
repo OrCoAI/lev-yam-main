@@ -46,7 +46,6 @@ export interface Quote {
   hoursFrom: string
   hoursTo: string
   guests: number
-  greeting: string
   /** what changed in this version, in the document's language; shown on the open quote */
   changeNote?: string
   /** VAT rate as a fraction (0.18); 0 = no VAT */
@@ -99,7 +98,7 @@ export interface SignDraft {
 }
 
 /** The sections that fold once the contract is signed (Fold.tsx). */
-export type FoldKey = 'keyFacts' | 'clauses' | 'appendix' | 'talk'
+export type FoldKey = 'signed' | 'keyFacts' | 'clauses' | 'appendix' | 'talk'
 
 export interface LinkState {
   view: View
@@ -108,7 +107,6 @@ export interface LinkState {
   open: string | null
   approving: boolean
   custName: string
-  pdf: boolean
   editing: FactKey | null
   /** ids of the contract clauses the reader unfolded */
   shown: string[]
