@@ -59,7 +59,7 @@ export function Hero() {
       )}
       <p className="meta">
         {appendix ? (
-          t('agreedQuote', { v: q.version })
+          t('agreedQuote')
         ) : (
           <>
             {t('quote')} <Num>{q.number}</Num> · {t('version')} <Num>{q.version}</Num> · {t('updatedOn')} <Num>{q.updated}</Num>

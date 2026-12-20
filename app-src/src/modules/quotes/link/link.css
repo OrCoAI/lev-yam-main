@@ -48,7 +48,11 @@
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; scroll-padding-top: var(--top-h); }
-@media (max-width: 1023px) { html { scroll-padding-bottom: var(--dock-h); } }
+@media (max-width: 1023px) {
+  html { scroll-padding-bottom: var(--dock-h); }
+  /* while the customer types on a phone the price bar steps aside: the keyboard already takes the bottom */
+  html:has(.fact-form input:focus, .compose :is(input, textarea):focus, .field input:focus) .dock { display: none; }
+}
 body { margin: 0; background: var(--cream); color: var(--ink); font: 400 16px/1.55 var(--font-body); }
 body.locked { overflow: hidden; }
 body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--paper); }
@@ -248,7 +252,13 @@ button.fact:focus-visible { outline-offset: -3px; }
 .btn.blue { background: var(--blue-deep); color: #fff; }
 .btn.sign { background: var(--blue-deep); color: #fff; min-height: 54px; font-size: 18px; font-weight: 800; box-shadow: 0 8px 20px rgba(31, 111, 147, .35); }
 .btn.sign:hover { background: #185a78; }
-.btn.sign:disabled { background: #d5dde1; color: #6b7c85; opacity: 1; box-shadow: none; }
+.btn.sign:disabled { background: #c9dfe9; color: #4f7486; opacity: 1; box-shadow: none; }
+/* the signing card is the page's one call to act on: a blue frame and a heading band, like the action card */
+#signCard { border: 2px solid var(--blue); padding: 0; overflow: clip; box-shadow: 0 12px 30px rgba(31, 111, 147, .18); }
+#signCard > .sheet-h { background: var(--wash-blue); margin: 0; padding: 16px 18px; border-bottom: 1px solid #cfe5ef; }
+#signCard .t { font-size: 23px; color: var(--blue-deep); }
+#signCard .t img { width: 30px; height: 30px; }
+#signCard > form { padding: 18px; }
 .btn.ghost { background: transparent; border: 1.5px solid var(--blue-deep); color: var(--blue-deep); }
 .btn.wide { width: 100%; }
 .btn svg { width: 20px; height: 20px; flex: none; }
@@ -394,29 +404,48 @@ button.fact:focus-visible { outline-offset: -3px; }
 @media print {
   /* the empty margin boxes keep the browser from writing its own header and footer (date, title,
      and the page URL, which on a real link carries the key) into the PDF */
-  @page { size: A4; margin: 14mm 12mm; @top-left { content: "" } @top-center { content: "" } @top-right { content: "" } @bottom-left { content: "" } @bottom-center { content: "" } @bottom-right { content: "" } }
+  @page {
+    size: A4; margin: 16mm 14mm 18mm;
+    @top-left { content: "" } @top-center { content: "" } @bottom-left { content: "" } @bottom-right { content: "" }
+    /* our own running lines: the brand at the top of every page, the page count at the foot */
+    @top-right { content: "לב ים · levyam.com"; font: 600 8.5pt Heebo, Assistant, sans-serif; color: #1f6f93; vertical-align: bottom; padding-bottom: 4mm; }
+    @bottom-center { content: counter(page) " / " counter(pages); direction: ltr; font: 500 8.5pt Heebo, Assistant, sans-serif; color: #6b7c85; vertical-align: top; padding-top: 4mm; }
+  }
+  /* the first page carries the full letterhead, so its running brand line would say it twice */
+  @page :first { @top-right { content: "" } }
   html, body { background: #fff !important; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-  .demo, .progress, .side, #extra, .dock, .foot, .lang, .btn, .link-btn, .hint, .pdf-signed, .thread, #sec-appendix, .fold-h > svg, .clause-h > svg, .fact > svg, .dot { display: none !important; }
+  .demo, .progress, .side, #extra, .dock, .foot, .lang, .btn, .link-btn, .hint, .pdf-signed, .thread, #signCard, .changed, .brand-doc, #sec-appendix, .fold-h > svg, .clause-h > svg, .fact > svg, .dot { display: none !important; }
   /* the terms print open (browsers without ::details-content print them folded) */
   details::details-content { content-visibility: visible; display: block; }
   details > summary { list-style: none; }
   details > summary::-webkit-details-marker { display: none; }
   .top-stick, .top { position: static !important; }
-  .top { border-bottom: 0; }
+  /* the letterhead: the mark, the name, one blue rule */
+  .top { border-bottom: 2px solid var(--blue); background: none; }
+  .top .wrap { padding-block: 0 4mm; }
+  .top img { width: 44px; height: 44px; }
+  .brand-name { font-size: 24px; }
   .page { display: block !important; padding: 0 !important; }
   .main { display: block; }
   .main > * + *, #doc > * + * { margin-top: 10px; }
   .clause-b[hidden], .fold-b[hidden] { display: block !important; }
   .fold:not(.on) { padding-block: 18px; }
   .fold .fold-top { margin-bottom: 12px; }
+  /* a card never splits across two pages; only the clauses run on, one whole clause at a time */
   .sheet { break-inside: avoid; box-shadow: none; }
-  #sec-clauses, .print-appendix .sheet { break-inside: auto; }
+  #sec-clauses { break-inside: auto; }
   .clause, .line { break-inside: avoid; }
+  /* a heading never sits alone at a page's foot (avoiding a break after every clause would force one inside a clause) */
+  .sheet-h, .group-h, .t { break-inside: avoid; break-after: avoid; }
   .print-only { display: block; }
-  #sec-keyFacts, #sec-clauses, .print-appendix { break-before: page; }
+  /* every section opens a page. The cover holds the title and the first section (the details, or
+     the signatures); the itemised lines run together under their one heading */
+  #doc > :is(.group-h, .sum, .terms, .print-appendix), #sec-keyFacts, #sec-clauses,
+  .print-appendix > :is(.sum, .sheet:last-child) { break-before: page; }
+  #doc > #sec-keyFacts:first-child { break-before: auto; }
   html[data-print="quote"] #doc > :not(.print-appendix) { display: none !important; }
-  html[data-print="quote"] .print-appendix { break-before: auto; }
+  html[data-print="quote"] #doc > .print-appendix { break-before: auto; }
   .print-appendix > * + * { margin-top: 10px; }
   .print-appendix h3 { font: 700 15px/1.3 var(--font-display); margin-top: 8px; }
 }

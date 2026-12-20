@@ -146,7 +146,11 @@ function PrintAppendix() {
   const { q } = useLink()
   return (
     <div className="print-only print-appendix">
-      <h2 className="t">{t('agreedQuote', { v: q.version })}</h2>
+      <h2 className="t">{t('agreedQuote')}</h2>
+      {/* the screen heading drops it; the signed paper still says which version was agreed */}
+      <p className="soft small">
+        {t('quote')} <Num>{q.number}</Num> · {t('version')} <Num>{q.version}</Num>
+      </p>
       {q.verticals.map((v) => (
         <Vertical key={v.key} vertical={v} />
       ))}
@@ -238,14 +242,14 @@ export function ContractDoc() {
         })}
       </Fold>
       {isSigned ? (
-        <Fold k="appendix" title={t('agreedQuote', { v: q.version })}>
+        <Fold k="appendix" title={t('agreedQuote')}>
           <AgreedQuote />
         </Fold>
       ) : (
         <section className="sheet" id="sec-appendix">
           <h2 className="t">
             <img src={IMG.summary} alt="" />
-            {t('agreedQuote', { v: q.version })}
+            {t('agreedQuote')}
           </h2>
           <AgreedQuote />
         </section>
