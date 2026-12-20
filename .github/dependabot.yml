@@ -21,6 +21,9 @@ updates:
         update-types: [minor, patch]
   # video/ (ADR 0064): Remotion requires every `remotion` / `@remotion/*` package at ONE exact
   # version, so they bump together or not at all — one grouped PR. The rest as app-src.
+  # minor-and-patch must exclude them: with the two groups overlapping, dependabot put `remotion`
+  # alone in one PR and every `@remotion/*` in the other, so each merge left main on two versions
+  # (PRs #232 and #234, 2026-12-17).
   - package-ecosystem: npm
     directory: /video
     schedule:
@@ -31,6 +34,7 @@ updates:
         patterns: ["remotion", "@remotion/*"]
       minor-and-patch:
         update-types: [minor, patch]
+        exclude-patterns: ["remotion", "@remotion/*"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
