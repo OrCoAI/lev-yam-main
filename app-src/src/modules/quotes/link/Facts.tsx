@@ -1,6 +1,6 @@
 // The event details: six cells. On an open quote a tap opens a change request — it is shown
 // beside the current value and changes nothing until Lev Yam accept it.
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Num } from './format'
 import { useT } from './i18n'
 import { PenIcon, SectionTitle } from './icons'
@@ -28,9 +28,23 @@ function FactForm({ k }: { k: FactKey }) {
   const va = r ? r.a : factRaw(q, k)
   const vb = r ? r.b : q.hoursTo
 
-  useEffect(() => {
+  // Focus inside the tap's own task (a layout effect), or a phone will not raise its keyboard. Once
+  // the keyboard is up the visible part of the page is shorter: bring the form into it then.
+  useLayoutEffect(() => {
+    const form = formRef.current
     firstRef.current?.focus({ preventScroll: true })
-    formRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    // a phone centres it (the keyboard will take the lower half); a desktop only moves it as far as it must
+    const phone = window.matchMedia('(max-width: 1023px)').matches
+    form?.scrollIntoView({ block: phone ? 'center' : 'nearest' })
+    const vv = window.visualViewport
+    if (!vv || !form || !phone) return
+    const settle = () => form.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    vv.addEventListener('resize', settle, { once: true })
+    const stop = setTimeout(() => vv.removeEventListener('resize', settle), 1500)
+    return () => {
+      clearTimeout(stop)
+      vv.removeEventListener('resize', settle)
+    }
   }, [])
 
   const submit = (e: FormEvent<HTMLFormElement>) => {

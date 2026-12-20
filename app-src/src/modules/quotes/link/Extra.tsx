@@ -16,7 +16,7 @@ export function Extra() {
     .sort((x, y) => y.m.seq - x.m.seq)
     .slice(0, 4)
   return (
-    <Fold k="talk" icon={IMG.talk} title={t('talk')}>
+    <Fold k="talk" early={hasContract(s.view)} icon={IMG.talk} title={t('talk')}>
       <div className="feed">
         {feed.length ? (
           feed.map(({ id, m, key }) => (

@@ -1,5 +1,6 @@
 // A section of the page that folds once the contract is signed. Before the signing every section
-// is open, as it always was; after it every section, the signatures included, folds to its heading. Printing
+// is open, as it always was; after it every section, the signatures included, folds to its heading.
+// An `early` section (the conversation) folds from the contract step, before the signing. Printing
 // unfolds everything (link.css), so the PDF always carries the whole contract.
 import type { ReactNode } from 'react'
 import { ChevIcon } from './icons'
@@ -8,12 +9,15 @@ import type { FoldKey } from './types'
 
 export function Fold({
   k,
+  early = false,
   icon,
   title,
   tools,
   children,
 }: {
   k: FoldKey
+  /** folds from the contract step on, not only once the contract is signed */
+  early?: boolean
   /** the section's brand icon, as the section titles carry it */
   icon?: string
   title: ReactNode
@@ -28,7 +32,7 @@ export function Fold({
       {title}
     </>
   )
-  if (!isSigned) {
+  if (!isSigned && !early) {
     return (
       <section className="sheet" id={`sec-${k}`}>
         <div className="sheet-h">

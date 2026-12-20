@@ -170,7 +170,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
           // a clause reached by a jump is unfolded like one the reader opened, so it stays open when its thread closes
           const isClause = p.quote.clauses.some((c) => c.id === id)
           const shown = isClause && !p.shown.includes(id) ? [...p.shown, id] : p.shown
-          // in a signed view the section holding the thread unfolds too, or the jump would land on a heading
+          // a folded section holding the thread unfolds too, or the jump would land on a heading
           const sec: FoldKey | null = isClause ? 'clauses' : id === 'general' ? 'talk' : null
           const unfolded = sec && !p.unfolded.includes(sec) ? [...p.unfolded, sec] : p.unfolded
           return { ...p, open: id, sub, shown, unfolded, threads: clearNew(p, id) }
