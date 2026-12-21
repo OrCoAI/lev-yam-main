@@ -115,7 +115,7 @@ existing `finance.*` keys cover everything. Every new table has RLS on; grants g
 
 | Object (file) | Purpose | Who |
 |---|---|---|
-| `quotes.catalog_items`, `quotes.lead_sources`; `quotes.quotes.lead_source` (62) | The saved list per vertical; lead-source options | read `quotes.view`, write `quotes.settings` |
+| `quotes.catalog_items`, `quotes.lead_sources`; `quotes.quotes.lead_source_id` (62) | The saved list per vertical; lead-source options | read `quotes.view`, write `quotes.settings` |
 | `quotes.compute_totals(content)` + trigger (62) | Totals computed in Postgres; the editor's preview is a tested mirror | — |
 | `content.items[]` gains optional `vertical`, `name`, `catalog_id`; `content.layout = 'verticals'` | New quotes are vertical; anything else renders as today's flat list | existing policies |
 | `quotes.project_quote` v2, `quotes.quote_board` view (63, 69) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · deposit paid · paid · declined · expired`, unseen counts, and **the next step with whose turn it is** — the one place that rule lives — for the calendar, the table and the quote screen | `quotes.view` |
@@ -124,9 +124,9 @@ existing `finance.*` keys cover everything. Every new table has RLS on; grants g
 | `quotes.comments`, `quotes.change_requests` (66) | Comments anchored to a line, a section or a contract clause; a customer's requested change to one event detail (field, requested value, who asked, pending / accepted / declined, who decided) | read `quotes.view`; writes through functions |
 | `quotes.approvals` (67) | Per version and side; method `link · owner · owner_manual` (note required) | read `quotes.view`; append-only through functions |
 | `quotes.contract_signatures`; policies on the `quotes-docs` bucket (68, `50_storage.sql`) | Signer name, ID, drawn signature, time, IP, device; the uploaded signed file | read `quotes.contracts` only; immutable |
-| `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (70) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
-| `quotes.payments`, `quotes.record_payment`, `quotes.void_payment` (70) | The deposit and the balance of a signed quote, each recorded once: amount received, date, method, reference. Recording fulfils the matching `finance.expected` row that signing planned and posts to the books; the quote becomes `paid` when nothing is left | write `quotes.manage` **and** `finance.manage`; read `finance.view` |
-| Lockdown (71) | Contracts are born only through functions; "signed" requires a signature record or an uploaded file | — |
+| `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (71) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
+| `quotes.payments`, `quotes.record_payment`, `quotes.void_payment` (71) | The deposit and the balance of a signed quote, each recorded once: amount received, date, method, reference. Recording fulfils the matching `finance.expected` row that signing planned and posts to the books; the quote becomes `paid` when nothing is left | write `quotes.manage` **and** `finance.manage`; read `finance.view` |
+| Lockdown (72) | Contracts are born only through functions; "signed" requires a signature record or an uploaded file | — |
 
 Rules the database enforces: a published version never changes; an approval belongs to one
 version, so publishing a new one voids it; a quote with a published version becomes `approved`
@@ -180,8 +180,8 @@ and staging.
 | 7 | Comments, change requests on the event details, and "new" badges, both sides | `66_quotes_comments.sql` |
 | 8 | Two-sided approval, the manual fallback, the contract on the link | `67_quotes_agreement.sql` |
 | 9 | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql` |
-| 10 | The two payments (deposit, balance) and the customer page's payment steps; expenses per vertical in the finance books; profit on each quote | `70_quotes_expenses.sql` |
-| 11 | Lockdown, the old page and defaults files retired, close-out | `71_quotes_lockdown.sql` |
+| 10 | The two payments (deposit, balance) and the customer page's payment steps; expenses per vertical in the finance books; profit on each quote | `71_quotes_expenses.sql` |
+| 11 | Lockdown, the old page and defaults files retired, close-out | `72_quotes_lockdown.sql` |
 
 PR 10 depends only on PRs 3–4 and can be pulled forward if the owner wants to start recording
 costs sooner. Each schema PR: `node supabase/tests/build-baseline.mjs --write`, apply to staging
@@ -269,6 +269,7 @@ and posted finance entries stay in the books.
 | 2026-12-17 | On the two mocks, approved that day: every quote names its next step and whose turn it is; two recorded payments, deposit then balance, through the finance spine; "deposit paid" is a derived stage; the balance is Lev Yam's task on the event day; approvals in either order; four steps on the customer's page; the customer page's look | [0091](../decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md) |
 | 2026-12-20 | On PR 1's review rounds: after the signing every section of the page folds to its heading; the PDF is its own designed A4 document, not a print of the screen — a first page per document, then each section on a new page, no block cut across two pages, and the word "נספח" nowhere | this plan |
 | 2026-12-21 | A document's first page always prints as one page: Chromium, which prints the A4 page asked for and reports its height, keeps the full first page and fills it; every other browser (Safari, every iPhone browser) gets a compact first page that fits Letter paper and added margins | this plan |
+| 2026-12-21 | PR 2: the totals of a quote are computed by the database (`quotes.compute_totals`, a trigger on every write of the content or a total); a quote's stored total is always its lines' total. Old flat quotes keep the old page's rule (the total to the whole shekel), computed exactly — so the rare quote whose total lands on half a shekel, where the old page's floating point rounded down, gains ₪1 on its next save, and the deposit shown on an old quote is now taken from the rounded total (as the events spine plans it), so it can move by up to ₪1; a value of more than 200 characters, twelve whole digits or twenty decimals is refused; new vertical quotes round every amount to the agora. The owner screens show a mirror held to the same vectors as the database. Removing a saved item or a lead source archives it. The lead source is required on a new quote whenever one exists. The saved lists are their own screen, `/quotes/lists`, as on the mock. The expenses and lockdown files become `71_` and `72_`: the hygiene step took `70_` | this plan |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification
@@ -295,7 +296,7 @@ staging click-list on two phones and a PC browser — the owner logged in, the c
   forbidden-token list in `scripts/check-quote-build.mjs` change in the same PR.
 - **PR 7** — never `dangerouslySetInnerHTML` or markdown on this page: it shares an origin with the
   staff session.
-- **PR 2** — credit lines or three-decimal quantities need the rounding edges of the totals revisited.
+- ~~**PR 2** — credit lines or three-decimal quantities need the rounding edges of the totals revisited.~~ Done in PR 2: the database and its mirror compute in exact decimals, round half up (as `Math.round`, negatives included), and the shared vectors cover a fractional quantity and a sub-agora price.
 - **PR 6** — the page never rewrites a real link's fragment and never puts the token in the title,
   the WhatsApp text, an error message or telemetry.
 - **PRs 8–9** — the approved, signed and deposit states render only from the function's response,
@@ -304,6 +305,15 @@ staging click-list on two phones and a PC browser — the owner logged in, the c
   re-encodes it; the owner's view never puts a stored URL in `<img src>`.
 - **PR 9** — the ID number is never logged, and its format is validated server-side.
 - **PR 9** — the drawn signature is cleared from memory once the server confirms it.
+- **PR 3** — the vertical layout reads quantities and prices strictly: a value that is not a
+  number (or a plain numeric string) is refused, not read as 0 the way `quotes.num` reads an old
+  flat quote's text (from PR 2's review).
+- **PR 6** — the customer page shows the totals the database computed for the published version;
+  `link/totals.ts` stays the display mirror only.
+- **PR 11** — the five total columns of `quotes.quotes` become unwritable by clients (column
+  grants), so the totals trigger keys on the content alone; consider requiring a lead source on
+  insert in the database at the same time, and range checks on the stored totals (a deposit
+  percent between 0 and 100, no negative total — none exist today; check the live rows first).
 - **Open** — a keyboard alternative for the signature pad; an Arabic web font.
 
 ## Close-out

@@ -239,8 +239,8 @@
 .modal-box { background: #fff; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 22px; width: min(440px, 100%); max-height: 88vh; overflow-y: auto; display: grid; gap: 12px; }
 .modal-title { font-family: var(--font-display); font-weight: 800; font-size: 1.05rem; color: var(--ink); }
 .modal-field { display: grid; gap: 5px; font-size: 0.85rem; color: var(--muted); }
-.modal-field input { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; }
-.modal-field input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
+.modal-field input, .modal-field select, .ql-field input, .ql-lead-input { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; background: #fff; color: var(--ink); }
+.modal-field input:focus, .modal-field select:focus, .ql-field input:focus, .ql-lead-input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-start; margin-top: 4px; }
 
 /* ── Checklist ──────────────────────────────────────────────────────── */
@@ -277,6 +277,51 @@
 .cfg-prep-arrow:hover, .cfg-prep-del:hover { background: var(--sand-2); }
 .cfg-prep-arrow:disabled { opacity: 0.3; cursor: default; }
 .cfg-prep-del:hover { color: var(--danger); }
+
+/* ── Saved lists (/quotes/lists) — a card per vertical, then the lead sources ── */
+.ql { max-width: 760px; }
+.ql-back { justify-self: start; color: var(--sea-dark); text-decoration: none; font-size: 0.9rem; font-weight: 600; }
+.ql-back:hover { text-decoration: underline; }
+.ql-help { margin: 4px 0 0; color: var(--muted); font-size: 0.88rem; }
+.ql-ro { color: var(--orange-dark); }
+.ql-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.ql-card[data-v] { --tint: #e3f0f6; }
+.ql-card[data-v="food"] { --tint: #feedd5; }
+.ql-card[data-v="content"] { --tint: #e8f3e4; }
+.ql-vh { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--tint); }
+.ql-vh img { width: 30px; height: 30px; object-fit: contain; flex: none; }
+.ql-vh h2, .ql-leads h2 { margin: 0; font: 800 1.1rem/1.2 var(--font-display); color: var(--ink); }
+.ql-vh h2 { flex: 1; min-width: 0; }
+.ql-count { font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ql-empty { margin: 0; padding: 14px 16px; color: var(--muted); font-size: 0.88rem; }
+.ql-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--sand-2); }
+.ql-row-main { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ql-row-main b { color: var(--ink); }
+.ql-row-desc { color: var(--muted); font-size: 0.84rem; margin-top: 2px; }
+.ql-price { font-weight: 700; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ql-price.none { font-weight: 400; color: var(--muted); font-size: 0.84rem; }
+.ql-remove { border: 1px solid var(--line); background: #fff; color: var(--danger); border-radius: 999px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer; flex: none; }
+.ql-remove:hover { border-color: var(--danger); }
+.ql-add { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 14px 16px; background: #fbf8f1; }
+.ql-field { display: grid; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+.ql-grow { flex: 1 1 10em; min-width: 0; }
+.ql-price-field { flex: 0 1 8em; }
+.ql-field input, .ql-lead-input { width: 100%; box-sizing: border-box; font-size: 16px; } /* <16px makes iOS zoom on focus */
+.ql-field input[aria-invalid="true"] { border-color: var(--danger); }
+.ql-add-btn { flex: none; }
+.ql-leads { padding: 14px 16px 0; }
+.ql-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 14px; }
+.ql-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--sand); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 0.9rem; color: var(--ink); }
+.ql-chip button { border: 0; background: transparent; color: var(--muted); font-size: 1.05rem; line-height: 1; cursor: pointer; padding: 0 2px; border-radius: 50%; }
+.ql-chip button:hover { color: var(--danger); }
+.ql-leads .ql-add { margin: 0 -16px; }
+.ql-lead-input { flex: 1 1 10em; width: auto; }
+@media (max-width: 520px) {
+  .ql-row { flex-wrap: wrap; }
+  .ql-row-main { flex-basis: 100%; }
+  .ql-price { flex: 1; }
+  .ql-price-field { flex: 1 1 8em; }
+}
 
 /* ── Mobile: rows become cards ──────────────────────────────────────── */
 @media (max-width: 760px) {

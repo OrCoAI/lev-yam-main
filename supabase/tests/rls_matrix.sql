@@ -1256,6 +1256,187 @@ select pg_temp.assert_rows('finance.categories is granted to owner ONLY',
       where p.key = 'finance.categories' and r.key <> 'owner' $q$, 0);
 
 -- =====================================================================
+--  QUOTES — saved lists, lead sources, totals in the database (62)
+-- =====================================================================
+reset role;
+-- The money math, held to the same vectors as the owner screens' mirror:
+-- app-src/src/modules/quotes/totals.test.ts reads the dollar-quoted block
+-- tagged `vectors` below (the tag appears nowhere else in this file). Change
+-- the rules, the mirror and these together.
+create function pg_temp.assert_totals(vectors jsonb) returns void language plpgsql as $$
+declare v jsonb; got jsonb;
+begin
+  for v in select * from jsonb_array_elements(vectors) loop
+    got := coalesce(quotes.compute_totals(v -> 'content'), 'null'::jsonb);
+    if got is distinct from v -> 'expect' then
+      raise exception 'FAIL: totals — % — expected %, got %', v ->> 'name', v -> 'expect', got;
+    end if;
+  end loop;
+  raise notice 'ok: quotes.compute_totals matches % vectors', jsonb_array_length(vectors);
+end $$;
+
+select pg_temp.assert_totals($vectors$
+[
+{"name": "flat: VAT on, no discount", "content": {"items": [{"qty": "1", "price": "1000"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 1000, "vat": 180, "total": 1180, "layout": "flat", "balance": 826, "deposit": 354, "vatRate": 0.18, "discount": 0, "subtotal": 1000, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "flat: the total is exact before the shekel rounding (1475 + 18% = 1740.5 → 1741)", "content": {"items": [{"qty": "1", "price": "1475"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1475, "vat": 265.5, "total": 1741, "layout": "flat", "balance": 1218.7, "deposit": 522.3, "vatRate": 0.18, "discount": 0, "subtotal": 1475, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "flat: discount on, several lines, VAT off", "content": {"items": [{"qty": "25", "price": "120"}, {"qty": "1", "price": "2,500"}, {"qty": "2.5", "price": "33.33"}], "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": "40", "discountPct": "7.5"}, "expect": {"net": 5164.58, "vat": 0, "total": 5165, "layout": "flat", "balance": 3099, "deposit": 2066, "vatRate": 0.18, "discount": 418.75, "subtotal": 5583.33, "byVertical": null, "depositPct": 40, "discountPct": 7.5}},
+{"name": "flat: missing keys take the old page's defaults", "content": {"items": [{"qty": "2", "price": "500"}], "tweaks": {"showDiscount": true}}, "expect": {"net": 900, "vat": 162, "total": 1062, "layout": "flat", "balance": 743.4, "deposit": 318.6, "vatRate": 0.18, "discount": 100, "subtotal": 1000, "byVertical": null, "depositPct": 30, "discountPct": 10}},
+{"name": "flat: unreadable numbers are 0, readable prefixes count", "content": {"items": [{"qty": "x", "price": "100"}, {"qty": "1.5.2", "price": "₪ 200 לאדם"}, {"qty": null, "price": "50"}, {"desc": "no numbers"}], "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "abc", "discountPct": ""}, "expect": {"net": 300, "vat": 54, "total": 354, "layout": "flat", "balance": 354, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 300, "byVertical": null, "depositPct": 0, "discountPct": 0}},
+{"name": "flat: an empty item list totals 0", "content": {"items": [], "tweaks": {}}, "expect": {"net": 0, "vat": 0, "total": 0, "layout": "flat", "balance": 0, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 0, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "no items array: no totals yet", "content": {"greeting": "שלום"}, "expect": null},
+{"name": "verticals: the demo quote", "content": {"items": [{"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "40", "price": "10", "vertical": "food"}, {"qty": "40", "price": "40", "vertical": "food"}, {"qty": "1", "price": "1000", "vertical": "content"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 500.0, "subtotal": 5000.0, "byVertical": {"food": 2000.0, "venue": 2000.0, "content": 1000.0}, "depositPct": 30, "discountPct": 10}},
+{"name": "verticals: every amount rounded to the agora and still adds up", "content": {"items": [{"qty": "3", "price": "33.33", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "7"}, "expect": {"net": 92.99, "vat": 16.74, "total": 109.73, "layout": "verticals", "balance": 76.81, "deposit": 32.92, "vatRate": 0.18, "discount": 7.0, "subtotal": 99.99, "byVertical": {"food": 99.99}, "depositPct": 30, "discountPct": 7}},
+{"name": "verticals: VAT rounds a true half up", "content": {"items": [{"qty": "1", "price": "854.25", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 854.25, "vat": 153.77, "total": 1008.02, "layout": "verticals", "balance": 1008.02, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 854.25, "byVertical": {"venue": 854.25}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: the deposit to the agora (1005 × 30%)", "content": {"items": [{"qty": "1", "price": "1005", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1005.0, "vat": 0.0, "total": 1005.0, "layout": "verticals", "balance": 703.5, "deposit": 301.5, "vatRate": 0.18, "discount": 0.0, "subtotal": 1005.0, "byVertical": {"venue": 1005.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "verticals: no float noise (0.1 + 0.2)", "content": {"items": [{"qty": "1", "price": "0.1", "vertical": "food"}, {"qty": "1", "price": "0.2", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 0.3, "vat": 0.0, "total": 0.3, "layout": "verticals", "balance": 0.3, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 0.3, "byVertical": {"food": 0.3}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: a fractional quantity and a sub-agora price", "content": {"items": [{"qty": "2.5", "price": "100.005", "vertical": "content"}, {"qty": "1", "price": "0.125", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.17, "depositPct": "33.33", "discountPct": "12.5"}, "expect": {"net": 218.89, "vat": 37.21, "total": 256.1, "layout": "verticals", "balance": 170.74, "deposit": 85.36, "vatRate": 0.17, "discount": 31.27, "subtotal": 250.16, "byVertical": {"venue": 0.13, "content": 250.03}, "depositPct": 33.33, "discountPct": 12.5}},
+{"name": "flat: rates are taken at their stored precision (33.335% → 33.34%, 0.1234 → 0.123)", "content": {"items": [{"qty": "1", "price": "100000"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.1234, "depositPct": "33.335", "discountPct": "0"}, "expect": {"net": 100000, "vat": 12300, "total": 112300, "layout": "flat", "balance": 74859.18, "deposit": 37440.82, "vatRate": 0.123, "discount": 0, "subtotal": 100000, "byVertical": null, "depositPct": 33.34, "discountPct": 0}},
+{"name": "verticals: odd vertical keys are summed like any other; a non-string one counts under ''", "content": {"items": [{"qty": "1", "price": "10", "vertical": "constructor"}, {"qty": "1", "price": "20", "vertical": "__proto__"}, {"qty": "1", "price": "30", "vertical": 5}, {"qty": "1", "price": "40"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 100.0, "vat": 0.0, "total": 100.0, "layout": "verticals", "balance": 100.0, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 100.0, "byVertical": {"": 70.0, "__proto__": 20.0, "constructor": 10.0}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: a JSON number in exponent form is read as the number it is", "content": {"items": [{"qty": 1, "price": 1e-07, "vertical": "venue"}, {"qty": 2, "price": 1500, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 3000.0, "vat": 540.0, "total": 3540.0, "layout": "verticals", "balance": 2478.0, "deposit": 1062.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 3000.0, "byVertical": {"venue": 3000.0}, "depositPct": 30, "discountPct": 0}}
+]
+$vectors$::jsonb);
+
+-- A quote seeded the old way: its stored total is not what its lines add up
+-- to (as an imported quote's may not be). The trigger is switched off for the
+-- one insert only; the ALTER's lock lasts until this transaction rolls back.
+alter table quotes.quotes disable trigger quotes_quotes_totals;
+insert into quotes.quotes (id, quote_number, customer_name, created_by, content, final_price, subtotal)
+values ('cccccccc-0000-0000-0000-0000000000b1', 'RLS-TEST-LEGACY', 'rls-test legacy',
+        'aaaaaaaa-0000-0000-0000-000000000001',
+        '{"items":[{"qty":"1","price":"1000"}],"tweaks":{"showVat":true}}', 999, 999);
+alter table quotes.quotes enable trigger quotes_quotes_totals;
+insert into quotes.lead_sources (id, label, sort)
+values ('cccccccc-0000-0000-0000-0000000000c1', 'rls-test lead', 990);
+insert into quotes.catalog_items (id, vertical, name, sort)
+values ('cccccccc-0000-0000-0000-0000000000d1', 'food', 'rls-test item', 990);
+
+-- No client role may run any of the money-math functions: the trigger alone does.
+do $$
+declare bad text;
+begin
+  select string_agg(r || ' → ' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['quotes.num(jsonb)', 'quotes.truthy(jsonb,boolean)',
+                    'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)',
+                    'quotes.apply_totals()']) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the money math is executable by a client role: %', bad;
+  end if;
+  raise notice 'ok: no client role can execute the five money-math functions';
+end $$;
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read quotes.catalog_items',
+  $q$ select 1 from quotes.catalog_items limit 1 $q$);
+select pg_temp.assert_denied('anon cannot read quotes.lead_sources',
+  $q$ select 1 from quotes.lead_sources limit 1 $q$);
+select pg_temp.assert_denied('anon cannot run quotes.compute_totals',
+  $q$ select quotes.compute_totals('{}'::jsonb) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff: saved lists hidden (no quotes.view)',
+  $q$ select 1 from quotes.catalog_items where name like 'rls-test%' $q$, 0);
+select pg_temp.assert_rows('staff: lead sources hidden (no quotes.view)',
+  $q$ select 1 from quotes.lead_sources where label like 'rls-test%' $q$, 0);
+select pg_temp.assert_denied('staff: cannot add to a saved list',
+  $q$ insert into quotes.catalog_items (vertical, name) values ('venue', 'rls-test nope') $q$);
+select pg_temp.assert_denied('staff: cannot run the money math directly (only the trigger does)',
+  $q$ select quotes.compute_totals('{}'::jsonb) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('manager: reads the saved lists',
+  $q$ select 1 from quotes.catalog_items where name = 'rls-test item' $q$, 1);
+select pg_temp.assert_ok('manager: adds to a saved list (quotes.settings)',
+  $q$ insert into quotes.catalog_items (vertical, name, description, price)
+      values ('content', 'rls-test item 2', 'detail', 100) $q$);
+select pg_temp.assert_ok('manager: archives a saved item',
+  $q$ update quotes.catalog_items set active = false where id = 'cccccccc-0000-0000-0000-0000000000d1' $q$);
+select pg_temp.assert_denied('manager: cannot delete a saved item (removing is archiving)',
+  $q$ delete from quotes.catalog_items where id = 'cccccccc-0000-0000-0000-0000000000d1' $q$);
+select pg_temp.assert_ok('manager: adds a lead source',
+  $q$ insert into quotes.lead_sources (label) values ('rls-test lead 2') $q$);
+select pg_temp.assert_denied('manager: cannot delete a lead source',
+  $q$ delete from quotes.lead_sources where id = 'cccccccc-0000-0000-0000-0000000000c1' $q$);
+select pg_temp.assert_ok('manager: picks a lead source on a quote',
+  $q$ update quotes.quotes set lead_source_id = 'cccccccc-0000-0000-0000-0000000000c1'
+      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+select pg_temp.assert_fk_denied('manager: a quote cannot name a lead source that does not exist',
+  $q$ update quotes.quotes set lead_source_id = gen_random_uuid()
+      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+
+-- the trigger: a status flip or a note never recomputes a stored total …
+select pg_temp.assert_ok('manager: a status change on the old-style quote',
+  $q$ update quotes.quotes set status = 'sent', notes = 'rls-test'
+      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+select pg_temp.assert_num('totals: a status change keeps the stored total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 999);
+-- … but writing a total, or the content, derives it from the lines
+select pg_temp.assert_ok('manager: writes a total by hand',
+  $q$ update quotes.quotes set final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+select pg_temp.assert_num('totals: a hand-written total is replaced by the lines'' total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1180);
+select pg_temp.assert_num('totals: the subtotal is derived too',
+  (select subtotal from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1000);
+select pg_temp.assert_ok('manager: creates a quote with lines and a made-up total',
+  $q$ insert into quotes.quotes (id, quote_number, customer_name, content, final_price, deposit_pct)
+      values ('cccccccc-0000-0000-0000-0000000000b2', 'RLS-TEST-NEW', 'rls-test new',
+              '{"layout":"verticals","items":[{"vertical":"venue","qty":"1","price":"1005"}],
+                "depositPct":"30","tweaks":{"showVat":false}}', 5, 99) $q$);
+select pg_temp.assert_num('totals: a new quote stores its lines'' total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1005);
+select pg_temp.assert_num('totals: and its content''s deposit percent',
+  (select deposit_pct from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 30);
+select pg_temp.assert_ok('manager: creates a quote with no body yet',
+  $q$ insert into quotes.quotes (id, quote_number, customer_name, final_price)
+      values ('cccccccc-0000-0000-0000-0000000000b3', 'RLS-TEST-EMPTY', 'rls-test empty', 5) $q$);
+select pg_temp.assert_rows('totals: a quote with no lines has no total',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b3' and final_price is null $q$, 1);
+select pg_temp.assert_ok('manager: replaces a body with one that has no lines',
+  $q$ update quotes.quotes set content = '{"greeting":"x"}' where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_rows('totals: content without lines clears the stored total',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2' and final_price is null and deposit_pct is null $q$, 1);
+select pg_temp.assert_raises('totals: a body of more than 500 lines is refused',
+  $q$ update quotes.quotes set content = jsonb_build_object('items',
+        (select jsonb_agg(jsonb_build_object('qty', '1', 'price', '1')) from generate_series(1, 501)))
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, '500');
+select pg_temp.assert_raises('totals: a price of more than 200 characters is refused',
+  $q$ update quotes.quotes set content = jsonb_build_object('items',
+        jsonb_build_array(jsonb_build_object('qty', '1', 'price', repeat('x', 201))))
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+select pg_temp.assert_raises('totals: a huge JSON number is refused',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1e300,"price":1}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+select pg_temp.assert_raises('totals: a JSON number of more than twenty decimals is refused',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1e-300,"price":1}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+
+-- a custom role with quotes.view only: reads the lists, cannot change them.
+-- Savepoint: the extra user/role must not change counts asserted later.
+reset role;
+savepoint quotes_reader;
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until,
+                        created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000007',
+        'authenticated', 'authenticated', 'rls-test-quotesreader@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-quotes-reader', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view'
+where r.key = 'rls-quotes-reader';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000007', id from core.roles where key = 'rls-quotes-reader';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000007');
+select pg_temp.assert_rows('quotes reader: sees the lead sources',
+  $q$ select 1 from quotes.lead_sources where id = 'cccccccc-0000-0000-0000-0000000000c1' $q$, 1);
+select pg_temp.assert_denied('quotes reader: cannot add a lead source (needs quotes.settings)',
+  $q$ insert into quotes.lead_sources (label) values ('rls-test nope') $q$);
+select pg_temp.assert_noop('quotes reader: cannot rename a saved item',
+  $q$ update quotes.catalog_items set name = 'x' where name = 'rls-test item 2' $q$);
+reset role;
+rollback to savepoint quotes_reader;
+
+-- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)
 --  Runs LAST on purpose: it strips every other users.manage grant in-tx
 --  to stage a true "last admin" state, which would poison earlier sections.
@@ -1583,9 +1764,13 @@ declare q uuid;
 begin
   -- created_by via auth.uid(), NOT a read of auth.users: `authenticated` has no
   -- select there, and such a join silently kills every later assertion
+  -- the total comes from the lines since 62 (quotes_quotes_totals): one line of
+  -- 10000, VAT off, 30% deposit
   insert into quotes.quotes
-    (quote_number, issue_date, customer_name, final_price, deposit_pct, event_date, status, created_by)
-  values ('LY-RLS-GUARD', current_date, 'rls-test', 10000, 30, current_date + 30, 'draft', auth.uid())
+    (quote_number, issue_date, customer_name, content, event_date, status, created_by)
+  values ('LY-RLS-GUARD', current_date, 'rls-test',
+          '{"items":[{"qty":"1","price":"10000"}],"depositPct":"30","tweaks":{"showVat":false}}',
+          current_date + 30, 'draft', auth.uid())
   returning id into q;
   insert into quotes.contracts (quote_id, contract_number, status)
   values (q, 'C-LY-RLS-GUARD', 'draft');

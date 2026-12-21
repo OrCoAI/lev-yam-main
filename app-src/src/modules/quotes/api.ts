@@ -3,7 +3,16 @@
 // (stamps, immutability, event confirmation); this file just moves data.
 import { quotes } from '../../lib/supabase'
 import { formatDate } from './format'
-import type { ChecklistItem, ContractRow, ContractStatus, QuoteRow, QuoteSettings, QuoteStatus } from './types'
+import type {
+  CatalogItem,
+  ChecklistItem,
+  ContractRow,
+  ContractStatus,
+  LeadSource,
+  QuoteRow,
+  QuoteSettings,
+  QuoteStatus,
+} from './types'
 
 export interface AllData {
   quotes: QuoteRow[]
@@ -60,10 +69,11 @@ export async function createQuote(fields: {
   event_date: string // '' allowed
   guests: string
   hours: string
+  lead_source_id: string // '' = none picked
 }): Promise<QuoteRow> {
   const { data, error } = await quotes()
     .from('quotes')
-    .insert({ ...fields, event_date: fields.event_date || null })
+    .insert({ ...fields, event_date: fields.event_date || null, lead_source_id: fields.lead_source_id || null })
     .select()
     .single()
   if (error) throw new Error(error.message)
@@ -197,3 +207,37 @@ export async function saveOwnerSignature(dataUrl: string): Promise<void> {
   if (error) throw new Error(error.message)
   assertWritten(data)
 }
+
+// ── saved lists + lead sources (62_quotes_catalog.sql) ──────────────────────
+// Read with quotes.view, written with quotes.settings. Nothing is deleted: removing an entry
+// archives it, so a quote that names it keeps meaning something.
+
+type ListTable = 'catalog_items' | 'lead_sources'
+
+/** the live (not archived) rows, in their order */
+async function listActive<T>(table: ListTable): Promise<T[]> {
+  const { data, error } = await quotes().from(table).select('*').eq('active', true).order('sort')
+  if (error) throw new Error(error.message)
+  return (data as T[]) ?? []
+}
+
+async function insertRow<T>(table: ListTable, row: Record<string, unknown>): Promise<T> {
+  const { data, error } = await quotes().from(table).insert(row).select().single()
+  if (error) throw new Error(error.message)
+  return data as T
+}
+
+async function archiveRow(table: ListTable, id: string): Promise<void> {
+  const { data, error } = await quotes().from(table).update({ active: false }).eq('id', id).select('id')
+  if (error) throw new Error(error.message)
+  assertWritten(data)
+}
+
+export const listCatalog = () => listActive<CatalogItem>('catalog_items')
+export const addCatalogItem = (item: Pick<CatalogItem, 'vertical' | 'name' | 'description' | 'price' | 'sort'>) =>
+  insertRow<CatalogItem>('catalog_items', item)
+export const archiveCatalogItem = (id: string) => archiveRow('catalog_items', id)
+
+export const listLeadSources = () => listActive<LeadSource>('lead_sources')
+export const addLeadSource = (label: string, sort: number) => insertRow<LeadSource>('lead_sources', { label, sort })
+export const archiveLeadSource = (id: string) => archiveRow('lead_sources', id)

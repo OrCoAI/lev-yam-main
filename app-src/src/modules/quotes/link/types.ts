@@ -9,7 +9,9 @@ export type View = 'quote' | 'contract' | 'signed' | 'deposit' | 'expired'
 /** Inside a contract view the customer can flip between the contract and its appendix (the quote). */
 export type Sub = 'contract' | 'quote'
 
-type VerticalKey = 'venue' | 'food' | 'content'
+/** The three verticals a quote is built from, in their display order (the CHECK in 62_quotes_catalog.sql). */
+export const VERTICALS = ['venue', 'food', 'content'] as const
+export type VerticalKey = (typeof VERTICALS)[number]
 
 export interface QuoteLine {
   id: string

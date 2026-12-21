@@ -42,6 +42,14 @@ const IcGear = () => (
     <path d="M10 3.2v2M10 14.8v2M3.2 10h2M14.8 10h2M5.2 5.2l1.4 1.4M13.4 13.4l1.4 1.4M14.8 5.2l-1.4 1.4M6.6 13.4l-1.4 1.4" />
   </svg>
 )
+const IcList = () => (
+  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7.5 5h9M7.5 10h9M7.5 15h9" />
+    <circle cx="3.8" cy="5" r="0.9" fill="currentColor" />
+    <circle cx="3.8" cy="10" r="0.9" fill="currentColor" />
+    <circle cx="3.8" cy="15" r="0.9" fill="currentColor" />
+  </svg>
+)
 const IcDoc = () => (
   <svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M5.5 2.5h6L15 6v11.5h-9.5z" />
@@ -384,6 +392,10 @@ export default function QuotesModule() {
             <IcCal />
             <span>{qt.calendarBtn}</span>
           </button>
+          <Link className="q-btn" to="/quotes/lists" title={qt.listsBtn} aria-label={qt.listsBtn}>
+            <IcList />
+            <span>{qt.listsBtn}</span>
+          </Link>
           {canSettings && (
             <button className="q-btn q-btn-icon" title={qt.settingsTitle} onClick={() => setShowSettings(true)}>
               <IcGear />

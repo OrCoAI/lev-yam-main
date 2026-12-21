@@ -1,5 +1,6 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
 import { todayDbDate } from './format'
+import type { VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
 export type ContractStatus = 'draft' | 'sent' | 'signed'
@@ -68,6 +69,31 @@ export interface QuoteRow {
   deposit_pct: number | null
   content: Record<string, unknown>
   prep_checklist: ChecklistItem[]
+  /** quotes.lead_sources.id, picked at creation (62_quotes_catalog.sql) */
+  lead_source_id: string | null
+}
+
+// the vertical keys are the customer page's, shared (owner code may import from link/, not back)
+export { VERTICALS } from './link/types'
+export type Vertical = VerticalKey
+
+/** quotes.catalog_items — the saved list of one vertical. Removing archives (active = false). */
+export interface CatalogItem {
+  id: string
+  vertical: Vertical
+  name: string
+  description: string
+  price: number | null
+  sort: number
+  active: boolean
+}
+
+/** quotes.lead_sources — where a customer came from. Removing archives. */
+export interface LeadSource {
+  id: string
+  label: string
+  sort: number
+  active: boolean
 }
 
 /** Snapshot stored in contracts.content at generation time. */

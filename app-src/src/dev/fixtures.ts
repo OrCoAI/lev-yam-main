@@ -2,7 +2,8 @@
 // generated relative to "today" so day-chips, the calendar and auto-expire
 // visuals always look alive. Never imported by production code.
 import type { AdminUser } from '../types'
-import type { ContractRow, QuoteRow } from '../modules/quotes/types'
+import { VERTICALS } from '../modules/quotes/types'
+import type { CatalogItem, ContractRow, LeadSource, QuoteRow } from '../modules/quotes/types'
 import {
   DEFAULT_CLAUSES,
   DEFAULT_CONTRACT_DATA,
@@ -44,8 +45,35 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   deposit_pct: 30,
   content: {},
   prep_checklist: [],
+  lead_source_id: null,
   ...over,
 })
+
+// The lead sources 62_quotes_catalog.sql seeds, and a saved list per vertical. The saved prices
+// are plainly made up — 100, 200, 300 … in list order, one left without a price — so none reads
+// as a price list (this repo is public).
+export const leadSourcesFixture: LeadSource[] = ['אתר', 'אינסטגרם', 'פייסבוק', 'גוגל', 'המלצה', 'לקוח חוזר', 'אחר'].map(
+  (label, i) => ({ id: `00000000-0000-4000-8000-0000000a${String(i + 1).padStart(4, '0')}`, label, sort: (i + 1) * 10, active: true }),
+)
+
+const cat = (vertical: CatalogItem['vertical'], i: number, name: string, description: string, price: number | null): CatalogItem => ({
+  id: `00000000-0000-4000-8000-0000000b${VERTICALS.indexOf(vertical)}${String(i).padStart(3, '0')}`,
+  vertical,
+  name,
+  description,
+  price,
+  sort: i * 10,
+  active: true,
+})
+export const catalogFixture: CatalogItem[] = [
+  cat('venue', 1, 'המתחם ליום מלא', 'שימוש במתחם כולו, כולל פינות הישיבה והגישה לחוף', 100),
+  cat('venue', 2, 'המתחם לחצי יום', 'עד חמש שעות', 200),
+  cat('venue', 3, 'ציוד הגברה, מקרן ומסך', '', 300),
+  cat('food', 1, 'קפה ומאפה של בוקר', 'לאדם', 400),
+  cat('food', 2, 'ארוחת צהריים', 'לאדם, כולל מנה צמחונית למי שיבקש', 500),
+  cat('content', 1, 'הנחיית יום גיבוש ופעילות', 'שעתיים וחצי, בשתי קבוצות', 600),
+  cat('content', 2, 'סיור מודרך בכפר', 'כשעה', null),
+]
 
 // Quote money here is plainly made up — subtotals 1000, 2000, … 10000 in list order (drafts
 // carry none), VAT on top, deposits 30% of the total, and the finance rows tied to them — so

@@ -2,7 +2,7 @@
 // customer data and stays as entered). Hebrew is the source; Arabic follows the
 // platform register. Months/day names use the Levantine set.
 import { useI18n } from '../../lib/i18n'
-import type { ContractStatus, QuoteStatus } from './types'
+import type { ContractStatus, QuoteStatus, Vertical } from './types'
 
 const he = {
   title: 'ניהול הצעות מחיר',
@@ -112,6 +112,26 @@ const he = {
   docSyncQuote: '⤓ ייבוא פרטים מההצעה',
   signedLocked: '✓ הסכם חתום — נעול לעריכה',
   markSignedConfirm: 'לסמן את ההסכם כנחתם? לאחר מכן לא ניתן יהיה לערוך או למחוק אותו.',
+  listsBtn: 'רשימות שמורות',
+  listsHelp: 'מה שאתם מציעים בכל תחום. בבניית הצעה בוחרים מכאן ומתאימים.',
+  listsBack: 'חזרה להצעות',
+  listsReadOnly: 'כדי לשנות את הרשימות צריך הרשאת הגדרות.',
+  vertical: { venue: 'מקום', food: 'אוכל', content: 'תוכן' } as Record<Vertical, string>,
+  verticalEmpty: 'עוד אין כאן פריטים.',
+  itemName: 'שם',
+  itemDesc: 'פירוט (לא חובה)',
+  itemPrice: 'מחיר רגיל (₪)',
+  itemNoPrice: 'ללא מחיר קבוע',
+  itemAdd: 'הוספה',
+  itemRemove: 'הסרה',
+  itemRemoveConfirm: (name: string) => `להסיר את „${name}” מהרשימה? הצעות קיימות לא ישתנו.`,
+  leadsTitle: 'מקורות פנייה',
+  leadsHelp: 'נבחר בכל הצעה חדשה, כדי שנדע מאיפה מגיעים הלקוחות.',
+  leadAddPlaceholder: 'מקור חדש',
+  leadExists: 'המקור הזה כבר ברשימה.',
+  leadRemoveConfirm: (label: string) => `להסיר את „${label}” מהרשימה? הצעות שכבר סומנו בו ישמרו אותו.`,
+  fLead: 'מקור הפנייה',
+  leadPick: 'בחרו מקור…',
   status: {
     draft: 'טיוטה',
     sent: 'נשלח',
@@ -239,6 +259,26 @@ const ar: QuotesStrings = {
   docSyncQuote: '⤓ استيراد التفاصيل من العرض',
   signedLocked: '✓ عقد موقّع — مقفل للتحرير',
   markSignedConfirm: 'وضع علامة "موقّع" على العقد؟ بعد ذلك لا يمكن تحريره أو حذفه.',
+  listsBtn: 'القوائم المحفوظة',
+  listsHelp: 'ما تقدّمونه في كل مجال. عند بناء عرض تختارون من هنا وتعدّلون.',
+  listsBack: 'العودة إلى العروض',
+  listsReadOnly: 'لتعديل القوائم تحتاجون صلاحية الإعدادات.',
+  vertical: { venue: 'المكان', food: 'الطعام', content: 'المحتوى' },
+  verticalEmpty: 'لا توجد عناصر هنا بعد.',
+  itemName: 'الاسم',
+  itemDesc: 'تفاصيل (اختياري)',
+  itemPrice: 'السعر المعتاد (₪)',
+  itemNoPrice: 'بدون سعر ثابت',
+  itemAdd: 'إضافة',
+  itemRemove: 'إزالة',
+  itemRemoveConfirm: (name: string) => `إزالة «${name}» من القائمة؟ العروض الحالية لن تتغيّر.`,
+  leadsTitle: 'مصادر التوجّه',
+  leadsHelp: 'يُختار في كل عرض جديد، حتى نعرف من أين يأتي الزبائن.',
+  leadAddPlaceholder: 'مصدر جديد',
+  leadExists: 'هذا المصدر موجود في القائمة.',
+  leadRemoveConfirm: (label: string) => `إزالة «${label}» من القائمة؟ العروض التي حُدّد فيها ستحتفظ به.`,
+  fLead: 'مصدر التوجّه',
+  leadPick: 'اختاروا مصدرًا…',
   status: {
     draft: 'مسودة',
     sent: 'أُرسل',

@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
 import { getQuote, setQuoteStatus, updateQuote } from './api'
 import { DEFAULT_CONTENT } from './defaults'
+import { contentTotals } from './totals'
 import { ILS, formatDate } from './format'
 import { useQT } from './i18n'
 import type { AgendaItem, QuoteContent, QuoteItem, QuoteRow, QuoteStatus, QuoteTweaks } from './types'
@@ -325,12 +326,8 @@ export default function QuotePage() {
   const set = (patch: Partial<QuoteContent>) => setD((cur) => ({ ...cur, ...patch }))
   const setClient = (k: keyof ClientFields) => (v: string) => setC((cur) => (cur ? { ...cur, [k]: v } : cur))
 
-  const subtotal = d.items.reduce((s, it) => s + num(it.qty) * num(it.price), 0)
-  const discount = tweaks.showDiscount ? subtotal * (num(d.discountPct) / 100) : 0
-  const taxable = subtotal - discount
-  const vat = tweaks.showVat ? taxable * d.vatRate : 0
-  const total = taxable + vat
-  const deposit = total * (num(d.depositPct) / 100)
+  // the database stores these on save (quotes.compute_totals); the mirror shows them now
+  const { subtotal, discount, vat, total, deposit } = contentTotals(d)!
 
   const updateItem = (itemId: string, k: keyof QuoteItem, v: string) =>
     set({ items: d.items.map((it) => (it.id === itemId ? { ...it, [k]: v } : it)) })
@@ -350,12 +347,8 @@ export default function QuotePage() {
         event_date: (c.event_date || null) as QuoteRow['event_date'],
         guests: c.guests,
         hours: c.hours,
+        // the totals columns are derived from the content by the database
         content: d as unknown as QuoteRow['content'],
-        subtotal,
-        discount_pct: tweaks.showDiscount ? num(d.discountPct) : 0,
-        final_price: Math.round(total),
-        vat_rate: d.vatRate,
-        deposit_pct: num(d.depositPct),
       })
       setSaved(true)
       setTimeout(() => setSaved(false), 3000)

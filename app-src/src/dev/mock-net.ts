@@ -2,13 +2,16 @@
 // fetch to the Supabase URL, answering from in-memory fixtures. Lets anyone
 // run and *see* the authed UI (dashboard, documents) with realistic data and
 // zero network. Loaded by main.tsx before any app module, never in prod.
+import { contentTotals } from '../modules/quotes/totals'
 import {
   adminUsersFixture,
+  catalogFixture,
   contractsFixture,
   financeCategoriesFixture,
   financeEntriesFixture,
   financeExpectedFixture,
   financeTransfersFixture,
+  leadSourcesFixture,
   ownerSecretsFixture,
   permissionRowsFixture,
   permissionsFixture,
@@ -56,6 +59,8 @@ const db: Record<string, Row[]> = {
   contracts: contractsFixture.map((r) => ({ ...r })),
   settings: [{ ...settingsFixture }],
   owner_secrets: [{ ...ownerSecretsFixture }],
+  catalog_items: catalogFixture.map((r) => ({ ...r })),
+  lead_sources: leadSourcesFixture.map((r) => ({ ...r })),
   categories: financeCategoriesFixture.map((r) => ({ ...r })),
   entries: financeEntriesFixture.map((r) => ({ ...r })),
   expected: financeExpectedFixture.map((r) => ({ ...r })),
@@ -128,6 +133,14 @@ function respond(rows: Row[], req: Request, created = false): Response {
   )
 }
 
+// quotes_quotes_totals (62_quotes_catalog.sql): the totals columns follow the content
+function applyTotals(r: Row): void {
+  const t = contentTotals(r.content)
+  Object.assign(r, t
+    ? { subtotal: t.subtotal, discount_pct: t.discountPct, final_price: t.total, vat_rate: t.vatRate, deposit_pct: t.depositPct }
+    : { subtotal: null, discount_pct: null, final_price: null, vat_rate: null, deposit_pct: null })
+}
+
 async function handleRest(table: string, req: Request, params: URLSearchParams): Promise<Response> {
   const rows = db[table] ?? []
   if (req.method === 'GET') {
@@ -175,8 +188,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const defaults: Record<string, Row> = {
       quotes: {
         status: 'draft', archived: false, event_confirmed: false, notes: '',
-        subtotal: null, discount_pct: null, final_price: null, vat_rate: 0.18,
-        deposit_pct: 30, content: {}, prep_checklist: [], sent_date: null, paid_date: null,
+        content: {}, prep_checklist: [], sent_date: null, paid_date: null, lead_source_id: null,
         issue_date: today, quote_number: `LY-MOCK-${String(++seq)}`,
       },
       contracts: {
@@ -187,6 +199,8 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
         source_module: null, source_ref: null, event_id: null, note: null,
         created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       },
+      catalog_items: { description: '', price: null, sort: 0, active: true },
+      lead_sources: { sort: 0, active: true },
       pos_expenses: { note: null, created_by: null, created_at: new Date().toISOString() },
       day_pins: { reason: '', pinned_by: null, pinned_at: new Date().toISOString() },
       transfers: { note: null, created_by: null,
@@ -197,6 +211,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
       ...defaults[table],
       ...body,
     }
+    if (table === 'quotes') applyTotals(row)
     rows.push(row)
     return respond([row], req, true)
   }
@@ -205,6 +220,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const hit = rows.filter((r) => matches(r, params))
     hit.forEach((r) => Object.assign(r, patch))
     // mirror the DB triggers the UI relies on
+    if (table === 'quotes' && 'content' in patch) hit.forEach(applyTotals)
     if (table === 'contracts' && patch.status === 'signed')
       hit.forEach((r) => {
         r.signed_date ??= new Date().toISOString().slice(0, 10)
