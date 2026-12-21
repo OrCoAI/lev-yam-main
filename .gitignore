@@ -9,8 +9,7 @@
 # Claude Code agent state — settings.json (the committed permission policy, ADR 0022,
 # Tier A) and the skills ship with the repo; settings.local.json and other local
 # state stay untracked. The gate depends on the verify skill for everyone, and the
-# Bluebox skills are part of the platform's observability workflow (roadmap H8,
-# docs/plans/bluebox-observability.md) — both must survive `git clone`.
+# product and content skills run in CI — they must survive `git clone`.
 # (.claude/* + negation, not a bare .claude/ — git can't re-include a path
 # inside an already-excluded parent directory. The `**` form means a new skill
 # is tracked automatically rather than needing its own negation line.)
@@ -27,7 +26,8 @@ app-src/dist/
 .env.local
 .env.*.local
 
-# Bluebox OTel config template — generated per-repo by `bluebox setup local-repos`.
+# Bluebox OTel config template — generated per-repo by `bluebox setup local-repos` (Bluebox is
+# out until the 2027-04-01 review, ADR 0093; the ignore stays so a regenerated file never ships).
 # Token-free by design, but it carries an OTLP endpoint and is machine-generated,
 # not source. The repo is public; keep it local.
 .env.otel.bluebox-template

@@ -3,6 +3,9 @@
 *Kickoff 2026-08-13 · companion to `observability-coverage.md` (H9) · source: Dynatrace/Bluebox
 official-docs research synthesis (2026-08-13)*
 
+> **Closed by [ADR 0093](../decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md) (2026-12-20):** no Dynatrace RUM, no Bluebox tracing, no platform telemetry until the
+> 2027-04-01 review; the site's events go to GA4 ([ADR 0092](../decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md)). This plan is a record, not a to-do list.
+
 ## Why
 
 The H9 plan is validated by official guidance in its core choices (count/freshness SLOs at

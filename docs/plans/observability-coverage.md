@@ -2,6 +2,9 @@
 
 *Kickoff 2026-08-12 · branch `observability-coverage` · was roadmap item **H9** (Phase 1.5)*
 
+> **Closed by [ADR 0093](../decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md) (2026-12-20):** no Dynatrace RUM, no Bluebox tracing, no platform telemetry until the
+> 2027-04-01 review; the site's events go to GA4 ([ADR 0092](../decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md)). This plan is a record, not a to-do list.
+
 > **REINSTATED 2026-09-09** ([ADR 0035](../decisions/0035-h9-reinstated-operating-system-block.md))
 > as part of the roadmap's **Operating system** block, executed through
 > [master-execution-plan.md](master-execution-plan.md) Steps 4, 7, 9, 10, 11 with the H9.5

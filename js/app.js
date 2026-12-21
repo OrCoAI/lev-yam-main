@@ -918,27 +918,25 @@ const LevYamI18n = (function () {
   }, { threshold: 0.25 }).observe(video);
 })();
 
-/* ── Analytics: Dynatrace business events, Meta Pixel, GA4 ──────────────── */
+/* ── Analytics: Meta Pixel + GA4 (ADR 0092) ────────────────────────────── */
 (function () {
-  // Shared WhatsApp-CTA senders live in js/wa-track.js, loaded just before this
-  // file and also used by the /stories/ pages. Everything below it — service
-  // interest, contact intent, language switch, FAQ opens — is homepage-only and
-  // Dynatrace-only, and deliberately does NOT go to Meta or GA4.
+  // The senders live in js/wa-track.js, loaded just before this file and also
+  // used by /business/, the /stories/ and /happening/ pages. The WhatsApp click
+  // goes to Meta and GA4; service interest, contact intent, the language switch
+  // and FAQ opens go to GA4 only.
   var track = window.LevYamTrack;
 
-  // Service interest, contact intent, language switch and FAQ opens go to
-  // Dynatrace and nowhere else, so they must NOT depend on js/wa-track.js having
-  // loaded — only the three-vendor WhatsApp fan-out genuinely needs it. Hence a
-  // local fallback sender rather than bailing out of the whole block.
-  var sendBizEvent = (track && track.bizEvent) || function (type, attrs) {
-    if (window.dynatrace && typeof window.dynatrace.sendBizEvent === 'function') {
-      window.dynatrace.sendBizEvent(type, attrs);
+  // With wa-track.js missing (blocked, 404) the events below still reach GA4
+  // through a local sender, and the click listener still registers, so the
+  // page degrades to GA4 alone instead of losing its analytics.
+  var send = (track && track.event) || function (name, params) {
+    if (typeof window.gtag === 'function') {
+      window.gtag('event', name, Object.assign({
+        page_slug: document.body.getAttribute('data-page-slug') || 'unknown',
+        lang: LevYamI18n.lang
+      }, params));
     }
   };
-
-  // The same independence applies to the click listener itself: with
-  // wa-track.js missing (blocked, 404), the WhatsApp click still registers and
-  // degrades to the Dynatrace-only events instead of disappearing entirely.
   var onWhatsAppClick = (track && track.onWhatsAppClick) || function (handler) {
     document.addEventListener('click', function (e) {
       var link = e.target && e.target.closest && e.target.closest('a[href*="wa.me"]');
@@ -946,8 +944,8 @@ const LevYamI18n = (function () {
     });
   };
 
-  // Maps data-i18n-wa key → whatsapp_cta source name
-  var WA_KEY_SOURCE = {
+  // Maps data-i18n-wa key → the CTA id `whatsapp_click` carries as `cta`
+  var WA_KEY_CTA = {
     wa_msg_priv:   'service_priv',
     wa_msg_rent:   'service_rent',
     wa_msg_comm:   'service_comm',
@@ -976,50 +974,30 @@ const LevYamI18n = (function () {
 
   onWhatsAppClick(function (link) {
     var waKey  = link.getAttribute('data-i18n-wa') || '';
-    var source = link.getAttribute('data-bizevent-source') || WA_KEY_SOURCE[waKey] || 'general';
-    var lang   = LevYamI18n.lang;
+    var cta  = link.getAttribute('data-bizevent-source') || WA_KEY_CTA[waKey] || 'general';
+    var lang = LevYamI18n.lang;
 
-    if (track) {
-      // Dynatrace bizevent + Meta Contact conversion + GA4 whatsapp_click
-      track.whatsappClick({ source: source, lang: lang });
-    } else {
-      // Degraded path: wa-track.js missing — keep the Dynatrace event alive.
-      sendBizEvent('levyam.whatsapp_cta', {
-        'event.source':    source,
-        'event.lang':      lang,
-        'event.page_slug': document.body.getAttribute('data-page-slug') || 'unknown'
-      });
-    }
+    // Meta Contact conversion + GA4 whatsapp_click (the key event); without
+    // wa-track.js the key event still goes, Meta does not.
+    if (track) track.whatsappClick({ cta: cta, lang: lang });
+    else send('whatsapp_click', { cta: cta, lang: lang });
 
     var service = SERVICE_KEYS[waKey];
-    if (service) {
-      sendBizEvent('levyam.service_interest', {
-        'service.type': service,
-        'event.lang':   lang
-      });
-    }
+    if (service) send('service_interest', { service: service, cta: cta, lang: lang });
 
     var intent = CONTACT_INTENT_KEYS[waKey];
-    if (intent) {
-      sendBizEvent('levyam.contact_intent', {
-        'intent.type': intent,
-        'event.lang':  lang
-      });
-    }
+    if (intent) send('contact_intent', { intent: intent, lang: lang });
   });
 
   // Language switch — LevYamI18n's click handler updates currentLang before any
   // other click listener runs, so reading LevYamI18n.lang in a click handler would
   // already return the new language. Using the langchange event and tracking prevLang
-  // ourselves gives accurate lang.from values.
+  // ourselves gives an accurate `from`.
   var prevLang = LevYamI18n.lang;
   document.addEventListener('langchange', function (e) {
     var to = e.detail && e.detail.lang;
     if (to && to !== prevLang) {
-      sendBizEvent('levyam.language_switch', {
-        'lang.from': prevLang,
-        'lang.to':   to
-      });
+      send('language_switch', { from: prevLang, to: to, lang: to });
     }
     prevLang = to || prevLang;
   });
@@ -1035,9 +1013,6 @@ const LevYamI18n = (function () {
     var question = key.replace(/^faq_q_/, '');
     if (!question) return;
 
-    sendBizEvent('levyam.faq_open', {
-      'question':   question,
-      'event.lang': LevYamI18n.lang
-    });
+    send('faq_open', { question: question, lang: LevYamI18n.lang });
   }, true);
 })();

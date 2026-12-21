@@ -1,6 +1,9 @@
 # MASTER EXECUTION PLAN — Close Phase 1, Open Phase 2
 ## Complete session handoff for Claude Code · lev-yam-main · 2026-08-13 · FINAL v1.1
 
+> **Closed by [ADR 0093](../decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md) (2026-12-20):** no Dynatrace RUM, no Bluebox tracing, no platform telemetry until the
+> 2027-04-01 review; the site's events go to GA4 ([ADR 0092](../decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md)). Its observability steps are records, not a to-do list.
+
 > ## Part 3 progress (running checklist — updated as steps land)
 >
 > | # | Step | Status | PR / notes |
