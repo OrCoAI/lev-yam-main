@@ -1,5 +1,5 @@
 // One of the three verticals (מקום / אוכל / תוכן): a tinted title with its brand icon and sum,
-// then its lines, each with its own thread.
+// then its lines, each with its own thread. `paper`: as the PDF prints it, the lines alone.
 import { money, Nis, Num } from './format'
 import { useT } from './i18n'
 import { IMG } from './icons'
@@ -8,12 +8,12 @@ import { Thread, ThreadButton } from './Thread'
 import { lineTotal } from './totals'
 import type { QuoteLine, QuoteVertical } from './types'
 
-function Line({ line }: { line: QuoteLine }) {
+function Line({ line, paper }: { line: QuoteLine; paper: boolean }) {
   const { t } = useT()
   const { s } = useLink()
   const each = line.qty > 1 ? <Num>{line.qty} × ₪{money(line.price)}</Num> : null
   return (
-    <div className="line" id={`ln-${line.id}`}>
+    <div className="line" id={paper ? undefined : `ln-${line.id}`}>
       <div className="line-top">
         <span className="line-name">{line.name}</span>
         <span className="line-total"><Nis n={lineTotal(line)} /></span>
@@ -25,13 +25,13 @@ function Line({ line }: { line: QuoteLine }) {
           {each}
         </div>
       )}
-      <ThreadButton id={line.id} />
-      {s.open === line.id && <Thread id={line.id} placeholder={t('write')} />}
+      {!paper && <ThreadButton id={line.id} />}
+      {!paper && s.open === line.id && <Thread id={line.id} placeholder={t('write')} />}
     </div>
   )
 }
 
-export function Vertical({ vertical }: { vertical: QuoteVertical }) {
+export function Vertical({ vertical, paper = false }: { vertical: QuoteVertical; paper?: boolean }) {
   const { lang } = useT()
   const { tot } = useLink()
   return (
@@ -42,7 +42,7 @@ export function Vertical({ vertical }: { vertical: QuoteVertical }) {
         <span className="vert-sum"><Nis n={tot.byVertical[vertical.key] ?? 0} /></span>
       </div>
       {vertical.lines.map((l) => (
-        <Line key={l.id} line={l} />
+        <Line key={l.id} line={l} paper={paper} />
       ))}
     </section>
   )

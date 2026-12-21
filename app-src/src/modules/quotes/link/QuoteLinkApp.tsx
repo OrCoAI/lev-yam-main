@@ -10,6 +10,7 @@ import { acceptRequests } from './demo'
 import { DemoStrip } from './DemoStrip'
 import { Dock } from './Dock'
 import { Hero } from './Hero'
+import { PrintDoc } from './PrintDoc'
 import { QuoteDoc } from './QuoteDoc'
 import { Steps } from './Steps'
 import { Num, WA_DISPLAY } from './format'
@@ -255,6 +256,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
   return (
     <LangContext.Provider value={lang}>
       <LinkContext.Provider value={ctx}>
+        {/* the PDF's own layout: hidden on screen, and in print the only thing shown. First on purpose: link.css hides whatever follows it */}
+        {ctx && <PrintDoc />}
         {/* one sticky block: on a demo page the strip stays in view with the header, so a screenshot of it is marked as a demo */}
         <div className="top-stick" ref={stick}>
           {ctx?.isDemo && (

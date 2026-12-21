@@ -37,6 +37,8 @@ export function Wave() {
 const brand = (file: string): string => `${import.meta.env.BASE_URL}brand/sm/${file}`
 
 export const LOGO = brand('logo-mark.png')
+/** the full logo, wordmark included, for the PDF's letterhead: sharp on paper, light enough for a page that only ever prints it */
+export const LOGO_PAPER = `${import.meta.env.BASE_URL}brand/logo-paper.png`
 
 export const IMG = {
   venue: brand('house-blue.png'),
@@ -46,6 +48,7 @@ export const IMG = {
   keyFacts: brand('palm-blue.png'),
   summary: brand('halfcircle-blue.png'),
   clauses: brand('halfcircle-blue.png'),
+  agreedQuote: brand('house-blue.png'),
   sign: brand('heart.png'),
   signedTitle: brand('heart.png'),
   talk: brand('palm-orange.png'),
