@@ -1,6 +1,6 @@
 # 0083 — A customer reaches one quote through a private link: its own surface at `/quote/`, access by capability through one Edge Function, nothing granted to `anon`, no analytics on the page
 
-- **Date:** 2026-12-10
+- **Date:** 2026-12-10 (amended 2026-12-17)
 - **Status:** accepted — the platform's first customer-facing surface. Adds a principal
   `docs/ARCHITECTURE.md` §2 did not describe (a link holder); uses `docs/MODULE-TEMPLATE.md` §1's
   function-scoped `service_role` exception (the third precedent, after `01_passkeys.sql` and
@@ -58,4 +58,7 @@ The owner chose a **private link with no login** as the way a customer opens a q
   who typed what, from where.
 - GitHub Pages cannot send response headers, so the page's protections are meta tags and a
   frame-bust script.
+  Amendment 2026-12-17: the frame guard seals instead of busting — inside any frame the page opens
+  no quote and shows the closed card; it never navigates the top window (a script that redirects
+  the top frame can itself be abused, and `sandbox` can switch it off).
 - The hard stop is deleting the function: with it gone there is no outside path to a quote.

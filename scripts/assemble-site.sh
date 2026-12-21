@@ -12,7 +12,8 @@
 # A new public page or asset folder MUST be added to the allowlist below, or it
 # 404s in production while working fine on `python3 -m http.server 8080`.
 #
-# Expects app-src/dist/ to already exist (the caller builds the platform).
+# Expects app-src/dist/ (the platform, /app) and app-src/dist-quote/ (the customer's
+# quote page, /quote/) to already exist: the caller runs `npm run build` in app-src.
 # Run from the repo root.
 set -euo pipefail
 
@@ -31,7 +32,7 @@ esac
 node scripts/gen-stories-index.mjs
 
 rm -rf _site
-mkdir -p _site/app
+mkdir -p _site/app _site/quote
 
 # ── Allowlist ───────────────────────────────────────────────────────────────
 # 404.html is what GitHub Pages serves for any unknown path; it routes /app/*
@@ -55,6 +56,9 @@ node scripts/gen-happening.mjs --out _site
 # published to a public URL.
 find _site/stories _site/happening -name '_*' -delete
 cp -r app-src/dist/* _site/app/
+# /quote/ (ADR 0083): the customer's page of a shared quote — its own build of app-src
+# (vite.quote.config.ts), never under /app. noindex, not in the sitemap, linked from nowhere.
+cp -r app-src/dist-quote/* _site/quote/
 
 # ── Tier differences ────────────────────────────────────────────────────────
 case "$TIER" in

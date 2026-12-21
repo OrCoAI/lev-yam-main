@@ -1,0 +1,570 @@
+/* The customer's page of a shared quote (levyam.com/quote/); the look is ADR 0091's. Loaded by
+   this page only, so the selectors are global. Nothing here loads from another origin: the fonts
+   are the self-hosted Heebo / Assistant subsets the staff app uses (public/fonts). The `/fonts/`
+   URLs below are rewritten by Vite's `base` to `/quote/fonts/`. Arabic is the site's Cairo
+   subset (public/fonts too). */
+@font-face {
+  font-family: 'Heebo'; font-style: normal; font-weight: 300 800; font-display: swap;
+  src: url('/fonts/Heebo-hebrew.woff2') format('woff2');
+  unicode-range: U+0590-05FF, U+200F, U+FB1D-FB4F;
+}
+@font-face {
+  font-family: 'Heebo'; font-style: normal; font-weight: 300 800; font-display: swap;
+  src: url('/fonts/Heebo-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+2074, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'Assistant'; font-style: normal; font-weight: 400 800; font-display: swap;
+  src: url('/fonts/Assistant-hebrew.woff2') format('woff2');
+  unicode-range: U+0590-05FF, U+200F, U+FB1D-FB4F;
+}
+@font-face {
+  font-family: 'Assistant'; font-style: normal; font-weight: 400 800; font-display: swap;
+  src: url('/fonts/Assistant-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+2000-206F, U+2074, U+20AC, U+2122;
+}
+@font-face {
+  font-family: 'Cairo'; font-style: normal; font-weight: 400 900; font-display: swap;
+  src: url('/fonts/Cairo-arabic.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+
+/* Layout: a four-step tracker under the header, then one raised card that says what to do now and
+   how much it costs. Everything below it is the document, on flat white sheets. Phone: one column,
+   with the total and the single action pinned to the bottom edge. From 1024px the raised card and the
+   messages sit in a sticky side column. One light look on purpose: it is the venue's quote on a screen. */
+:root {
+  --cream: #fff7ea; --paper: #ffffff; --line: #ecdfc4; --track: #f7eedb;
+  --blue: #2c92bf; --blue-deep: #1f6f93; --orange: #f49834; --orange-deep: #a4570a;
+  --ink: #1a3340; --ink-soft: #55707c;
+  --wash-blue: #eaf4f8; --wash-orange: #fef0db;
+  --font-display: 'Assistant', 'Heebo', 'Cairo', 'Noto Sans Arabic', 'Geeza Pro', 'Segoe UI', Tahoma, 'Arial Hebrew', Arial, sans-serif;
+  --font-body: 'Heebo', 'Cairo', 'Noto Sans Arabic', 'Geeza Pro', 'Segoe UI', Tahoma, 'Arial Hebrew', Arial, sans-serif;
+  --r: 16px; --r-pill: 999px;
+  --top-h: 68px; /* the room the sticky block at the top takes, with a little air under it; the page measures the real one */
+  --page-end: 56px; /* the page's bottom padding on a wide screen */
+  --dock-h: 84px; /* the room the phone dock takes at the bottom, with a little air over it */
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-top: var(--top-h); }
+@media (max-width: 1023px) {
+  html { scroll-padding-bottom: var(--dock-h); }
+  /* while the customer types on a phone the price bar steps aside: the keyboard already takes the bottom */
+  html:has(.fact-form input:focus, .compose :is(input, textarea):focus, .field input:focus) .dock { display: none; }
+}
+body { margin: 0; background: var(--cream); color: var(--ink); font: 400 16px/1.55 var(--font-body); }
+body.locked { overflow: hidden; }
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 30; background: var(--paper); }
+h1, h2, h3, h4, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+img { max-width: 100%; }
+[hidden] { display: none !important; }
+:focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; border-radius: 6px; }
+.num { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.gutter { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 720px; margin-inline: auto; }
+.soft { color: var(--ink-soft); }
+.small { font-size: 14px; }
+.stack { display: flex; flex-direction: column; gap: 12px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+
+/* demo strip: a control of the demo, not of the page */
+.demo { background: var(--ink); color: #c9d8de; font-size: 13px; }
+.demo .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding-block: 7px; }
+/* On a phone the strip is one row that scrolls sideways, so the sticky block stays short. */
+@media (max-width: 1023px) {
+  .demo .wrap { flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+  .demo .wrap > * { flex: none; }
+  /* the label says the page is a demo, so it never scrolls away: the buttons pass under it */
+  .demo-lab { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--ink); padding-inline-end: 10px; margin-inline-end: -10px; }
+}
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { border: 1px solid #58707b; background: transparent; color: #e6eef1; border-radius: var(--r-pill); padding: 2px 12px; font-size: 13px; }
+.seg button[aria-pressed="true"] { background: var(--cream); color: var(--ink); border-color: var(--cream); font-weight: 600; }
+
+/* header (with the demo strip above it, when there is one) stays at the top; then the tracker band */
+.top-stick { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 20; }
+.top { background: var(--paper); border-bottom: 1px solid var(--line); }
+.top .wrap { display: flex; align-items: center; gap: 10px; padding-block: 8px; }
+.top img { width: 36px; height: 36px; object-fit: contain; flex: none; }
+.brand { min-width: 0; flex: 1; }
+.brand-name { font: 800 19px/1 var(--font-display); color: var(--blue); }
+.brand-doc { font-size: 13px; color: var(--ink-soft); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lang { border: 1px solid var(--line); background: var(--paper); border-radius: var(--r-pill); padding: 5px 14px; font-size: 14px; font-weight: 600; flex: none; min-height: 36px; }
+.progress { background: var(--paper); border-bottom: 1px solid var(--line); }
+.steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; max-width: 640px; margin-inline: auto; padding-block: 14px 12px; }
+.steps li { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; font-size: 13px; line-height: 1.25; font-weight: 600; color: var(--ink-soft); padding-inline: 3px; text-wrap: balance; }
+.step-n { position: relative; z-index: 1; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--paper); border: 2px solid var(--line); font: 700 15px/1 var(--font-display); color: var(--ink-soft); }
+.step-n svg { width: 16px; height: 16px; }
+.steps li + li::before { content: ""; position: absolute; top: 15px; height: 2px; background: var(--line); inset-inline-start: calc(-50% + 22px); inset-inline-end: calc(50% + 22px); }
+.steps li[data-s="done"] { color: var(--blue-deep); }
+.steps li[data-s="done"] .step-n { background: var(--blue-deep); border-color: var(--blue-deep); color: #fff; }
+.steps li[data-s="done"] + li::before { background: var(--blue-deep); }
+.steps li[data-s="now"] { color: var(--ink); font-weight: 700; }
+.steps li[data-s="now"] .step-n { background: var(--orange); border-color: var(--orange); color: var(--ink); }
+
+/* page: phone order is title, action card, document, messages */
+.page { display: flex; flex-direction: column; gap: 16px; padding-block: 20px 24px; }
+.main, .side { display: contents; }
+#hero { order: 1; } #action { order: 2; } #doc { order: 3; } #extra { order: 4; }
+/* the conversation sits in the document (under the price summary, or under the contract's key facts): last on a phone, in place on a PC */
+@media (min-width: 1024px) { #doc > #extra { order: 0; } }
+#doc { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.desk-cta { display: none; }
+@media (min-width: 1024px) {
+  .wrap { max-width: 1120px; }
+  .page { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: 20px 36px; align-items: start; padding-block: 32px var(--page-end); }
+  .main, .side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  /* The side column sticks under the header and reaches the window's bottom edge; as the page's
+     end (its bottom padding and the footer) comes into view it gives up that much (--end-in, set
+     by the page on scroll), so reaching the end never pushes it up under the header. */
+  .side { position: sticky; top: calc(env(safe-area-inset-top, 0px) + var(--top-h)); height: calc(100vh - env(safe-area-inset-top, 0px) - var(--top-h) - var(--end-in, 0px) - var(--side-down, 0px)); max-height: var(--main-h, none); overflow: auto; margin: -8px; padding: 8px 8px 0; }
+  /* the visible window where the browser knows it (a phone-sized toolbar); older ones keep 100vh above */
+  @supports (height: 100dvh) { .side { height: calc(100dvh - env(safe-area-inset-top, 0px) - var(--top-h) - var(--end-in, 0px) - var(--side-down, 0px)); } }
+  /* the air at the column's end is the last card's margin, not the column's padding: a pinned button sits flush on the column's edge */
+  .side > :last-child { margin-bottom: 24px; }
+  .dock { display: none; }
+  .desk-cta { display: block; }
+  /* On a short screen the card is taller than the column: the one action stays pinned to the
+     column's bottom edge and the rest of the card scrolls under it. (`overflow: clip` on the
+     card, unlike `hidden`, lets it stick to the column.) */
+  .side .now { overflow: clip; }
+  /* the next-step card fills the column's full height: the spare room goes above the button, which sits at the card's foot */
+  .side > #action, .side .now, .side .now-body { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .side .now-body > .desk-cta { margin-top: auto; }
+  .side .desk-cta { position: sticky; bottom: 0; z-index: 1; background: var(--paper); padding-block: 10px 12px; margin-block: -10px -12px; box-shadow: 0 -10px 10px -6px var(--paper); }
+}
+
+/* title block, straight on the page */
+.hero { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 8px 2px 6px; }
+.meta { font-size: 14px; color: var(--ink-soft); }
+.hero h1 { font: 800 38px/1.08 var(--font-display); color: var(--blue-deep); text-wrap: balance; margin-top: 10px; }
+.hero-for { font: 600 20px/1.3 var(--font-display); margin-top: 6px; text-wrap: balance; }
+.wave { display: block; width: 64px; height: 12px; margin-block: 16px; color: var(--orange); }
+.hero-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; max-width: 440px; }
+.hero-facts > div { display: flex; flex-direction: column; gap: 1px; padding: 2px 8px; min-width: 0; }
+.hero-facts > div + div { border-inline-start: 1px solid #e0cfa6; }
+.hero-facts dt { font-size: 13px; color: var(--ink-soft); }
+.hero-facts dd { font: 700 17px/1.3 var(--font-display); }
+.changed { margin-top: 18px; max-width: 44ch; display: flex; flex-direction: column; align-items: center; gap: 5px; font-size: 15px; color: var(--ink-soft); text-wrap: balance; }
+.hero > .link-btn { margin-bottom: 4px; }
+@media (min-width: 1024px) {
+  .hero { padding-block: 4px 12px; }
+  .hero h1 { font-size: 46px; }
+  .hero-for { font-size: 22px; }
+}
+.tag { display: inline-block; background: var(--wash-orange); color: var(--orange-deep); border-radius: var(--r-pill); padding: 1px 10px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.tag.ok { background: var(--wash-blue); color: var(--blue-deep); }
+
+/* the raised card: what now, how much, the one action */
+.now { background: var(--paper); border-radius: 18px; overflow: hidden; box-shadow: 0 0 0 1px rgba(31, 111, 147, .18), 0 10px 28px rgba(26, 51, 64, .10); }
+.now-top { background: var(--wash-blue); padding: 16px 18px; display: flex; flex-direction: column; gap: 6px; }
+.now[data-tone="warm"] .now-top { background: var(--wash-orange); }
+.eyebrow { font-size: 13px; font-weight: 700; color: var(--blue-deep); }
+.now[data-tone="warm"] .eyebrow { color: var(--orange-deep); }
+.now h2 { font: 800 21px/1.2 var(--font-display); text-wrap: balance; }
+.now-top p { font-size: 15px; }
+.now-top p.valid { font-size: 13px; }
+.notice { display: flex; align-items: center; gap: 8px; width: 100%; text-align: start; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; min-height: 44px; font-size: 14px; font-weight: 600; margin-top: 6px; }
+.notice > span:nth-child(2) { flex: 1; min-width: 0; }
+.notice svg { width: 16px; height: 16px; flex: none; color: var(--blue-deep); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--orange); flex: none; }
+.now-body { padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 14px; }
+/* on a phone the dock at the bottom carries the amount and the next step, so the card keeps only its heading */
+@media (max-width: 1023px) { .now:not(.closed) .now-body { display: none; } }
+.amt-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.amt-lab { font-weight: 600; }
+.amt { font: 800 34px/1 var(--font-display); color: var(--blue-deep); }
+.amt-sub { font-size: 14px; color: var(--ink-soft); margin-top: 5px; }
+.pay { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 6px; }
+.pay-row { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.pay-row .v { font-weight: 600; }
+.oks { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 14px; font-weight: 600; color: var(--ink-soft); }
+.oks li { display: inline-flex; align-items: center; gap: 7px; }
+.oks i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #cfc3a8; display: grid; place-items: center; flex: none; }
+.oks li.ok { color: var(--blue-deep); }
+.oks li.ok i { background: var(--blue-deep); border-color: var(--blue-deep); color: #fff; }
+.oks svg { width: 11px; height: 11px; }
+
+/* flat sheets of the document */
+.sheet { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; }
+.sheet-h, .group-h { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; margin-bottom: 12px; }
+.group-h { margin: 10px 2px 0; }
+.t { font: 700 19px/1.25 var(--font-display); text-wrap: balance; display: flex; align-items: center; gap: 8px; }
+.t img { width: 24px; height: 24px; object-fit: contain; flex: none; }
+.hint { font-size: 14px; color: var(--ink-soft); }
+
+/* event details: six cells, a tap opens a change request */
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+@media (min-width: 640px) { .facts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.fact { position: relative; display: flex; flex-direction: column; gap: 1px; text-align: start; background: var(--paper); border: 0; border-radius: 0; padding: 10px 12px; min-width: 0; min-height: 62px; }
+button.fact { padding-inline-end: 34px; }
+button.fact:hover { background: var(--cream); }
+button.fact[aria-expanded="true"] { background: var(--wash-blue); }
+button.fact:focus-visible { outline-offset: -3px; }
+.fact-l { font-size: 13px; color: var(--ink-soft); }
+.fact-v { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.fact > svg { position: absolute; inset-inline-end: 10px; top: 12px; width: 15px; height: 15px; color: var(--blue); }
+.fact-req { font-size: 13px; font-weight: 600; color: var(--orange-deep); margin-top: 3px; }
+.fact-form { margin-top: 12px; background: var(--cream); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.fact-form label { font-size: 14px; font-weight: 600; }
+.fact-form input, .compose textarea, .compose input, .field input { width: 100%; min-width: 0; border: 1px solid #d9cba9; border-radius: 10px; background: var(--paper); padding: 9px 12px; min-height: 44px; font-size: 16px; }
+.fact-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.fact-note { margin-top: 12px; font-size: 14px; font-weight: 600; color: var(--orange-deep); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
+.demo-btn { border: 1px dashed var(--ink-soft); background: transparent; color: var(--ink-soft); border-radius: var(--r-pill); padding: 3px 12px; font-size: 13px; font-weight: 400; }
+
+/* the three verticals */
+.vert { padding: 0; overflow: hidden; }
+[data-v] { --tint: #e3f0f6; }
+[data-v="food"] { --tint: #feedd5; }
+[data-v="content"] { --tint: #e8f3e4; }
+.vert-h { display: flex; align-items: center; gap: 10px; padding: 12px 18px; background: var(--tint); }
+.vert-i { width: 34px; height: 34px; object-fit: contain; flex: none; }
+.vert-h h3 { font: 800 19px/1.2 var(--font-display); flex: 1; min-width: 0; }
+.vert-sum { font: 700 18px/1.2 var(--font-display); }
+.line { padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.line:last-child { border-bottom: 0; }
+.line-top { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; }
+.line-name { font-weight: 600; overflow-wrap: anywhere; }
+.line-total { font-weight: 600; }
+.line-meta { font-size: 14px; color: var(--ink-soft); margin-top: 1px; }
+.link-btn { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 0; min-height: 36px; color: var(--blue-deep); font-size: 14px; font-weight: 600; text-decoration: none; }
+.link-btn svg { width: 16px; height: 16px; flex: none; }
+.link-btn:hover > span:first-of-type { text-decoration: underline; }
+.line > .link-btn, .clause-b > .link-btn { margin: 2px 0 -8px; }
+
+/* threads */
+.thread { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.msg { max-width: 92%; border-radius: 14px; padding: 8px 12px; font-size: 15px; background: var(--wash-blue); align-self: flex-start; overflow-wrap: anywhere; }
+.msg.you { background: var(--track); align-self: flex-end; }
+.msg-who { font-size: 12.5px; font-weight: 700; color: var(--ink-soft); display: flex; gap: 8px; align-items: center; }
+.compose { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.compose textarea { resize: vertical; min-height: 64px; }
+
+/* buttons */
+.btn { border: 0; border-radius: var(--r-pill); padding: 10px 22px; font-weight: 700; min-height: 46px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none; text-align: center; line-height: 1.2; }
+.btn.cta { background: var(--orange); color: var(--ink); }
+.btn.cta:hover { background: #f7a650; }
+.btn.blue { background: var(--blue-deep); color: #fff; }
+.btn.sign { background: var(--blue-deep); color: #fff; min-height: 54px; font-size: 18px; font-weight: 800; box-shadow: 0 8px 20px rgba(31, 111, 147, .35); }
+.btn.sign:hover { background: #185a78; }
+.btn.sign:disabled { background: #c9dfe9; color: #4f7486; opacity: 1; box-shadow: none; }
+/* the signing card is the page's one call to act on: a blue frame and a heading band, like the action card */
+#signCard { border: 2px solid var(--blue); padding: 0; overflow: clip; box-shadow: 0 12px 30px rgba(31, 111, 147, .18); }
+#signCard > .sheet-h { background: var(--wash-blue); margin: 0; padding: 16px 18px; border-bottom: 1px solid #cfe5ef; }
+#signCard .t { font-size: 23px; color: var(--blue-deep); }
+#signCard .t img { width: 30px; height: 30px; }
+#signCard > form { padding: 18px; }
+.btn.ghost { background: transparent; border: 1.5px solid var(--blue-deep); color: var(--blue-deep); }
+.btn.wide { width: 100%; }
+.btn svg { width: 20px; height: 20px; flex: none; }
+.desk-cta .btn { min-height: 62px; font: 800 20px/1.2 var(--font-display); box-shadow: 0 10px 24px rgba(244, 152, 52, .45); transition: transform .15s ease, box-shadow .15s ease; }
+.desk-cta .btn:hover { transform: translateY(-2px); box-shadow: 0 14px 30px rgba(244, 152, 52, .55); }
+@media (prefers-reduced-motion: no-preference) {
+  .desk-cta .btn { animation: call 2.6s ease-out infinite; }
+  @keyframes call { 0% { box-shadow: 0 10px 24px rgba(244, 152, 52, .45), 0 0 0 0 rgba(244, 152, 52, .55); } 60%, 100% { box-shadow: 0 10px 24px rgba(244, 152, 52, .45), 0 0 0 14px rgba(244, 152, 52, 0); } }
+}
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.sm { min-height: 40px; padding: 6px 16px; font-size: 14px; }
+
+/* price summary, terms */
+.sum-row { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+.sum-row .lab { color: var(--ink-soft); }
+.sum-row .val { font-weight: 600; }
+.sum-row.rule { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 12px; }
+.sum-row.disc .lab, .sum-row.disc .val { color: var(--orange-deep); font-weight: 600; }
+.sum { padding: 0; overflow: hidden; border: 2px solid var(--blue-deep); }
+.sum-head { background: var(--blue-deep); color: var(--cream); padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sum-head h2 { font: 800 23px/1.2 var(--font-display); }
+.sum-head .wave { margin: 0; }
+.sum-rows { padding: 12px 18px 14px; }
+.sum-rows .sum-row { font-size: 17px; }
+.sum-total { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--blue); color: #fff; padding: 14px 18px; }
+.sum-total .lab { font: 800 20px/1.2 var(--font-display); display: flex; flex-direction: column; gap: 2px; }
+.sum-total .lab small { font: 600 14px/1.2 var(--font-body); }
+.sum-total .val { font: 800 36px/1 var(--font-display); }
+.sum-pay { background: var(--cream); padding: 14px 18px 16px; display: grid; gap: 6px; }
+.sum-pay h3 { font: 700 15px/1.3 var(--font-display); }
+.terms details { border-top: 1px solid var(--line); padding-block: 12px; }
+.terms details:first-of-type { border-top: 0; padding-top: 0; }
+.terms details:last-of-type { padding-bottom: 0; }
+.terms summary { font: 700 16px/1.3 var(--font-display); cursor: pointer; }
+.terms details p { margin-top: 8px; font-size: 15px; color: var(--ink-soft); max-width: 65ch; }
+
+/* messages and help */
+.feed { display: flex; flex-direction: column; gap: 8px; }
+.feed button { text-align: start; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 9px 12px; display: flex; flex-direction: column; gap: 2px; }
+.feed button:hover { background: var(--cream); }
+.feed .where { font-size: 13px; font-weight: 700; color: var(--blue-deep); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.feed .what { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.help { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; margin-top: 14px; }
+.help .btn { flex: 1 1 130px; }
+
+/* phone dock: the amount and the one action. The page's last element, in normal flow and sticky:
+   it rides the bottom edge while the page scrolls and comes to rest right under the footer, so
+   nothing has to reserve room for it. */
+.dock { position: sticky; bottom: 0; z-index: 25; background: var(--paper); border-top: 1px solid var(--line); box-shadow: 0 -8px 24px rgba(26, 51, 64, .08); padding-block: 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+.dock .wrap { display: flex; gap: 14px; align-items: center; }
+.dock-sum { display: flex; flex-direction: column; gap: 2px; line-height: 1.15; flex: none; }
+.dock-sum > span { font-size: 12.5px; color: var(--ink-soft); }
+.dock-sum b { font: 800 21px/1 var(--font-display); color: var(--blue-deep); }
+.dock .btn { flex: 1; min-width: 0; }
+
+/* approval sheet */
+/* a modal <dialog> stretched over the screen: it is its own dimmed backdrop, so a tap beside the card lands on it */
+.modal { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; color: inherit; background: rgba(26, 51, 64, .55); align-items: flex-end; justify-content: center; }
+.modal[open] { display: flex; }
+.modal::backdrop { background: transparent; }
+.modal-card { background: var(--paper); width: 100%; max-width: 460px; max-height: calc(100% - 24px); overflow: auto; border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 14px; }
+.modal-card h2 { font: 800 22px/1.2 var(--font-display); }
+.ap-sum { background: var(--cream); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
+@media (min-width: 640px) { .modal { align-items: center; padding: 24px; } .modal-card { border-radius: 22px; padding: 26px; } }
+
+/* contract */
+.kv > div { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+@media (min-width: 640px) { .kv > div { grid-template-columns: 9.5em minmax(0, 1fr); } }
+.kv > div:first-child { padding-top: 0; }
+.kv > div:last-child { border-bottom: 0; padding-bottom: 0; }
+.kv dt { color: var(--ink-soft); font-size: 14px; }
+.kv dd { font-weight: 600; overflow-wrap: anywhere; }
+.clause-hint { margin: -4px 0 8px; }
+.clause { border-bottom: 1px solid var(--line); }
+.clause:last-child { border-bottom: 0; }
+.clause-h { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 8px 0; background: none; border: 0; text-align: start; }
+.clause-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--wash-blue); color: var(--blue-deep); font-size: 13px; font-weight: 700; }
+.clause-t { flex: 1; min-width: 0; font: 700 16px/1.3 var(--font-display); }
+.clause-h > svg { flex: none; width: 18px; height: 18px; color: var(--ink-soft); transition: transform .15s ease; }
+.clause.on .clause-h > svg { transform: rotate(180deg); }
+.clause.on .clause-n { background: var(--blue-deep); color: #fff; }
+.clause-h .dot { background: var(--line); }
+.clause-h .dot.new { background: var(--orange); }
+.clause-b { padding-block-end: 14px; padding-inline-start: 40px; }
+.clause-b p { font-size: 15px; color: var(--ink-soft); max-width: 65ch; }
+.aq { display: flex; flex-direction: column; gap: 12px; }
+.t + .aq { margin-top: 8px; }
+/* two equal buttons side by side; the PDF button's status line drops to its own row under both */
+.aq-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.aq-actions > .btn, .aq-actions .pdf-signed > .btn { flex: 1 1 140px; }
+.aq-actions .pdf-signed { display: contents; }
+.aq-actions .pdf-signed > p { flex-basis: 100%; order: 1; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label, .field .lab { font-size: 14px; font-weight: 600; }
+.fields { display: grid; gap: 12px; }
+@media (min-width: 640px) { .fields { grid-template-columns: 1fr 1fr; } }
+.pad { position: relative; border: 1.5px dashed var(--blue); border-radius: 14px; background: var(--cream); height: 170px; touch-action: none; }
+.pad canvas { width: 100%; height: 100%; display: block; border-radius: 14px; touch-action: none; }
+.pad-hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-soft); pointer-events: none; font-size: 15px; }
+.check { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+.check input { width: 22px; height: 22px; flex: none; margin-top: 2px; accent-color: var(--blue-deep); }
+.sigs { display: grid; gap: 12px; margin-top: 12px; }
+@media (min-width: 640px) { .sigs { grid-template-columns: 1fr 1fr; } }
+.sig { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--cream); }
+.sig-ink { display: block; width: 100%; height: 90px; }
+.sig-name { font-weight: 700; margin-top: 6px; }
+/* demo only: the signed sheet says it is a sample, in its header and across each signature */
+.demo-tag { border: 1px dashed var(--orange-deep); color: var(--orange-deep); border-radius: var(--r-pill); padding: 1px 10px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.sig { position: relative; overflow: hidden; }
+/* the mark clips itself: its tilted text never reaches past its box, whatever the box around it lets through */
+.demo-mark { position: absolute; inset: 0; overflow: hidden; display: grid; place-items: center; font: 800 40px/1 var(--font-display); letter-spacing: .12em; color: rgba(164, 87, 10, .13); pointer-events: none; user-select: none; }
+.demo-mark > span { transform: rotate(-14deg); }
+
+.foot { border-top: 1px solid var(--line); color: var(--ink-soft); }
+.foot .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 20px; padding-block: 16px; font-size: 14px; }
+.foot b { font: 800 16px/1 var(--font-display); color: var(--blue); }
+/* on a phone the dock is the page's foot: WhatsApp is one tap away there */
+@media (max-width: 1023px) { .foot { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .thread, .fact-form { animation: rise .18s ease-out; }
+  .modal-card { animation: rise .22s ease-out; }
+  @keyframes rise { from { transform: translateY(6px); } to { transform: none; } }
+}
+
+/* small one-off adjustments */
+.name-in { min-width: 8em; }
+.pad-tools { justify-content: flex-end; margin-top: -6px; }
+.signed-at { font-size: 15px; }
+.pdf-signed { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 4px; margin-top: 10px; }
+
+/* A section folded to its heading in the signed views (Fold.tsx). */
+.fold-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 12px; }
+.fold-t { flex: 1 1 auto; min-width: 0; }
+.fold-h { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0; background: none; border: 0; color: inherit; font: inherit; text-align: start; }
+.fold-h > svg { flex: none; width: 18px; height: 18px; margin-inline-start: auto; color: var(--ink-soft); transition: transform .15s ease; }
+.fold.on .fold-h > svg { transform: rotate(180deg); }
+.fold.on .fold-top { margin-bottom: 12px; }
+.fold:not(.on) { padding-block: 10px; }
+
+/* The paper (PrintDoc): what a PDF of this page holds. It is its own A4 layout, never shown on
+   screen; in print it is the only thing left of the page. A document opens on a cover that says
+   the whole of it in one page; after it every section opens a page under a numbered band. Nothing
+   is ever split across two pages: a block that does not fit moves whole to the next page, and only
+   the clauses and the quote's cards run on, one whole clause or card at a time. No block has a
+   fixed height (the first page's column is only as high as Chromium says the page is), so a
+   browser with other paper or margins (no margin boxes outside Chrome) still breaks cleanly. The brand's stamp (a zigzag frame, one drawn path: Frame) holds the title and the
+   signatures. The agreed quote alone: html[data-print="quote"], or a print while the customer is
+   looking at it (data-sub). */
+.pd { display: none; }
+@media print {
+  /* Every margin box is ours, so the browser never writes its own header and footer (date, title,
+     and the page URL, which on a real link carries the key) into the PDF. */
+  @page {
+    size: A4; margin: 13mm 15mm 19mm;
+    @top-left { content: "" } @top-center { content: "" } @top-right { content: "" }
+    @bottom-right { content: "לב ים"; font: 800 9.5pt Assistant, Heebo, sans-serif; color: #2c92bf; vertical-align: top; padding-top: 4.5mm; border-top: .6pt solid #ecdfc4; margin-top: 5mm; }
+    @bottom-center { content: counter(page) " / " counter(pages); direction: ltr; font: 600 8.5pt Heebo, sans-serif; color: #55707c; vertical-align: top; padding-top: 4.5mm; border-top: .6pt solid #ecdfc4; margin-top: 5mm; }
+    @bottom-left { content: "levyam.com"; direction: ltr; font: 600 8.5pt Heebo, sans-serif; color: #55707c; vertical-align: top; padding-top: 4.5mm; border-top: .6pt solid #ecdfc4; margin-top: 5mm; }
+  }
+  /* the brand's name at the foot of an Arabic paper */
+  @page ar { @bottom-right { content: "ليف يام"; font-family: Cairo, sans-serif; } }
+  html[lang="ar"] .pd { page: ar; }
+  html, body { background: #fff !important; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  /* the paper is the first thing in the page, and the page after it is not printed; a closed link has no paper and prints its card */
+  .pd ~ *, .lang { display: none !important; }
+  .top-stick { position: static !important; }
+
+  .pd { display: block; counter-reset: pd; font: 10.5pt/1.5 var(--font-body); color: var(--ink); }
+  .pd-new { break-before: page; }
+
+  /* A first page is always one page (PrintDoc, FULL). Between its blocks stands a gap. In Chromium
+     (.full) the page is a column as high as the page, and the gaps share out what is left. Elsewhere
+     the page is not known: the blocks are compact (the rules at the end) and stay in plain block
+     flow, which every engine breaks cleanly if it ever has to. */
+  .pd-gap { display: block; height: 7mm; }
+  .pd.full .pd-cover { display: flex; flex-direction: column; min-height: calc(100vh - 1mm); }
+  .pd.full .pd-gap { height: auto; flex: 1 0 0; min-height: 5mm; max-height: 16mm; }
+
+  /* the letterhead, and the zigzag rule under it */
+  .pd-head { display: flex; align-items: center; gap: 5mm; }
+  .pd-logo { width: 25mm; height: 25mm; object-fit: contain; flex: none; }
+  .pd-tag { flex: 1; font: 700 12pt/1.35 var(--font-display); color: var(--blue-deep); max-width: 44mm; text-wrap: balance; }
+  .pd-head .demo-tag { font-size: 9pt; }
+  .pd-ids { display: flex; margin-inline-start: auto; }
+  .pd-ids > div { border-inline-start: .6pt solid var(--line); padding-inline: 4mm; }
+  .pd-ids > div:last-child { padding-inline-end: 0; }
+  .pd-ids dt { font-size: 8pt; color: var(--ink-soft); }
+  .pd-ids dd { font: 700 10.5pt/1.4 var(--font-display); white-space: nowrap; }
+  .pd-zig { display: block; width: 100%; height: 2.2mm; margin: 4mm 0 7mm; fill: none; stroke: var(--orange); overflow: visible; }
+
+  /* the stamp: the title, and each signature. Its edge and its cream are one drawn shape behind it. */
+  .pd-title, .pd .sig { position: relative; z-index: 0; overflow: visible; border: 0; border-radius: 0; background: none; break-inside: avoid; }
+  .pd-zz { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; fill: var(--cream); stroke: var(--orange); overflow: visible; }
+
+  /* PrintDoc counts each stamp's teeth from its size here: the page's width, these heights (and the compact ones at the end), the signature boxes below */
+  .pd-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 72mm; text-align: center; padding: 10mm 12mm; }
+  .pd-title.short { min-height: 64mm; padding-block: 7mm; }
+  .pd-eyebrow { display: flex; justify-content: center; align-items: center; gap: 3mm; font: 700 11pt/1.3 var(--font-display); color: var(--orange-deep); }
+  .pd-chip { background: var(--blue-deep); color: #fff; border-radius: var(--r-pill); padding: .3mm 3mm; font-size: 8.5pt; }
+  .pd-title h1 { font: 800 40pt/1.1 var(--font-display); color: var(--blue-deep); margin-top: 2mm; text-wrap: balance; }
+  .pd-for { font: 600 15pt/1.3 var(--font-display); margin-top: 1.5mm; text-wrap: balance; }
+  .pd-title .wave { width: 22mm; height: auto; margin: 4mm auto 0; }
+
+  /* a section's band: its number, its title, its icons on cream */
+  .pd-band { display: flex; align-items: center; gap: 4mm; min-height: 13mm; background: var(--blue-deep); color: #fff; border-radius: 3mm; padding: 2mm 4mm; margin-bottom: 5mm; break-inside: avoid; break-after: avoid; }
+  .pd-n { border-inline-end: .6pt solid rgba(255, 255, 255, .35); padding-inline-end: 4mm; }
+  .pd-n::before { counter-increment: pd; content: counter(pd, decimal-leading-zero); font: 800 12pt/1 var(--font-display); color: var(--orange); }
+  .pd-band h2 { font: 800 15pt/1.2 var(--font-display); }
+  .pd-note { font-size: 9pt; opacity: .85; }
+  .pd-icons { margin-inline-start: auto; display: flex; gap: 1.5mm; }
+  .pd-icons img { box-sizing: border-box; width: 9mm; height: 9mm; object-fit: contain; background: var(--cream); border-radius: 50%; padding: 1.7mm; }
+
+  /* the facts of the event or of the agreement, as tiles */
+  .pd-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4mm; }
+  .pd-tile { border: .6pt solid var(--line); border-radius: 3mm; padding: 5mm 5mm 5.4mm; break-inside: avoid; }
+  .pd-tile.wide { grid-column: span 3; }
+  .pd-tile dt { font-size: 8.5pt; color: var(--ink-soft); }
+  .pd-tile dd { font: 700 13pt/1.3 var(--font-display); margin-top: .8mm; overflow-wrap: anywhere; }
+  .pd-tile dd small { display: block; font: 500 8.5pt/1.3 var(--font-body); color: var(--ink-soft); }
+
+  /* the quote's cover, under the details: a card per vertical, then the bottom line */
+  .pd-inc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4mm; break-inside: avoid; }
+  .pd-inc > div { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 3.5mm; background: var(--tint); border-radius: 3mm; padding: 7mm 6mm; }
+  .pd-inc img { grid-row: span 2; width: 12mm; height: 12mm; object-fit: contain; }
+  .pd-inc > div > span { font: 700 11pt/1.3 var(--font-display); }
+  .pd-inc b { font: 800 15pt/1.2 var(--font-display); }
+  .pd-total { margin-top: 4mm; border: .6pt solid var(--line); border-radius: 3mm; overflow: hidden; break-inside: avoid; }
+  .pd-total > div { display: flex; align-items: center; justify-content: space-between; gap: 8mm; background: var(--blue); color: #fff; padding: 9mm 7mm; }
+  .pd-total b { display: block; font: 800 17pt/1.2 var(--font-display); }
+  .pd-total p { font-size: 9.5pt; margin-top: .8mm; }
+  .pd-total strong { font: 800 34pt/1 var(--font-display); }
+  .pd-total dl { display: grid; grid-template-columns: 1fr 1fr; background: var(--cream); }
+  .pd-total dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 4mm; padding: 5.5mm 7mm; }
+  .pd-total dl > div + div { border-inline-start: .6pt solid var(--line); }
+  .pd-total dt { font-size: 9.5pt; color: var(--ink-soft); }
+  .pd-total dd { font: 700 13pt/1.2 var(--font-display); }
+
+  /* the signatures: drawn, or two empty boxes with a line to sign on */
+  .pd .sigs { grid-template-columns: 1fr 1fr; gap: 6mm; margin: 0; }
+  .pd .sig { min-height: 40mm; padding: 4mm 7mm; }
+  .pd .sig-ink { height: 19mm; }
+  .pd .sig.blank::after { content: ""; position: absolute; inset: auto 9mm 9mm; border-top: .8pt solid var(--ink); }
+
+  /* a clause: its heading beside it, its text in a column that reads easily */
+  .pd-clause { display: grid; grid-template-columns: 48mm 1fr; gap: 0 7mm; padding: 3mm 0; border-top: .6pt solid var(--line); break-inside: avoid; }
+  .pd-band + .pd-clause { border-top: 0; padding-top: 0; }
+  .pd-clause h3 { display: flex; align-items: flex-start; gap: 2.5mm; font: 700 10.5pt/1.4 var(--font-display); }
+  .pd .clause-n { width: 6.4mm; height: 6.4mm; margin-top: -.6mm; font: 700 8.5pt/1 var(--font-body); }
+  .pd-clause p { font-size: 9.8pt; line-height: 1.6; }
+
+  /* the quote's lines, a card per vertical */
+  /* a card longer than a page has to break: then between two lines, each part closed by its own border */
+  .pd .vert { border: .6pt solid var(--line); border-radius: 3mm; break-inside: avoid; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .pd .vert + .vert { margin-top: 4mm; }
+  .pd .vert-h { padding: 3mm 5mm; break-after: avoid; }
+  .pd .line { padding: 3.2mm 5mm; break-inside: avoid; }
+  .pd .line-top { font-size: 11pt; }
+  .pd .line-meta { font-size: 9.5pt; }
+
+  /* the price summary: the band is its heading */
+  .pd .sum { border: .6pt solid var(--line); border-radius: 3mm; break-inside: avoid; }
+  .pd .sum-head { display: none; }
+  .pd .sum-rows { padding: 4mm 6mm; }
+  .pd .sum-total, .pd .sum-pay { padding-inline: 6mm; }
+  .pd-terms { display: grid; grid-template-columns: 1fr 1fr; gap: 8mm; margin-top: 7mm; break-inside: avoid; }
+  .pd-terms > div { border-top: 1.5pt solid var(--orange); padding-top: 2.5mm; }
+  .pd-terms h3 { font: 700 10.5pt/1.3 var(--font-display); color: var(--blue-deep); }
+  .pd-terms p { font-size: 9.5pt; color: var(--ink-soft); margin-top: 1mm; }
+
+  /* the last lines: who the paper is from; never alone on a page */
+  .pd-end { margin-top: 10mm; break-inside: avoid; break-before: avoid; }
+  .pd-end .pd-zig { margin: 0 0 5mm; }
+  .pd-end > div { display: flex; align-items: center; gap: 4mm; }
+  .pd-end img { width: 11mm; height: 11mm; object-fit: contain; flex: none; }
+  .pd-end p { font-size: 9.5pt; color: var(--ink-soft); }
+  .pd-end p:last-child { margin-inline-start: auto; display: flex; gap: 4mm; }
+  .pd-end b { display: block; font: 800 12pt/1.2 var(--font-display); color: var(--blue); }
+  .pd-end span { direction: ltr; }
+
+  /* the compact first page, where the browser may print on any paper (PrintDoc, FULL) */
+  .pd:not(.full) .pd-cover .pd-logo { width: 20mm; height: 20mm; }
+  .pd:not(.full) .pd-cover .pd-zig { margin: 3mm 0 5mm; }
+  .pd:not(.full) .pd-cover .pd-title { min-height: 52mm; padding: 7mm 12mm; }
+  .pd:not(.full) .pd-cover .pd-title.short { min-height: 46mm; padding-block: 5mm; }
+  .pd:not(.full) .pd-cover .pd-title h1 { font-size: 34pt; }
+  .pd:not(.full) .pd-cover .pd-title .wave { margin-top: 3mm; }
+  .pd:not(.full) .pd-cover .pd-band { min-height: 11mm; margin-bottom: 4mm; }
+  .pd:not(.full) .pd-cover .pd-tile { padding: 3.5mm 4.5mm 4mm; }
+  .pd:not(.full) .pd-cover .pd-inc > div { padding: 5mm; }
+  .pd:not(.full) .pd-cover .pd-total > div { padding: 6mm 7mm; }
+  .pd:not(.full) .pd-cover .pd-total strong { font-size: 30pt; }
+  .pd:not(.full) .pd-cover .pd-total dl > div { padding: 4mm 7mm; }
+  .pd:not(.full) .pd-cover .sig { min-height: 35mm; padding: 3mm 6mm; }
+  .pd:not(.full) .pd-cover .sig-ink { height: 15mm; }
+  .pd:not(.full) .pd-cover .sig.blank::after { bottom: 7mm; }
+
+  /* a contract's paper opens with the contract, not the quote's cover; the agreed quote alone: its own cover, the contract's pages left out */
+  .pd-of-contract ~ .pd-of-quote { display: none; }
+  html[data-print="quote"] .pd > .pd-of-contract, html:not([data-print]) .pd[data-sub="quote"] > .pd-of-contract { display: none; }
+  html[data-print="quote"] .pd > .pd-of-quote, html:not([data-print]) .pd[data-sub="quote"] > .pd-of-quote { display: block; }
+}
+.sign-hint { font-weight: 600; color: var(--orange-deep); }
+.sign-hint.ready { color: var(--blue-deep); }
+
+/* the closed card: an unknown or switched-off link, no data */
+.closed { max-width: 460px; margin: 48px auto; text-align: center; }
+.closed h1 { font: 800 24px/1.2 var(--font-display); text-wrap: balance; }
