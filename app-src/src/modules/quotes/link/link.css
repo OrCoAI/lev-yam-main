@@ -404,8 +404,8 @@ button.fact:focus-visible { outline-offset: -3px; }
    the whole of it in one page; after it every section opens a page under a numbered band. Nothing
    is ever split across two pages: a block that does not fit moves whole to the next page, and only
    the clauses and the quote's cards run on, one whole clause or card at a time. No block has a
-   fixed height, so a browser with other margins (no margin boxes outside Chrome) still breaks
-   cleanly. The brand's stamp (a zigzag frame, one drawn path: Frame) holds the title and the
+   fixed height (the first page's column is only as high as Chromium says the page is), so a
+   browser with other paper or margins (no margin boxes outside Chrome) still breaks cleanly. The brand's stamp (a zigzag frame, one drawn path: Frame) holds the title and the
    signatures. The agreed quote alone: html[data-print="quote"], or a print while the customer is
    looking at it (data-sub). */
 .pd { display: none; }
@@ -429,8 +429,15 @@ button.fact:focus-visible { outline-offset: -3px; }
   .top-stick { position: static !important; }
 
   .pd { display: block; counter-reset: pd; font: 10.5pt/1.5 var(--font-body); color: var(--ink); }
-  .pd-sec { margin-top: 10mm; }
   .pd-new { break-before: page; }
+
+  /* A first page is always one page (PrintDoc, FULL). Between its blocks stands a gap. In Chromium
+     (.full) the page is a column as high as the page, and the gaps share out what is left. Elsewhere
+     the page is not known: the blocks are compact (the rules at the end) and stay in plain block
+     flow, which every engine breaks cleanly if it ever has to. */
+  .pd-gap { display: block; height: 7mm; }
+  .pd.full .pd-cover { display: flex; flex-direction: column; min-height: calc(100vh - 1mm); }
+  .pd.full .pd-gap { height: auto; flex: 1 0 0; min-height: 5mm; max-height: 16mm; }
 
   /* the letterhead, and the zigzag rule under it */
   .pd-head { display: flex; align-items: center; gap: 5mm; }
@@ -448,7 +455,7 @@ button.fact:focus-visible { outline-offset: -3px; }
   .pd-title, .pd .sig { position: relative; z-index: 0; overflow: visible; border: 0; border-radius: 0; background: none; break-inside: avoid; }
   .pd-zz { position: absolute; inset: 0; z-index: -1; width: 100%; height: 100%; fill: var(--cream); stroke: var(--orange); overflow: visible; }
 
-  /* PrintDoc counts each stamp's teeth from its size here: the page's width, these heights, the signature boxes below */
+  /* PrintDoc counts each stamp's teeth from its size here: the page's width, these heights (and the compact ones at the end), the signature boxes below */
   .pd-title { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 72mm; text-align: center; padding: 10mm 12mm; }
   .pd-title.short { min-height: 64mm; padding-block: 7mm; }
   .pd-eyebrow { display: flex; justify-content: center; align-items: center; gap: 3mm; font: 700 11pt/1.3 var(--font-display); color: var(--orange-deep); }
@@ -475,7 +482,7 @@ button.fact:focus-visible { outline-offset: -3px; }
   .pd-tile dd small { display: block; font: 500 8.5pt/1.3 var(--font-body); color: var(--ink-soft); }
 
   /* the quote's cover, under the details: a card per vertical, then the bottom line */
-  .pd-inc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4mm; margin-top: 4mm; break-inside: avoid; }
+  .pd-inc { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4mm; break-inside: avoid; }
   .pd-inc > div { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 0 3.5mm; background: var(--tint); border-radius: 3mm; padding: 7mm 6mm; }
   .pd-inc img { grid-row: span 2; width: 12mm; height: 12mm; object-fit: contain; }
   .pd-inc > div > span { font: 700 11pt/1.3 var(--font-display); }
@@ -532,6 +539,23 @@ button.fact:focus-visible { outline-offset: -3px; }
   .pd-end p:last-child { margin-inline-start: auto; display: flex; gap: 4mm; }
   .pd-end b { display: block; font: 800 12pt/1.2 var(--font-display); color: var(--blue); }
   .pd-end span { direction: ltr; }
+
+  /* the compact first page, where the browser may print on any paper (PrintDoc, FULL) */
+  .pd:not(.full) .pd-cover .pd-logo { width: 20mm; height: 20mm; }
+  .pd:not(.full) .pd-cover .pd-zig { margin: 3mm 0 5mm; }
+  .pd:not(.full) .pd-cover .pd-title { min-height: 52mm; padding: 7mm 12mm; }
+  .pd:not(.full) .pd-cover .pd-title.short { min-height: 46mm; padding-block: 5mm; }
+  .pd:not(.full) .pd-cover .pd-title h1 { font-size: 34pt; }
+  .pd:not(.full) .pd-cover .pd-title .wave { margin-top: 3mm; }
+  .pd:not(.full) .pd-cover .pd-band { min-height: 11mm; margin-bottom: 4mm; }
+  .pd:not(.full) .pd-cover .pd-tile { padding: 3.5mm 4.5mm 4mm; }
+  .pd:not(.full) .pd-cover .pd-inc > div { padding: 5mm; }
+  .pd:not(.full) .pd-cover .pd-total > div { padding: 6mm 7mm; }
+  .pd:not(.full) .pd-cover .pd-total strong { font-size: 30pt; }
+  .pd:not(.full) .pd-cover .pd-total dl > div { padding: 4mm 7mm; }
+  .pd:not(.full) .pd-cover .sig { min-height: 35mm; padding: 3mm 6mm; }
+  .pd:not(.full) .pd-cover .sig-ink { height: 15mm; }
+  .pd:not(.full) .pd-cover .sig.blank::after { bottom: 7mm; }
 
   /* a contract's paper opens with the contract, not the quote's cover; the agreed quote alone: its own cover, the contract's pages left out */
   .pd-of-contract ~ .pd-of-quote { display: none; }
