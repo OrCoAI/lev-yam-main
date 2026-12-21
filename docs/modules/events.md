@@ -15,6 +15,13 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 - The `/happening/` hub's month calendar takes no space until the feed answers, so the page
   below it jumps when it renders: reserve its height first. Tier B. Logged 2026-11-25 from
   [plans/site-redesign-business-first.md](../plans/site-redesign-business-first.md).
+- `friendlyError`'s fallback shows raw PostgREST text (table and constraint names, no data) for an unmapped
+  error, e.g. an RLS refusal: map the RLS message to `errNotWritten` and fall back to a generic bilingual line.
+  Tier B. Moved 2026-12-20 from [plans/events-whats-happening.md](../plans/events-whats-happening.md) (its PR-2 review).
+- `events.tasks` is readable with `events.view` alone, so staff without `quotes.view` could see the task rows of
+  quote events they cannot see. Empty today (the quotes checklists live in quotes); close it when checklists move
+  into `events.tasks` — the same `quotes.view` rule through the parent event. Tier A (schema). Moved 2026-12-20
+  from the same plan (logged at its gate, 2026-09-28).
 
 ## Open feature ideas
 

@@ -24,7 +24,7 @@ keep the ~180 lines of copied chrome in step with the homepage — which is why 
 | Source | repo (`sitemap.xml` entries minus `dugma`) · `.reports/analytics.json` GSC pages block via `weekly-review` · GA4 `whatsapp_click` by `page_slug` |
 | Baseline (today) | 0 pairs · 0 impressions · 0 clicks (2026-09-22) · GSC finds the site almost only for brand queries (2026-09-23) |
 | Target | ~~4 pairs live and indexed · impressions > 0 on at least 2 of the 4~~ → **amended 2026-09-23 ([ADR 0052](../decisions/0052-stories-four-pairs-a-week-for-the-first-month.md)): 16 pairs live and indexed by 2026-10-24 (4 a week)**; share of backlog queries with a story page in GSC **top 3** (reported, first read — no pass line yet); story impressions and clicks; AI-citation spot-check log (below) · clicks: any |
-| Check date | **2026-10-25** (planned merge of the last pair by 2026-10-04 + 3 weeks; corrected at close-out to the real merge date + 3 weeks) — `weekly-review` lists it when due |
+| Check date | **2026-10-25** (planned merge of the last pair by 2026-10-04 + 3 weeks; corrected at close-out to the real merge date + 3 weeks) — `marketing-report` lists it when due (ADR 0073) |
 | Verdict owner | owner |
 
 "Cannot tell" is a finding about GSC latency, not a pass: if impressions are empty at the check date

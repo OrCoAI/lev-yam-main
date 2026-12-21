@@ -1,33 +1,31 @@
 'use strict';
 
-/* ── Shared WhatsApp-CTA analytics ──────────────────────────────────────────
-   Loaded by the marketing home (before js/app.js) and by every /stories/ page
-   (before js/stories.js). One click, three vendors with deliberately different
-   scopes — see CLAUDE.md:
+/* ── The site's analytics sender ────────────────────────────────────────────
+   Loaded by the homepage (before js/app.js and js/planner.js), /business/
+   (before js/business.js), every /stories/ page (before js/stories.js) and the
+   /happening/ pages. Two vendors, deliberately unequal — see CLAUDE.md:
 
-     Dynatrace  levyam.whatsapp_cta  full business event, source + language
-     Meta Pixel Contact              lead conversion, feeds ad optimisation
-     GA4        whatsapp_click       per-page event carrying page_slug
+     Meta Pixel Contact          a WhatsApp click only: the lead conversion
+     GA4        whatsapp_click   a WhatsApp click: page_slug, cta, lang — the one
+                                 key event
+     GA4        share_click      a share of a landing page (ADR 0057)
+     GA4        everything else  through event(): language_switch, planner_step,
+                                 planner_select, contact_intent, service_interest,
+                                 faq_open, cta_click, pillar_toggle (ADR 0092)
 
-   GA4 Enhanced Measurement already logs an automatic outbound `click` on these
-   same links. whatsapp_click sits next to it: it is named, it carries the slug,
-   and it is the one marked as a key event in the GA4 UI.
+   GA4 Enhanced Measurement already logs an automatic outbound `click` on the
+   WhatsApp links. whatsapp_click sits next to it: it is named, it carries the
+   page slug and the CTA id, and it is the one marked as a key event.
 
-   A share of a "What's happening" landing page (ADR 0057) is the second
-   hand-written GA4 event, share_click — Dynatrace levyam.share + GA4, no Meta:
-
-     Dynatrace  levyam.share         channel + language + page slug
-     GA4        share_click          page_slug, channel, lang (not a key event)
+   `cta` is the CTA id (the element's data-bizevent-source). It was `source`
+   until ADR 0092: GA4 reads a parameter of that name as the traffic source.
 
    Every sender no-ops when its vendor script hasn't loaded (blocked, offline,
    consent tooling), so a missing vendor never breaks a CTA.                  */
 
 window.LevYamTrack = (function () {
-  function bizEvent(type, attrs) {
-    if (window.dynatrace && typeof window.dynatrace.sendBizEvent === 'function') {
-      window.dynatrace.sendBizEvent(type, attrs);
-    }
-  }
+  function currentLang() { return document.documentElement.lang || 'he'; }
+  function pageSlug() { return document.body.getAttribute('data-page-slug') || 'unknown'; }
 
   function metaEvent(name, attrs) {
     if (typeof window.fbq === 'function') {
@@ -41,52 +39,35 @@ window.LevYamTrack = (function () {
     }
   }
 
-  /* One WhatsApp CTA click, fanned out to all three. `source` identifies which
-     CTA; the page slug is read from <body data-page-slug> ('home', 'story-hub',
-     or a story slug) so no caller has to thread it through. */
-  function whatsappClick(opts) {
-    var source = (opts && opts.source) || 'general';
-    var lang   = (opts && opts.lang) || document.documentElement.lang || 'he';
-    var slug   = document.body.getAttribute('data-page-slug') || 'unknown';
+  /* Any GA4 event of ADR 0092, with the page slug and the language filled in
+     unless the caller gives them (an undefined value keeps the default). */
+  function event(name, params) {
+    var p = { page_slug: pageSlug(), lang: currentLang() };
+    for (var k in params) {
+      if (Object.prototype.hasOwnProperty.call(params, k) && params[k] !== undefined) p[k] = params[k];
+    }
+    gaEvent(name, p);
+  }
 
-    bizEvent('levyam.whatsapp_cta', {
-      'event.source':    source,
-      'event.lang':      lang,
-      'event.page_slug': slug
-    });
+  /* One WhatsApp CTA click, to Meta and GA4. `cta` identifies which CTA; the
+     page slug is read from <body data-page-slug> ('home', 'story-hub', or a
+     story slug) so no caller has to thread it through. */
+  function whatsappClick(opts) {
+    var cta  = (opts && opts.cta) || 'general';
+    var lang = (opts && opts.lang) || currentLang();
 
     metaEvent('Contact', {
-      content_name:     source,
+      content_name:     cta,
       content_category: 'whatsapp_cta',
       locale:           lang
     });
-
-    gaEvent('whatsapp_click', {
-      page_slug: slug,
-      source:    source,
-      lang:      lang
-    });
+    event('whatsapp_click', { cta: cta, lang: lang });
   }
 
   /* One share of a landing page. `channel` is whatsapp | copy | native | qr
-     (js/happening.js). Two vendors, deliberately no Meta event: a share is
-     not a lead. */
+     (js/happening.js). GA4 only: a share is not a lead. */
   function shareClick(opts) {
-    var channel = (opts && opts.channel) || 'unknown';
-    var lang    = (opts && opts.lang) || document.documentElement.lang || 'he';
-    var slug    = document.body.getAttribute('data-page-slug') || 'unknown';
-
-    bizEvent('levyam.share', {
-      'event.channel':   channel,
-      'event.lang':      lang,
-      'event.page_slug': slug
-    });
-
-    gaEvent('share_click', {
-      page_slug: slug,
-      channel:   channel,
-      lang:      lang
-    });
+    event('share_click', { channel: (opts && opts.channel) || 'unknown', lang: opts && opts.lang });
   }
 
   /* Delegated matcher for WhatsApp CTAs. Both consumers call this rather than
@@ -101,23 +82,21 @@ window.LevYamTrack = (function () {
 
   /* A click through to the business page (/business/) from anywhere on the
      site: the homepage's hero, nav, card and planner, and the business strip
-     on story and initiative pages. Dynatrace only (ADR 0006) - it is interest,
-     not a lead; the lead is the WhatsApp click on the business page itself. */
+     on story and initiative pages. Interest, not a lead: the lead is the
+     WhatsApp click on the business page itself. */
   document.addEventListener('click', function (e) {
     var link = e.target && e.target.closest && e.target.closest('a[data-business-source]');
     if (!link) return;
     try {
-      bizEvent('levyam.service_interest', {
-        'service.type':    'corp',
-        'cta.source':      link.getAttribute('data-business-source'),
-        'event.lang':      document.documentElement.lang || 'he',
-        'event.page_slug': document.body.getAttribute('data-page-slug') || 'unknown'
+      event('service_interest', {
+        service: 'corp',
+        cta:     link.getAttribute('data-business-source')
       });
-    } catch (err) { /* telemetry is additive, never load-bearing */ }
+    } catch (err) { /* analytics is additive, never load-bearing */ }
   });
 
   return {
-    bizEvent:        bizEvent,
+    event:           event,
     whatsappClick:   whatsappClick,
     shareClick:      shareClick,
     onWhatsAppClick: onWhatsAppClick

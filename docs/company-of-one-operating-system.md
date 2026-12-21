@@ -114,7 +114,7 @@ Skill craft rules: short SKILL.md + heavy material in adjacent reference files; 
 | Backend | **Supabase MCP** | Schema inspection, RLS verification, queries — with product context loaded |
 | Roadmap/backlog | **Linear** (or GitHub Issues for minimalism) | The PM system of record agents can read *and* write |
 | Product analytics | **Mixpanel** (or PostHog/GA4) | Closes the validation loop: "did anyone use what shipped last week?" |
-| Observability | **Dynatrace / Sentry-class** | Errors + performance; feeds weekly-review; every feature ships instrumented |
+| Observability | **Dynatrace / Sentry-class** — *none until the 2027-04-01 review ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)); product use is GA4 ([ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md))* | Errors + performance; feeds weekly-review; every feature ships instrumented |
 | Comms & ops | Gmail, Calendar, Drive | Reports delivery, scheduling reviews, doc storage |
 | Marketing/data | Windsor.ai, GSC/GA4, Semrush-class | Growth loop (already established pattern) |
 

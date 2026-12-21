@@ -53,10 +53,8 @@ FAQ. The HE/AR dictionary lives in [`js/app.js`](js/app.js); fonts are self-host
 [`llms.txt`](llms.txt) and `/facts.txt` (served from `FACTS.md`) make the venue quotable by AI
 assistants; `robots.txt` lets every crawler in except `/pos.html` and `/app`.
 
-**Analytics** — three vendors with deliberately unequal scopes:
+**Analytics** — two vendors with deliberately unequal scopes, one sender (`js/wa-track.js`):
 
-- **Dynatrace RUM** + business events (WhatsApp CTA, service interest, contact intent, FAQ opens,
-  language switch, shares).
 - **Meta Pixel** — `PageView` + `Contact` on every WhatsApp CTA click.
 - **Google Analytics 4** (`G-VWL45MKK76`) — Enhanced Measurement plus two hand-written events,
   `whatsapp_click` and `share_click`. Staging is excluded by a hostname filter in the GA console.
@@ -129,7 +127,6 @@ lev-yam-main/
 ├── .github/workflows/       ← CI, deploys, scheduled agent reports
 ├── .claude/                 ← Agent skills + committed permission policy
 ├── docs/                    ← Vision, roadmap, architecture, ADRs, plans, module logs
-├── tests/                   ← Dynatrace bizevent test harnesses (open in a browser)
 ├── CNAME, wrangler.jsonc    ← levyam.com (Pages); staging (Cloudflare)
 └── robots.txt, sitemap.xml
 ```

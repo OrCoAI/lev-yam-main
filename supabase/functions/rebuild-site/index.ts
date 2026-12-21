@@ -29,15 +29,14 @@
 // quietly instead of failing the save.
 //
 // Repeated calls collapse into the workflow's own `concurrency` group, so a
-// burst of edits costs one build. Telemetry carries fixed result codes only
-// (ADR 0013): never the caller, never GitHub's response text.
+// burst of edits costs one build. The answer carries fixed result codes only:
+// never GitHub's response text.
 //
 // Deploy with JWT verification OFF (does its own auth, like translate):
 //   supabase functions deploy rebuild-site --no-verify-jwt --use-api
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import * as http from '../_shared/http.ts'
-import { errorFacts, traced } from '../_shared/otel.ts'
 
 const { ALLOWED_ORIGINS } = http
 const cors = (origin: string | null) => http.cors(origin, ALLOWED_ORIGINS)
@@ -69,57 +68,47 @@ Deno.serve(async (req) => {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return json({ error: 'origin_not_allowed' }, 403, origin)
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, origin)
 
-  return traced('rebuild-site', req, async (report) => {
-    report({ action: 'dispatch', permission: 'events.manage' })
-    const deny = (code: string, statusCode: number) => {
-      report({ error_code: code })
-      return json({ error: code }, statusCode, origin)
-    }
-    try {
-      const caller = await http.requireUser(admin, req, origin, ALLOWED_ORIGINS)
-      const { data: allowed, error: permErr } = await db.rpc('has_permission_for', {
-        target_user: caller.id,
-        perm_key: 'events.manage',
-      })
-      if (permErr || !allowed) return deny('forbidden', 403)
+  const deny = (code: string, statusCode: number) => json({ error: code }, statusCode, origin)
+  try {
+    const caller = await http.requireUser(admin, req, origin, ALLOWED_ORIGINS)
+    const { data: allowed, error: permErr } = await db.rpc('has_permission_for', {
+      target_user: caller.id,
+      perm_key: 'events.manage',
+    })
+    if (permErr || !allowed) return deny('forbidden', 403)
 
-      // No token at all: the local stack, or a project never set up — quiet.
-      // A token with a bad workflow/ref: someone set the secrets wrong — loud,
-      // so the form says the rebuild failed instead of "not set up here".
-      if (!TOKEN) {
-        report({ step: 'not_configured' })
-        return json({ result: 'not_configured' }, 200, origin)
-      }
-      if (!WELL_FORMED) return deny('misconfigured', 500)
+    // No token at all: the local stack, or a project never set up — quiet.
+    // A token with a bad workflow/ref: someone set the secrets wrong — loud,
+    // so the form says the rebuild failed instead of "not set up here".
+    if (!TOKEN) return json({ result: 'not_configured' }, 200, origin)
+    if (!WELL_FORMED) return deny('misconfigured', 500)
 
-      const res = await fetch(
-        `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
-        {
-          method: 'POST',
-          headers: {
-            Accept: 'application/vnd.github+json',
-            Authorization: `Bearer ${TOKEN}`,
-            'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': 'lev-yam-rebuild-site',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ ref: REF }),
+    const res = await fetch(
+      `https://api.github.com/repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${TOKEN}`,
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'lev-yam-rebuild-site',
+          'Content-Type': 'application/json',
         },
-      )
-      // 204 is GitHub's answer to an accepted dispatch. Anything else (401 =
-      // token expired/revoked, 404 = wrong workflow name or token scope,
-      // 422 = the ref has no such workflow) is a fixed code for the span
-      // and a bilingual line for the owner; the nightly rebuild still runs.
-      if (res.status !== 204) {
-        report({ step: 'github', error_code: `github_${res.status}` })
-        return json({ error: 'dispatch_failed' }, 502, origin)
-      }
-      return json({ result: 'dispatched' }, 200, origin)
-    } catch (e) {
-      if (e instanceof Response) return e
-      console.error('rebuild-site error:', e instanceof Error ? e.message : 'unknown')
-      report(errorFacts(e))
+        body: JSON.stringify({ ref: REF }),
+      },
+    )
+    // 204 is GitHub's answer to an accepted dispatch. Anything else (401 =
+    // token expired/revoked, 404 = wrong workflow name or token scope,
+    // 422 = the ref has no such workflow) is a fixed code and a bilingual
+    // line for the owner; the nightly rebuild still runs.
+    if (res.status !== 204) {
+      console.error(`rebuild-site: github_${res.status}`) // the status only — the function logs are the one record
       return json({ error: 'dispatch_failed' }, 502, origin)
     }
-  })
+    return json({ result: 'dispatched' }, 200, origin)
+  } catch (e) {
+    if (e instanceof Response) return e
+    console.error('rebuild-site error:', e instanceof Error ? e.message : 'unknown')
+    return json({ error: 'dispatch_failed' }, 502, origin)
+  }
 })

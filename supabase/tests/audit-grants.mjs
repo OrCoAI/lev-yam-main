@@ -495,7 +495,7 @@ if (authIssues.length) {
   for (const i of authIssues) console.error(`  • ${i}`);
 }
 report(
-  '~~ PUBLIC-EXECUTABLE BY THE FILES — not drift; a fresh install is wide open',
+  '!! PUBLIC-EXECUTABLE BY THE FILES — a fresh install is wide open',
   unrevoked,
   'Add `revoke all on function <fn> from public;` after each create.',
 );
@@ -511,10 +511,11 @@ if (!declared.length && !undeclared.length && !unparsed.length && !unrevoked.len
       `${unrevoked.length} public-executable, ${unparsed.length} unparsed, ${authIssues.length} auth.`,
   );
 }
-// Unrevoked PUBLIC defaults are a real hazard but a pre-existing, separately
-// tracked one; failing on them would block every deploy until the backlog is
-// cleared. Drift and parse gaps fail; the backlog reports.
+// Unrevoked PUBLIC defaults fail too, since the backlog was cleared by
+// 70_function_execute_hardening.sql (mandate step 1): a later file that forgets
+// revoke-before-grant now stops the deploy instead of joining a list.
 // `process.exitCode` rather than `process.exit()`: stderr is a pipe under GitHub
 // Actions and therefore async, so exiting immediately after emitting a long
 // report can truncate the findings — the only reason anyone reads this.
-process.exitCode = declared.length || undeclared.length || unparsed.length || authIssues.length ? 1 : 0;
+process.exitCode =
+  declared.length || undeclared.length || unparsed.length || unrevoked.length || authIssues.length ? 1 : 0;

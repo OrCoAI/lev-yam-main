@@ -8,8 +8,8 @@ ADR.
   still the frame? What shipped this quarter served which hand?
 - **Three circles** (Operate / Create / Join): still the right segmentation? Any signal from
   triage that a fourth exists or one is empty?
-- **Membership by invitation** (Join → member): still the right growth model, or is the
-  request → approve door due earlier than Phase 6?
+- **Membership by invitation** (Join → member): still the right growth model, or is a
+  request → approve door due now?
 - **Principle 1 — community as creators**: any evidence members want to *create* vs consume?
   (This is the core bet; contradicting evidence is the queue-jumper.)
 - **Principle 2 — everything is a module**: did the quarter's work plug in, or bend the core?

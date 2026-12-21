@@ -25,7 +25,6 @@
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import * as http from '../_shared/http.ts'
-import { errorFacts, traced } from '../_shared/otel.ts'
 
 const { ALLOWED_ORIGINS } = http
 const cors = (origin: string | null) => http.cors(origin, ALLOWED_ORIGINS)
@@ -109,49 +108,41 @@ Deno.serve(async (req) => {
   if (!origin || !ALLOWED_ORIGINS.has(origin)) return json({ error: 'origin_not_allowed' }, 403, origin)
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405, origin)
 
-  // Only fixed codes reach the span — never the text being translated
-  // (allow-list rule, ARCHITECTURE invariant 3 / ADR 0013).
-  return traced('translate', req, async (report) => {
-    report({ action: 'he_to_ar', permission: 'events.manage' })
-    const deny = (code: string, statusCode: number) => {
-      report({ error_code: code })
-      return json({ error: code }, statusCode, origin)
+  // Errors answer fixed codes only — never the text being translated.
+  const deny = (code: string, statusCode: number) => json({ error: code }, statusCode, origin)
+  try {
+    const caller = await http.requireUser(admin, req, origin, ALLOWED_ORIGINS)
+    const { data: allowed, error: permErr } = await db.rpc('has_permission_for', {
+      target_user: caller.id,
+      perm_key: 'events.manage',
+    })
+    if (permErr || !allowed) return deny('forbidden', 403)
+
+    // refuse an oversized body before parsing it (MAX_CHARS of Hebrew is ~16 KB as JSON).
+    // The app always sends a length; a request without one (chunked) is refused
+    // rather than buffered unbounded.
+    const len = Number(req.headers.get('content-length'))
+    if (!Number.isFinite(len) || len <= 0) return deny('bad_request', 411)
+    if (len > 64 * 1024) return deny('too_long', 413)
+    const body = await req.json().catch(() => null)
+    const input: Partial<Record<Field, string>> = {}
+    for (const f of FIELDS) {
+      const v = body?.[f]
+      if (v != null && typeof v !== 'string') return deny('bad_request', 400)
+      if (v && v.trim()) input[f] = v
     }
-    try {
-      const caller = await http.requireUser(admin, req, origin, ALLOWED_ORIGINS)
-      const { data: allowed, error: permErr } = await db.rpc('has_permission_for', {
-        target_user: caller.id,
-        perm_key: 'events.manage',
-      })
-      if (permErr || !allowed) return deny('forbidden', 403)
+    const keys = Object.keys(input) as Field[]
+    if (keys.length === 0) return deny('nothing_to_translate', 400)
+    if (keys.reduce((n, k) => n + input[k]!.length, 0) > MAX_CHARS) return deny('too_long', 413)
 
-      // refuse an oversized body before parsing it (MAX_CHARS of Hebrew is ~16 KB as JSON).
-      // The app always sends a length; a request without one (chunked) is refused
-      // rather than buffered unbounded.
-      const len = Number(req.headers.get('content-length'))
-      if (!Number.isFinite(len) || len <= 0) return deny('bad_request', 411)
-      if (len > 64 * 1024) return deny('too_long', 413)
-      const body = await req.json().catch(() => null)
-      const input: Partial<Record<Field, string>> = {}
-      for (const f of FIELDS) {
-        const v = body?.[f]
-        if (v != null && typeof v !== 'string') return deny('bad_request', 400)
-        if (v && v.trim()) input[f] = v
-      }
-      const keys = Object.keys(input) as Field[]
-      if (keys.length === 0) return deny('nothing_to_translate', 400)
-      if (keys.reduce((n, k) => n + input[k]!.length, 0) > MAX_CHARS) return deny('too_long', 413)
+    if (!API_KEY && !FAKE) return deny('not_configured', 503)
 
-      if (!API_KEY && !FAKE) return deny('not_configured', 503)
-
-      const texts = keys.map((k) => input[k]!)
-      const translated = FAKE ? texts.map((t) => `[AR] ${t}`) : await googleTranslate(texts)
-      return json(Object.fromEntries(keys.map((k, i) => [k, translated[i]])), 200, origin)
-    } catch (e) {
-      if (e instanceof Response) return e
-      console.error('translate error:', e instanceof Error ? e.message : 'unknown')
-      report(errorFacts(e))
-      return json({ error: 'translate_failed' }, 502, origin)
-    }
-  })
+    const texts = keys.map((k) => input[k]!)
+    const translated = FAKE ? texts.map((t) => `[AR] ${t}`) : await googleTranslate(texts)
+    return json(Object.fromEntries(keys.map((k, i) => [k, translated[i]])), 200, origin)
+  } catch (e) {
+    if (e instanceof Response) return e
+    console.error('translate error:', e instanceof Error ? e.message : 'unknown')
+    return json({ error: 'translate_failed' }, 502, origin)
+  }
 })

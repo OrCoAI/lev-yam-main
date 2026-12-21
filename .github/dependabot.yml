@@ -3,9 +3,9 @@
 # PRs run ci.yml (typecheck + build + permission drift check) before merge.
 #
 # KNOWN GAP: the security-critical SERVER half of the auth path —
-# npm:@simplewebauthn/server@^10 imported by supabase/functions/passkey-verify
+# npm:@simplewebauthn/server@^14 imported by supabase/functions/passkey-verify
 # (Deno) — is NOT watched here (no ecosystem covers Deno npm: specifiers in
-# this config). The caret picks up v10 patches on each function redeploy, but
+# this config). The caret picks up v14 minors and patches on each function redeploy, but
 # a fix shipped only in a new major would linger silently. Manual cadence:
 # check @simplewebauthn/server releases when touching supabase/functions/,
 # and at least once a quarter.
@@ -31,7 +31,12 @@ updates:
         patterns: ["remotion", "@remotion/*"]
       minor-and-patch:
         update-types: [minor, patch]
+  # ADR 0085: minor/patch Actions bumps auto-merge (dependabot-auto-merge.yml), so a release must be
+  # seven days old before its PR opens — a compromised or broken release is usually pulled inside
+  # that window. Cooldown never delays a security update.
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

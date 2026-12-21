@@ -52,7 +52,7 @@ quote. If the target query is missing, ask for it — one closed question — be
    - CTA lead and the URL-encoded WhatsApp message are page-specific and mention the topic.
    - The figure needs a **landscape image at least 1600px wide** (`/img/{{IMAGE_PATH}}`); the
      frame crops it to 16:9. Pick one from `img/gallery/` whose record has no `whatsapp: true`
-     (`08`, `14`, `18` are 1600×1200; a WhatsApp copy waits for `media.sh`'s clean-up pass) or
+     (`08`, `18` — landscape, ≥1600 wide; `14` is portrait; a WhatsApp copy waits for `media.sh`'s clean-up pass) or
      delete the whole `<figure>` — the generator refuses a page that references a missing image.
    - Leave the chrome regions (between the `chrome:header` / `chrome:footer` markers) exactly
      as the template has them — the generator stamps them.
@@ -60,7 +60,7 @@ quote. If the target query is missing, ask for it — one closed question — be
    same facts, same slug, same images, `[مفقود: …]` wherever the Hebrew has `[חסר: …]`. Not a
    word-for-word translation — natural phrasing for a reader in Jisr az-Zarqa and the north.
 5. **Photos:** list the picked and published originals in the Drive fence's `Media/` (through the
-   synced folder — `media-intake` §Two doors) plus the 1600×1200 gallery files, and
+   synced folder — `media-intake` §Two doors) plus the landscape gallery files (≥1600 wide), and
    propose 1–2 candidates for the hero — never a WhatsApp copy (ADR 0069, amended 2026-10-23: never
    a story hero or its card). A file is a WhatsApp copy when its record says `whatsapp: true`, when
    it sits in the Inbox's WhatsApp-copies folder, or when its name looks like WhatsApp's

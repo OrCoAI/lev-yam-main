@@ -14,7 +14,7 @@
   files are ignored by the generator, so this file never appears on the site.
 
   RULES (ADR 0050, ADR 0053; history: docs/plans/content-engine-phase0.md):
-    · Facts come only from /facts.txt or levyam.com. Missing → [חסר: ...].
+    · Facts come only from /facts.txt (FACTS.md). Missing → [חסר: ...].
       Never invent. Never attribute a quote to a real person unless it is in
       the facts source and was verified with them.
     · NEVER publish a price, a price range, or "starting from". Inquiry only.
@@ -87,9 +87,6 @@
 
   <link rel="stylesheet" href="/css/styles.css">
   <link rel="stylesheet" href="/css/stories.css">
-
-  <!-- ═══ DYNATRACE RUM TAG ═══ -->
-  <script type="text/javascript" src="https://js-cdn.dynatracelabs.com/jstag/14868fa4215/bf37083dis/716e4cb7cadaf3f3_complete.js" crossorigin="anonymous"></script>
 
   <!-- Meta Pixel, no-JS fallback -->
   <noscript><img height="1" width="1" style="display:none"
@@ -251,7 +248,7 @@
           <time datetime="{{YYYY-MM-DD}}">{{DD.MM.YYYY}}</time>
         </p>
 
-        <!-- BODY — 250–500 words. One fact per sentence. Real names, real
+        <!-- BODY — 400–700 words (the RULES block above, ADR 0053). One fact per sentence. Real names, real
              dishes, real places. Anything you cannot source: [חסר: ...] -->
         <h2>{{SECTION_1_HEADING}}</h2>
         <p>{{PARAGRAPH}}</p>

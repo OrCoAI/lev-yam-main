@@ -9,7 +9,7 @@ description: >
   "pick up where we left off", "good morning". Not for a named task ("fix X", "write the story
   about Y") — those go straight to their own flow.
 metadata:
-  version: '0.1.0'
+  version: '0.2.0'
 ---
 
 # Session start
@@ -61,8 +61,9 @@ and the lane — in full; nothing else in the file is needed.
 date -u +%F; grep -n "^## \|^ *- \[ \]\|ordinary items" docs/ROADMAP.md
 sed -n '<block start>,<next ## minus 1>p' docs/ROADMAP.md
 ```
-Per unticked item: **not started** (no `plans/…md` link) or **in progress** (the line's own last
-bold state says where it stands), plus any date on it within 14 days of today, either side.
+Per unticked item: **in progress** when the line's own last bold state says the work has started (it
+names where it stands), else **not started** — a `plans/…md` link alone is not a start, since a plan
+can be written days before the work. Plus any date on it within 14 days of today, either side.
 
 **d. Outcome checks** — the shipped-but-unvalidated list. Rule and the `*(appended on …)*`
 placeholder trap: `marketing-report` step 6 / queries §4; the raw grep runs here, with one delta: a
@@ -117,14 +118,16 @@ marked, each option naming its path. The order is the operating cadence's, not t
 2. **An outcome check that is DUE** (CLAUDE.md "Roadmap item close-out"). Path: the verdict into
    the plan's `## Outcome check`, numbers from the plan's own `Source` row.
 3. **The block's in-progress item** — finish before starting (CLAUDE.md "Session hygiene").
-4. **The next unstarted item in the block's own order** — or the lane's, once the block has none
-   left; the owner reorders by editing the list, the skill never does. Path: `feature-spec`
+4. **The next unstarted item in the block's own order**; the owner reorders by editing the list, the
+   skill never does. A parallel track (the lane) runs beside the block, not after it: its current
+   line is offered too, as one option of its own, whether or not the block still has items. Lanes
+   fill the slots ranks 1–3 leave, in the roadmap's order; one that does not fit is named on the board. Path: `feature-spec`
    (`product-context` steps 1, 2, 4 and the five newest ADRs are done — say so; the rest runs
    there).
 
 A module bug or idea is offered only when it blocks one of these or the owner asks for a light
 session; path: CLAUDE.md "Ongoing module work". An item off the board is the owner's call and
-goes through `product-context`'s answer section (CLAUDE.md's conflict rule; a later phase →
+goes through `product-context`'s answer section (CLAUDE.md's conflict rule; outside every block and lane →
 `idea-capture`). Name the pick and its path, then stop — the branch, the plan file and the first
 edit belong to that flow.
 

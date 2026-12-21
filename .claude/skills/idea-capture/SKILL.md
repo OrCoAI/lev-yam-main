@@ -22,7 +22,7 @@ divergent slot — never at capture time (CLAUDE.md cadence, ADR 0021).
 2. Otherwise append to `docs/ideas.md`, under the current month heading (create it if
    missing), exactly one line:
    `- YYYY-MM-DD — <one line, ≤ 140 chars> [#tag …]` — tags are optional module or circle
-   names (`#pos`, `#join`, `#public-site`, `#obs`).
+   names (`#pos`, `#join`, `#public-site`, `#harness`), one bracket per tag (`[#join] [#public-site]`).
 3. Reply with the line as written. Nothing else — no "we could also…", no options, no
    estimate. If the owner asks to elaborate, say it will be picked up at the monthly review
    and stop.
