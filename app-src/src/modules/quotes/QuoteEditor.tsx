@@ -3,7 +3,7 @@
 // Every change is saved at once; changes made while a write is on its way go out together in
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
-// notes; a change to its lines or prices is a new quote (ADR 0094).
+// notes; a change to its lines or prices is a new quote (ADR 0095).
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'

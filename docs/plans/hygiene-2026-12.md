@@ -306,6 +306,28 @@ one sub-line.
 
 The owner has the summary (the session of 2026-12-21).
 
+**The credentials session (owner's action 2), done 2026-12-21**, the same day, item by item:
+- Four credentials rotated, four kept on purpose, and the expiries read. All of it is in
+  [ADR 0094](../decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md), which amends ADR 0079 §3:
+  rotate by exposure, not by calendar.
+- **Tested:**
+  - A dispatched video-guidelines refresh ran on the new OAuth token. Its PR
+    ([#251](https://github.com/OrCoAI/lev-yam-main/pull/251)) started its own checks through the new PAT.
+  - A re-run of the staging deploy passed its grant audit on the new scoped Supabase token, SQL and auth reads
+    both.
+  - The new CLI token answered on both tiers.
+- **Also confirmed:**
+  - The break-glass owner account (prod, created 2026-08-13) signs in. The box in `phase1-closeout.md`, "Second
+    `users.manage` holder", was done on 2026-08-13 and only left unticked.
+  - Usage is far inside the free tier.
+- **Decided on the way:**
+  - The refresh PR keeps the owner's merge and gains a three-line summary
+    ([ADR 0064](../decisions/0064-video-is-made-with-remotion-in-the-repo-guidelines-are-the-leash-refreshed-weekly-by-pr.md),
+    amended). It is still to be built (Tier A).
+  - `ANTHROPIC_API_KEY` is kept, unused; its use needs the owner's yes, since it bills.
+- **Still open inside the credentials line:** the three Meta console answers and the Arize decision (owner's
+  actions 3 and 4, by 12-31).
+
 ## Where this came from
 
 The `session-start` of 2026-12-20, which picked step 1; the owner's answer: *"let's review everything and define a

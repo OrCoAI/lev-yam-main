@@ -206,13 +206,13 @@ time every week, and no empty week.*
       nothing expiring*. **One PR, planned 2026-12-20:** the run sheet
       [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md) (branch `step1-hygiene`, merge by 12-30;
       [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md),
-      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the credentials session (owner, by 12-31). Follow-ups (ordinary, no block): the run sheet's close-out**
+      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the Meta answers and the Arize decision inside the credentials line (owner, by 12-31). Follow-ups (ordinary, no block): the run sheet's close-out**
   - [x] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
         2026-12-10), then re-run the staging grant audit (last run 2026-11-25) and re-test the users admin functions
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
   - [x] The 18 `revoke … from public` lines with RLS-matrix assertions — staging, then prod
   - [x] `@simplewebauthn/server` `^10` → current; passkey sign-up and login re-tested on staging, then prod (Tier A)
-  - [ ] **The credentials session** *(by 2026-12-31)*: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
+  - [ ] **The credentials session** *(by 2026-12-31)* — **credentials done 2026-12-21 ([ADR 0094](decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md): four rotated, four kept on purpose, break-glass signs in, usage inside the free tier); left: the three Meta answers and the Arize decision (owner, by 12-31)**: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
         on 01-04, a Monday run day); regenerate `CLAUDE_CODE_OAUTH_TOKEN`; rotate `GOOGLE_SA_KEY`, `META_ACCESS_TOKEN`,
         `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` (set 2026-07-28; the staging deploy's) and the Supabase CLI
         token; delete the unused `ANTHROPIC_API_KEY`; the break-glass sign-in; read the expiry of the Meta token and the
@@ -290,7 +290,7 @@ time every week, and no empty week.*
       sign in to our broadcast community"*; the link checks whether the customer is already in a tier and shows the
       next step. The design says what the "payment link" is (the platform takes no online payment today); what the
       "broadcast community" is beside the WhatsApp group `FACTS.md` already names; how it meets the quote's private
-      link, which is "no login" by design (the quotes track builds its link now and switches it on in production only after this step's ADR — ADR 0094); and the **privacy page
+      link, which is "no login" by design (the quotes track builds its link now and switches it on in production only after this step's ADR — ADR 0095); and the **privacy page
       and consent wording** a public sign-up needs — the site has neither (the legal wording is the owner's, with a
       lawyer's word where needed). **Resolves the open conflict with its own ADR:** an easy tier-1 sign-in against
       VISION's "membership by invitation" and `disable_signup`, which the grant audit asserts (this file's own lines
@@ -426,7 +426,7 @@ writes it, so a change is made here and the board follows at its next snapshot.*
 ([ADR 0082](decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)).
 One initiative through `feature-spec`; its customer link is built now, stays off in production, and is
 re-checked against step 2's tiers design before it is switched on
-([ADR 0094](decisions/0094-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)).
+([ADR 0095](decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)).
 **Building since 2026-12-17**
 ([ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)): the mandate's
 deadline does not move, and in a week both need the owner the mandate step goes first.*
@@ -443,7 +443,7 @@ deadline does not move, and in a week both need the owner the mandate step goes 
   - [x] PR 1 — the customer page at `/quote/` with made-up data — #242, live 2026-12-21 after three review
         rounds on staging
   - [ ] Everything left (the old PRs 2–11) — **one PR**, built in gated stages on `quotes-shared-quote`, one
-        owner check at the end (ADR 0094, 2026-12-21); progress is the stage table in the plan's build sequence
+        owner check at the end (ADR 0095, 2026-12-21); progress is the stage table in the plan's build sequence
 
 ## Parked until a trigger *(deferred)*
 

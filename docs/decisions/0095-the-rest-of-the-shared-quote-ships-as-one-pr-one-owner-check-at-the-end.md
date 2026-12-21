@@ -1,4 +1,4 @@
-# 0094 — The rest of the shared quote ships as one PR, built in gated stages, with one owner check at the end
+# 0095 — The rest of the shared quote ships as one PR, built in gated stages, with one owner check at the end
 
 - **Date:** 2026-12-21
 - **Status:** accepted — amends [0090](0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)
@@ -6,6 +6,8 @@
   and, for this track only, the order of [0008](0008-ui-confirmed-on-localhost-before-gate.md) (the owner's
   localhost look) and of [0012](0012-staging-verification-mandatory-before-main.md) (one staging sign-off
   for the whole track); 0090's "mandate first" and the mandate's deadline stand
+- **Number:** written as 0094 on the branch; renumbered 0095 on 2026-12-21, when `main` gave 0094 to the
+  credentials decision. The branch's commits up to stage 1 say "ADR 0094" and mean this one.
 - **Decided by:** owner (the session that finished PR 2's gate, 2026-12-21)
 - **Source:** that session's closed questions; [plans/quotes-shared-document.md](../plans/quotes-shared-document.md)
 
