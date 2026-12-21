@@ -212,7 +212,7 @@ time every week, and no empty week.*
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
   - [x] The 18 `revoke … from public` lines with RLS-matrix assertions — staging, then prod
   - [x] `@simplewebauthn/server` `^10` → current; passkey sign-up and login re-tested on staging, then prod (Tier A)
-  - [ ] **The credentials session** *(by 2026-12-31)* — **credentials done 2026-12-21 ([ADR 0094](decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md): four rotated, four kept on purpose, break-glass signs in, usage inside the free tier); left: the three Meta answers and the Arize decision (owner, by 12-31)**: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
+  - [ ] **The credentials session** *(by 2026-12-31)* — **credentials done 2026-12-21 ([ADR 0094](decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md): four rotated, four kept on purpose, break-glass signs in, usage inside the free tier, both old Supabase tokens revoked; the guidelines PR's three-line summary live — [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), first run 2026-12-21); left: the three Meta answers and the Arize decision (owner, by 12-31)**: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
         on 01-04, a Monday run day); regenerate `CLAUDE_CODE_OAUTH_TOKEN`; rotate `GOOGLE_SA_KEY`, `META_ACCESS_TOKEN`,
         `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` (set 2026-07-28; the staging deploy's) and the Supabase CLI
         token; delete the unused `ANTHROPIC_API_KEY`; the break-glass sign-in; read the expiry of the Meta token and the
@@ -238,6 +238,10 @@ time every week, and no empty week.*
         skill, and the weekly review's Alerts line and its "cost per merged PR: n/a until H9.5-E"; sweep the notes that
         still call the home deferred (`agent-report.yml`'s rotation comment, `master-execution-plan.md`,
         `marketing-analytics-wiring.md`)
+  - [ ] **Register the GA4 custom dimensions** *(owner, as soon as possible)* — `cta` and the parameters of the
+        events ADR 0092 moved to GA4, as event-scoped custom dimensions (GA4 → Admin → Custom definitions → Create
+        custom dimension). GA4 collects a dimension only from its registration on, so each day without it is a day the
+        reports cannot group by it ([plans/hygiene-2026-12.md](plans/hygiene-2026-12.md), the owner's action 5)
   - [x] **Bluebox, the only alert source left — removed** ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)):
         no weekly review could read it, and spans were confirmed once, on 2026-08-12, never since (#62, #208). The
         owner took it out until the 2027-04-01 review: `otel.ts` and every `traced()` wrapper go, the OTEL secrets
