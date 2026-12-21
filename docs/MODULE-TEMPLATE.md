@@ -85,6 +85,11 @@ destination. Everything else is the module's own UI.
   checked `users.manage`), explicitly `revoke execute ... from authenticated` right after
   the schema's blanket `grant execute on all functions … to authenticated` — otherwise
   any signed-in user can call it directly via RPC and bypass the check entirely.
+  **A customer-facing surface is the named case of this exception** (ADR 0083, the third
+  precedent — the quote link): people who are not staff never get a policy or a grant. Their one
+  door is an Edge Function calling `security definer` functions granted to `service_role` only;
+  `anon` and `authenticated` hold nothing on them, and `rls_matrix.sql` asserts both. The page
+  itself is its own build outside `/app` and imports nothing from `lib/` or `shell/`.
 - [ ] `security definer` functions must `set search_path` and re-check permissions
   inside (see `quotes.auto_expire`).
 - [ ] **Seeds at the bottom of the same file:** a `core.modules` row (key, label, icon,
@@ -125,7 +130,7 @@ Anatomy proven by quotes (adapt, don't cargo-cult):
 |---|---|
 | `types.ts` | Row shapes exactly as PostgREST returns them; jsonb payload interfaces |
 | `api.ts` | All data access; components never call supabase directly |
-| `i18n.ts` | Module-local HE+AR dictionary for module *chrome*: two parallel typed objects through `makeDictHook(he, ar)` from `lib/i18n.tsx` (see `finance/i18n.ts` — the canonical shape) |
+| `i18n.ts` | Module-local HE+AR dictionary for module *chrome*: two parallel typed objects through `makeDictHook(he, ar)` from `lib/i18n.tsx` (see `finance/i18n.ts` — the canonical shape). The one exception is the customer quote page (`quotes/link/i18n.ts`): it carries its own hook, because it may import nothing from the staff app (ADR 0083) |
 | `<Module>Module.tsx` | Dashboard/entry route |
 | `*.css` | **Every class prefixed with the module's letter(s)** (`q-…`) |
 | `defaults.ts` etc. | Ported template/default data, kept verbatim from the source tool |

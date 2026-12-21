@@ -42,6 +42,7 @@ Production deploys to **levyam.com** via **GitHub Pages**; every push to `stagin
 | Initiatives ("יוזמות") | [`happening/`](happening/) → `/happening/` | The public life of the venue, one landing page per item | generated at deploy | Supabase (read-only feed) |
 | Survey | [`survey-june.html`](survey-june.html) | Community survey | none | Supabase |
 | **Platform** | [`app-src/`](app-src/) → `/app` | Internal staff platform: login + permission-gated modules | Vite + React + TS | Supabase |
+| Quote link | [`app-src/quote/`](app-src/quote/) → `/quote/` | A customer's page of one shared quote — a private link, no login, no analytics | Vite + React + TS (own build) | one Edge Function (`quote-link`) |
 | POS (legacy URL) | [`pos.html`](pos.html) | Redirect to `/app/pos` (cut over 2026-07-15) | none | — |
 | Video | [`video/`](video/) | Instagram/Facebook reels, HE + AR — **never deployed** | Remotion | none |
 

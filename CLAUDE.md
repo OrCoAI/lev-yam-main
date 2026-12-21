@@ -18,6 +18,7 @@ deploy together to **levyam.com** via **GitHub Pages**:
 | Survey | `survey-june.html` | Community survey | none | Supabase |
 | POS | `pos.html` → `/app/pos` | Internal POS (cut over 2026-07-15; redirect only) | none | Supabase |
 | **Platform** | `/app` → `app-src/` | Internal staff platform (login + modules) | Vite + React + TS | Supabase |
+| Quote link | `/quote/` → `app-src/quote/` + `src/modules/quotes/link/` | A customer's page of one shared quote (private link, no login) | Vite + React + TS (own build) | one Edge Function (`quote-link`), never the Supabase client |
 | Video | `video/` (never deployed) | Reels for Instagram/Facebook, HE + AR | Remotion (Node 22) | none |
 
 The quotes manager already migrated (`/app/quotes`); its old local app is archived read-only —
@@ -150,6 +151,11 @@ gates. Dev: `cd video && npm ci && npm run dev` (Studio); `npm run lint` before 
 ### Both
 - **`/app` is internal:** excluded in `robots.txt`, never linked from public pages except the footer
   "Staff login", never in `sitemap.xml`.
+- **`/quote/` is a customer's private link, never under `/app`** ([ADR 0083](docs/decisions/0083-a-customer-reaches-one-quote-through-a-private-link-own-surface-capability-access-through-one-function.md)):
+  its own build (`app-src/vite.quote.config.ts`, base `/quote/`, `npm run dev:quote` on `localhost:5174/quote/`),
+  `noindex` and deliberately **not** in `robots.txt` (a barred crawler could never read the tag), not in the sitemap, linked from nowhere, **no analytics tags at all**,
+  a CSP meta tag written at build. Its code in `src/modules/quotes/link/` never imports `lib/supabase`,
+  `lib/auth` or `shell/` — `boundary.test.ts` fails CI if it does.
 - **Browser-side Supabase keys are the anon/publishable keys** — safe to commit. RLS + Auth are the
   guard. **Never** commit a service-role/secret key anywhere; service-role lives only in Edge Functions.
   The map's ArcGIS key in `js/app.js` is a browser key too: referrer-restricted to `levyam.com` and
@@ -189,7 +195,7 @@ inline whatever its tier), and kickoff alignment follows initiative-vs-bugfix, n
 
 | Tier | What (the script is authoritative; this is the summary) | Human checkpoints |
 |---|---|---|
-| **A** | `supabase/`, `.github/workflows/`, `scripts/*.sh`, analytics wiring (`js/vendor-tags.js`, `js/wa-track.js`), the platform `lib/`+`shell/` and the finance/pos/quotes/users modules (named UI-only files excepted), and **the leash** — `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`, `video/GUIDELINES.md`, the tier script and the verify harness ([ADR 0036](docs/decisions/0036-agent-instruction-files-are-the-leash.md)) | localhost UI confirmation + staging sign-off where the diff has a deployed surface; otherwise the owner reviews the PR before merge — **except** dependabot's GitHub-Actions minor/patch bumps, which merge on green ([ADR 0085](docs/decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)) |
+| **A** | `supabase/`, `.github/workflows/`, `scripts/*.sh`, analytics wiring (`js/vendor-tags.js`, `js/wa-track.js`), the platform `lib/`+`shell/` and the finance/pos/quotes/users modules (named UI-only files excepted), the customer quote page whole (`app-src/quote/`, `quotes/link/` with its CSS and `boundary.test.ts`, `scripts/check-quote-build.mjs`), and **the leash** — `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`, `video/GUIDELINES.md`, the tier script and the verify harness ([ADR 0036](docs/decisions/0036-agent-instruction-files-are-the-leash.md)) | localhost UI confirmation + staging sign-off where the diff has a deployed surface; otherwise the owner reviews the PR before merge — **except** dependabot's GitHub-Actions minor/patch bumps, which merge on green ([ADR 0085](docs/decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)) |
 | **B** | Everything unlisted: module UI files named as exceptions, `index.html`/`js/`/`css/`, `FACTS.md`, `llms.txt`, build scripts, templates, human edits to `package.json`, `video/` (the project, its briefs and committed assets; not `GUIDELINES.md`) | full gate; Claude's screenshots stay step zero; the human look happens **once, on staging** |
 | **C** | `docs/`, README, tests under `app-src/`, module i18n dictionaries, `img/`+`fonts/`, generated files, `/stories/` content pages (twin rule via the generator), dependabot npm bumps | none — full gate + CI + staging deploy still run; **merge on green**; the merge is reported in the weekly review |
 
@@ -341,10 +347,10 @@ Phase 2 and the shakedown cruise for this machinery — decision log, tiers, out
 
 ## Deploying
 
-Push to `main` → `.github/workflows/deploy.yml` builds `app-src` → `/app`, assembles the site from the
+Push to `main` → `.github/workflows/deploy.yml` builds `app-src` → `/app` and `/quote/`, assembles the site from the
 **explicit allowlist in `scripts/assemble-site.sh`** (shared with staging's `build-site.sh`; a new public
 page or asset folder must be added there or it 404s in prod), runs the grant audit and smoke-checks
-`/`, `/app/`, `/pos.html`, `/business/`, `/stories/`, `/stories/ar/`, `/happening/`, `/happening/ar/`, `/robots.txt`,
+`/`, `/app/`, `/quote/`, `/pos.html`, `/business/`, `/stories/`, `/stories/ar/`, `/happening/`, `/happening/ar/`, `/robots.txt`,
 `/sitemap.xml`, `/llms.txt`, `/facts.txt`. `deploy.yml` also runs nightly (the `/happening/` pages are
 rebuilt from the feed) and on a `workflow_dispatch` from the `rebuild-site` function; both deploy
 jobs carry a `github.ref` guard so a dispatch on any other ref no-ops. `main` is branch-protected: PR + green `ci.yml` required, no direct pushes, admins
