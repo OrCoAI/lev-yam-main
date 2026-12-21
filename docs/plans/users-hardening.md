@@ -188,6 +188,8 @@ scale before Phase 3's member role. ✅
 
 ## Close-out
 
+*Shipped 2026-07-15 (commit `a4e2aa4`); the date added 2026-12-20.*
+
 **Shipped:** last-admin lockout guard (covering delete/update on `user_roles`,
 `role_permissions`, and `permissions` — widened during review beyond the original
 delete-only scope) + `core.audit_log` with a working actor even for service-role writes

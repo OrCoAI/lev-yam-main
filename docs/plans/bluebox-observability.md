@@ -1,6 +1,6 @@
 # Bluebox observability — edge-function tracing
 
-**Status:** in implementation (2026-08-12) — all kickoff blockers resolved, scope locked
+**Status:** removed 2026-12-20 ([ADR 0093](../decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — `otel.ts` and every `traced()` wrapper deleted, the OTEL secrets unset; spans were confirmed once, on 2026-08-12. Was: in implementation (2026-08-12)
 **Branch:** `bluebox-observability`
 **Roadmap home:** Phase 1.5 — Platform hardening (new item **H8**; see [ROADMAP.md](../ROADMAP.md))
 

@@ -14,10 +14,10 @@
    used). The size and month strings are the business page's (js/business.js).
 
    Analytics: the send link is an ordinary wa.me link, so js/app.js's click
-   handler fans it out (GA4 whatsapp_click, Meta Contact, Dynatrace
-   whatsapp_cta) with source `planner_<path>`. The flow's own steps go to
-   Dynatrace only (ADR 0006): levyam.contact_intent keeps the series the old
-   buttons fed, levyam.planner_step is new.                                   */
+   handler fans it out (GA4 whatsapp_click, Meta Contact) with cta
+   `planner_<path>`. The flow's own steps go to GA4 only (ADR 0092):
+   contact_intent keeps the series the old buttons fed; planner_step carries
+   planner: 'home' (the business page's planner sends 'business').            */
 
 (function () {
   const root = document.querySelector('[data-planner]');
@@ -86,10 +86,10 @@
   function lang() { return LevYamI18n.lang === 'ar' ? 'ar' : 'he'; }
   function s(key) { return STR[lang()][key] || STR.he[key] || ''; }
 
-  function bizEvent(type, attrs) {
+  function track(name, params) {
     try {
-      if (window.LevYamTrack) window.LevYamTrack.bizEvent(type, attrs);
-    } catch (e) { /* telemetry is additive, never load-bearing */ }
+      if (window.LevYamTrack) window.LevYamTrack.event(name, params);
+    } catch (e) { /* analytics is additive, never load-bearing */ }
   }
 
   /* ── The message ────────────────────────────────────────────────────── */
@@ -256,12 +256,13 @@
   }
 
   function go(step, via) {
-    bizEvent('levyam.planner_step', {
-      'planner.path': state.path || '',
-      'planner.from': state.step,
-      'planner.to':   step,
-      'planner.via':  via,
-      'event.lang':   lang()
+    track('planner_step', {
+      planner: 'home',
+      path:    state.path || '',
+      from:    state.step,
+      to:      step,
+      via:     via,
+      lang:    lang()
     });
     state.step = step;
     render();
@@ -294,7 +295,7 @@
     if (start && firstStep.contains(start)) {
       e.preventDefault();
       startOver(start.getAttribute('data-plan'));
-      bizEvent('levyam.contact_intent', { 'intent.type': PATHS[state.path].intent, 'event.lang': lang() });
+      track('contact_intent', { intent: PATHS[state.path].intent, lang: lang() });
       go(0, 'choice');
       return;
     }

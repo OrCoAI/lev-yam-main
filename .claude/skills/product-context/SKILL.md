@@ -30,9 +30,9 @@ violated. This skill is the read step. It writes nothing.
    "How we work" paragraph): apply it, don't restate it; it also says where a block's mandate
    is linked. Derive the block from the file every time, never from a sentence in a skill
    (ADR 0062 — the dated sentence that used to sit here outlived the block it named). Note
-   which phase the topic at hand belongs to.
+   which block or lane the topic at hand belongs to, if any.
 4. `FACTS.md` — the rules only: it is the sole fact source for public content; anything else
-   is `[חסר: …]` / `[مفقود: …]`; **no prices anywhere in the repo, ever**; no customer data.
+   is `[חסר: …]` / `[مفقود: …]`; **no prices of the venue's offer anywhere in the repo** (the POS menu is exempt, ADR 0088); no customer data.
 5. `docs/decisions/README.md` — the index; open the **five newest ADRs** and any ADR whose
    title matches the topic (grep the index). ADRs are the reasoning; CLAUDE.md is the rule.
 6. `docs/modules/<module>.md` for any module the topic touches — open bugs and ideas there
@@ -40,11 +40,11 @@ violated. This skill is the read step. It writes nothing.
 
 ## Then answer with the context applied
 
-- Name the **circle** (Operate / Create / Join) and the **roadmap phase** the topic serves.
+- Name the **circle** (Operate / Create / Join) and the **roadmap block or lane** the topic serves (or that none holds it, ADR 0086).
 - Name any invariant, principle or ADR that constrains it — quote the number, don't paraphrase.
 - If the topic contradicts the vision, roadmap, architecture or an ADR: say so, cite it, and
   stop — that is the **conflict rule** (CLAUDE.md): raised with the owner, never coded around.
-- If it belongs to a later phase: say which, and offer `idea-capture` (one line in
+- If no block or lane holds it (ADR 0086 removed the later phases): say so, and offer `idea-capture` (one line in
   `docs/ideas.md`) instead of elaborating.
 - If it is a real initiative for the current block: hand off to `feature-spec`.
 

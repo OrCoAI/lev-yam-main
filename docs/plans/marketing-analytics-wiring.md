@@ -24,7 +24,7 @@ without a paid plan, so both are parked as a spend decision
 | Source | The `weekly-review` issues themselves (`gh issue list --label weekly-review`) |
 | Baseline (today) | 0 — the only headline so far (#70, 2026-09-22) says `n/a` |
 | Target | 3 of 3, without the owner exporting anything |
-| Check date | **2026-10-19** — the Monday after the third scheduled run following ship (runs 10-04, 10-11, 10-18); `weekly-review` lists it when due |
+| Check date | **2026-10-19** — the Monday after the third scheduled run following ship (runs 10-04, 10-11, 10-18); `marketing-report` lists it when due (ADR 0073) |
 | Verdict owner | owner |
 
 The secondary signal, read at the same check: GA4 shows `whatsapp_click` as a key event with a
@@ -76,7 +76,7 @@ The thinnest slice that makes the headline real and keeps the agent away from th
 - **Ahrefs / Semrush data** — paid (Ahrefs API plan; Semrush units). Parked for the monthly triage
   as a spend decision; items 4 (Brand Radar) and 9 (DR) name them and will re-raise it.
 - **Meta Insights API** — the Pixel `Contact` fires today; social attribution arrives with item 6.
-- **Dynatrace anything** — deferred to 2027-01-01 ([ADR 0045](../decisions/0045-observability-home-re-deferred-to-2027-01-review.md)).
+- **Dynatrace anything** — deferred to 2027-01-01 ([ADR 0045](../decisions/0045-observability-home-re-deferred-to-2027-01-review.md)); *since 2026-12-20 removed from the site entirely, and its events moved to GA4 ([ADR 0092](../decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md), [ADR 0093](../decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)).*
 - **Any new `gtag('event', …)`** — ADR 0006: one hand-written event; this item marks it, adds none.
 - **Dashboards, charts, GA4 alerts, e-mailed reports** — the weekly issue is the reader.
 - **Committing or archiving the snapshot** — the numbers appear in the public issue (decided,
@@ -233,7 +233,7 @@ reading its own environment, which produced roadmap item 14 and
 [ADR 0048](../decisions/0048-report-agents-hold-no-write-and-actions-are-sha-pinned.md).
 
 **Left out, deliberately:** Ahrefs/Semrush data, Meta Insights, Dynatrace (ADR 0045), any second
-hand-written GA4 event (ADR 0006), dashboards, and archiving the snapshot — the weekly issues are
+hand-written GA4 event (ADR 0006 — *both since superseded: ADR 0092, ADR 0093*), dashboards, and archiving the snapshot — the weekly issues are
 the time series.
 
 **Alignment.** *VISION:* serves the **Join** circle — being found, understood and contacted is what

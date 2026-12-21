@@ -24,7 +24,7 @@ name: claude
 #     `Bash(git push origin staging)` for local dev — an allow this job must not
 #     inherit. The action pushes its own working branch through the API, not
 #     through Bash, so denying the command costs nothing here.
-#   - `supabase`, `dtctl`, `gh workflow/secret/api` are denied for the same reason.
+#   - `supabase`, `gh workflow/secret/api` are denied for the same reason.
 # Note `ask` rules in .claude/settings.json behave as DENY in headless CI —
 # nobody is there to answer — so `Bash(git merge *)` and friends simply fail.
 #
@@ -64,9 +64,13 @@ jobs:
   claude:
     # Cheap guard before the runner does any work: without it every comment in a
     # public repo pays for a checkout + node setup before the action declines.
+    # A comment triggers on its OWN text only: on an issue_comment event
+    # `issue.body` is the PR's or issue's description, so testing it there started a
+    # run for every comment on a PR whose description said "@claude" (a bot's, say).
+    # The description counts only on the event that created it (`issues: opened`).
     if: |
-      contains(github.event.comment.body, '@claude') ||
-      contains(github.event.issue.body, '@claude')
+      (github.event_name != 'issues' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'issues' && contains(github.event.issue.body, '@claude'))
     runs-on: ubuntu-latest
     steps:
       # Gives the run the repo's CLAUDE.md, docs/decisions/ and .claude/skills/ —
@@ -107,6 +111,6 @@ jobs:
             --max-turns 40
             --append-system-prompt "When the task is done, open the pull request yourself with gh pr create (base main), with a **Tier:** line in the body as CLAUDE.md requires. Do not stop at a compare link."
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm ci),Bash(npm run build),Bash(npm run lint),Bash(npm test),Bash(node scripts/*),Bash(node supabase/tests/*),Bash(git add *),Bash(git commit *),Bash(git status),Bash(git diff *),Bash(git log *),Bash(git checkout *),Bash(gh pr view *),Bash(gh pr create *),Bash(gh issue view *),Bash(gh issue comment *)"
-            --disallowedTools "Bash(git push *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(gh workflow *),Bash(supabase *),Bash(dtctl *),Bash(bluebox *),Bash(curl *),Bash(wget *)"
+            --disallowedTools "Bash(git push *),Bash(gh pr merge *),Bash(gh api *),Bash(gh secret *),Bash(gh workflow *),Bash(supabase *),Bash(curl *),Bash(wget *)"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -20,7 +20,9 @@ Two halves, never mixed:
 
 - **Evidence pack — agent-built, headless** (the `quarterly-prep` Action runs this half and
   opens `Quarterly review YYYY-Qn` with the pack and the agenda as a checklist). Spec:
-  [evidence-pack.md](evidence-pack.md).
+  [evidence-pack.md](evidence-pack.md). When the roadmap's current block calls this run a progress
+  check (its lead paragraph), the pack is the short check instead — steps and dates, outcome checks,
+  conflicts, deferred decisions, the next review's date — and there is no agenda.
 - **The review session — human at its core.** 2–3 hours of the owner's judgment on the pack;
   the skill only enforces the agenda and records outcomes. **Never run unattended.**
 
@@ -35,8 +37,8 @@ Two halves, never mixed:
    inventory, the quarterly security checklist (permanent home of the
    `@simplewebauthn/server` Deno gap), the capacity question ("what breaks at 5× usage?"),
    the **ceremony audit** (are gate + tiers still proportionate? has trust earned a tier
-   adjustment? — read the Harness-health trend), and the **observability generation check**
-   fed by the monthly `obs-best-practices` audits.
+   adjustment? — read the Harness-health trend). Observability: its newest ADR's **Status** line
+   says where it stands; a deferral due at this review is decided in step 3.
 3. **Deferred decisions** — the standing queue: every ADR whose **Status** line says
    `deferred — <this review>`. Each gets a decision this session, or an explicit,
    dated re-deferral with a reason; silently carrying one to the next quarter is how a

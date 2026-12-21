@@ -2,6 +2,8 @@ import {
   startRegistration,
   startAuthentication,
   browserSupportsWebAuthn,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser'
 import { supabase, invokeFunction } from './supabase'
 
@@ -22,21 +24,21 @@ export async function platformAuthenticatorAvailable(): Promise<boolean> {
 
 /** Register a passkey for the currently signed-in user (call after a normal login). */
 export async function registerPasskey(label?: string): Promise<void> {
-  const { options, challengeId } = await invoke<{ options: unknown; challengeId: string }>({
-    action: 'register/options',
-  })
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = await startRegistration(options as any)
+  const { options, challengeId } = await invoke<{
+    options: PublicKeyCredentialCreationOptionsJSON
+    challengeId: string
+  }>({ action: 'register/options' })
+  const response = await startRegistration({ optionsJSON: options })
   await invoke({ action: 'register/verify', challengeId, response, label })
 }
 
 /** Sign in with a passkey (no email needed — the device offers its stored credentials). */
 export async function loginWithPasskey(): Promise<void> {
-  const { options, challengeId } = await invoke<{ options: unknown; challengeId: string }>({
-    action: 'login/options',
-  })
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const response = await startAuthentication(options as any)
+  const { options, challengeId } = await invoke<{
+    options: PublicKeyCredentialRequestOptionsJSON
+    challengeId: string
+  }>({ action: 'login/options' })
+  const response = await startAuthentication({ optionsJSON: options })
   const { token_hash } = await invoke<{ token_hash: string }>({
     action: 'login/verify',
     challengeId,

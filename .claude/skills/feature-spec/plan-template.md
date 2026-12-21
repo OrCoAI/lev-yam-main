@@ -10,7 +10,7 @@ Two or three sentences: the problem, who has it, what not solving it costs. Evid
 | | |
 |---|---|
 | Metric | e.g. "WhatsApp CTA clicks from /stories/ per week" / "bills closed via split payment" |
-| Source | GA4 event · Dynatrace bizevent · SQL count · module report tab |
+| Source | GA4 event · SQL count · module report tab |
 | Baseline (today) | number + date |
 | Target | number |
 | Check date | ship + 2–4 weeks (YYYY-MM-DD) — `marketing-report` lists it when due |

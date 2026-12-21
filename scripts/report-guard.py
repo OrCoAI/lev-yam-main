@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vet and split an agent-written report before anything publishes it (roadmap item 14).
+"""Vet and split an agent-written report before anything publishes it (ADR 0048).
 
 Run by `agent-report.yml`'s `publish` job on the report the agent wrote. Exit 0 and write
 `title.txt` + `body.md` = safe to publish; exit 1 = withhold and fail the job.

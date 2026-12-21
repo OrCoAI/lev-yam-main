@@ -440,13 +440,13 @@
     });
 
     /* the CTA: a wa.me link to the venue's number, never the share link. The
-       stamped chrome's links carry the story surface's source names — reported
+       stamped chrome's links carry the story surface's CTA ids — reported
        under this surface's */
     document.addEventListener('click', function (e) {
       var link = e.target && e.target.closest && e.target.closest('a[href*="wa.me/' + R.PHONE + '"]');
       if (!link || !track) return;
-      var source = (link.getAttribute('data-bizevent-source') || 'happening').replace(/^stories_/, 'happening-');
-      track.whatsappClick({ source: source, lang: l });
+      var cta = (link.getAttribute('data-bizevent-source') || 'happening').replace(/^stories_/, 'happening-');
+      track.whatsappClick({ cta: cta, lang: l });
     });
   }
 })();

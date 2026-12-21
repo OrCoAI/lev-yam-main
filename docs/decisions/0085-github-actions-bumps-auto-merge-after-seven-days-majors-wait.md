@@ -3,8 +3,15 @@
 - **Date:** 2026-12-10
 - **Status:** accepted — amends [0039](0039-dependabot-auto-merge-scope.md) (GitHub-Actions bumps no longer
   "keep a human" for minor and patch); an exception inside [0015](0015-risk-tiers-abc.md)'s Tier A (a workflow
-  change with no owner checkpoint, for this one class). **Not in force until the workflow change of the
-  mandate's step 1 merges** — until then ADR 0039 and CLAUDE.md's dependabot paragraph apply as written
+  change with no owner checkpoint, for this one class) and to [0012](0012-staging-verification-mandatory-before-main.md)'s
+  staging verification. **In force since 2026-12-21**, when the workflow change of the mandate's step 1 merged
+  ([#246](https://github.com/OrCoAI/lev-yam-main/pull/246))
+- **Amended 2026-12-21** (the step-1 gate's security review): bumps of `anthropics/claude-code-action` wait for the
+  owner at any version, like a major — it runs the report and `@claude` agents beside `CLAUDE_CODE_OAUTH_TOKEN` and
+  the snapshot secrets, so a bad release there reaches the most. Every other action stays as decided. Also from
+  the build: the Tier-A line is not written by the workflow but derived by `scripts/check-tier.mjs`, which declares A
+  for a dependabot PR that touches only workflow files — one rule in the tier script instead of a PR-body edit by a
+  job holding a write token
 - **Decided by:** owner (early quarterly review, the completeness pass). Numbers 0082–0084 are held by the quotes
   kickoff decided the same day (PR #222), 0074 and 0077 by draft branches
 - **Source:** the review session, 2026-12-10; the audit finding in [plans/quarterly-review-2026-12-early.md](../plans/quarterly-review-2026-12-early.md)

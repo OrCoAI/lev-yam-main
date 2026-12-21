@@ -6,10 +6,9 @@
    on their way to nine HTML files and growing by two per story page pair, with a
    missed file silently losing conversion tracking and nothing failing.
 
-   Not here, deliberately:
-     · the Dynatrace RUM tag — one <script src> line, wants to run synchronously
-       in <head> for full session coverage;
-     · the Meta <noscript> pixel <img> — must stay inline markup to work at all.
+   Not here, deliberately: the Meta <noscript> pixel <img> — it must stay
+   inline markup to work at all. (The Dynatrace RUM tag that also sat inline
+   left every page in mandate step 1, ADR 0079.)
 
    Both vendors load their own heavy JS asynchronously, so this file is a small
    bootstrap. Its <script> tag is async, not defer: nothing here touches the

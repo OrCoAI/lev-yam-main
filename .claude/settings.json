@@ -64,12 +64,6 @@
       "Bash(gh pr diff *)",
       "Bash(gh workflow list)",
       "Bash(gh workflow view *)",
-      "Bash(dtctl get *)",
-      "Bash(dtctl describe *)",
-      "Bash(dtctl query *)",
-      "Bash(dtctl version)",
-      "Bash(dtctl config get-contexts)",
-      "Bash(bluebox ask *)",
       "Bash(gh run list *)",
       "Bash(gh run view *)",
       "Bash(gh run watch *)",
@@ -84,11 +78,6 @@
       "Bash(gh pr merge *)",
       "Bash(supabase functions deploy *)",
       "Bash(supabase secrets *)",
-      "Bash(dtctl apply *)",
-      "Bash(dtctl edit *)",
-      "Bash(dtctl delete *)",
-      "Bash(dtctl config set-context *)",
-      "Bash(dtctl config use-context *)",
       "Bash(gh api *)",
       "Bash(rm *)"
     ],
@@ -102,7 +91,6 @@
       "Bash(git push --force *)",
       "Bash(git push -f *)",
       "Bash(git push --force-with-lease *)",
-      "Bash(dtctl auth *)",
       "Bash(supabase db push *)",
       "Bash(supabase db push)"
     ]

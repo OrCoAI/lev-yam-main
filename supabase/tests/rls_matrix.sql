@@ -1,9 +1,10 @@
 -- =====================================================================
 --  Lev Yam platform — H1: RLS regression suite (per-role can/can't matrix)
 --
---  Paste-run the WHOLE file in the Supabase SQL editor (runs as postgres).
+--  Run against the LOCAL stack: psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -1 -f
+--  (or paste-run the WHOLE file in the staging SQL editor during a staging sign-off; never prod).
 --  Everything happens inside one transaction that always ROLLS BACK —
---  test users, seed rows, and any writes vanish; prod data is untouched.
+--  test users, seed rows, and any writes vanish.
 --
 --  Fail-fast: the first failed assertion raises 'FAIL: <label>' and aborts
 --  (the rollback still discards everything). Success ends with
@@ -1907,6 +1908,43 @@ reset levyam.bootstrap;
 
 select pg_temp.assert_raises('last-admin guard active again after the flag resets',
   $q$ delete from core.user_roles $q$, 'users.manage');
+
+-- =====================================================================
+--  FUNCTION EXECUTE — nothing executable by PUBLIC (70_function_execute_hardening.sql,
+--  mandate step 1). The catalog check covers the whole class, so a later file
+--  that forgets revoke-before-grant fails here, not in a live audit.
+-- =====================================================================
+reset role;
+select pg_temp.assert_rows('no function in the project schemas is executable by PUBLIC',
+  $q$ select p.oid
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
+      where n.nspname in ('core', 'finance', 'quotes', 'events', 'pos')
+        and a.grantee = 0 and a.privilege_type = 'EXECUTE'
+        and not exists (select 1 from pg_depend d
+                        where d.classid = 'pg_proc'::regclass and d.objid = p.oid
+                          and d.deptype = 'e') $q$, 0);
+
+-- the helpers keep exactly their callers
+select pg_temp.become_anon();
+select pg_temp.assert_ok('anon can still call events.next_occurrence (the feed views run as the caller)',
+  $q$ select events.next_occurrence(current_date, null, null) $q$);
+select pg_temp.assert_denied('anon cannot call events.publishable',
+  $q$ select events.publishable('s','t','t','s','s','b','b') $q$);
+select pg_temp.assert_denied('anon cannot call events.valid_image_paths',
+  $q$ select events.valid_image_paths(gen_random_uuid(), array[]::text[]) $q$);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000005');
+select pg_temp.assert_ok('a signed-in user can call events.publishable (a CHECK constraint on events.events)',
+  $q$ select events.publishable('s','t','t','s','s','b','b') $q$);
+select pg_temp.assert_ok('a signed-in user can call events.valid_image_paths (a CHECK constraint on events.events)',
+  $q$ select events.valid_image_paths(gen_random_uuid(), array[]::text[]) $q$);
+-- a trigger function called directly is now a privilege denial, not 0A000
+select pg_temp.assert_denied('a signed-in user cannot call a trigger function (quotes.touch)',
+  $q$ select quotes.touch() $q$);
+select pg_temp.assert_denied('a signed-in user cannot call a trigger function (finance.entries_guard)',
+  $q$ select finance.entries_guard() $q$);
+reset role;
 
 do $$ begin raise notice 'RLS MATRIX: ALL ASSERTIONS PASSED'; end $$;
 rollback;

@@ -32,7 +32,10 @@ own schema, RLS policies that call `core.has_permission('<module>.<action>')`.
   unless `setopt interactivecomments`. The token comes from the keychain (the CLI's login token,
   macOS) or `read -rs TOKEN`, so it is never typed into the shell or committed. `REF` is
   `vhvghcehkcbtygomixmu` (staging) or `teyxtdccsrkdpqnbfcga` (prod). The chain stops at the first
-  failure; a successful apply prints `[]`, and the audit should end with `0 drift`.
+  failure; a successful apply prints `[]`, and the audit should end with `0 drift`. An answer
+  `28P01` (password authentication failed) means the database password the management API holds no
+  longer works — staging's did, found 2026-12-10: reset it in the dashboard (Project Settings →
+  Database → Reset database password) and re-run; nothing in the repo stores it.
 
   ```bash
   TOKEN=$(security find-generic-password -s "Supabase CLI" -w)
@@ -148,11 +151,10 @@ Then `cp app-src/.env.example app-src/.env.local` (already points at the local s
    GoTrue re-stamps `email_confirmed_at` with `now()` (it is *not* idempotent — measured
    2026-07-30), destroying the record of when the account was really verified. The edge
    function guards this with `confirmIfNeeded()`.
-   **Self-signup is currently open** on prod (`disable_signup: false`) even though the
-   platform is invite-only and ships no signup UI. A stranger can therefore create an
-   unconfirmed, role-less account (harmless on its own — RLS denies everything without a
-   role). Recommended: turn it off, so `confirm_email` can never unlock a password the
-   platform never verified anyone controls. See `docs/modules/users.md`.
+   **Self-signup is off** on both tiers (`disable_signup: true`, read live 2026-12-10; the grant
+   audit asserts it every deploy): the platform is invite-only and ships no signup UI, so
+   `confirm_email` can never unlock a password the platform never verified anyone controls.
+   Mandate step 2 (the community tiers) decides any opening of it in its own ADR.
 6. **Create the first user** — Authentication → Users → *Add user* (email + password).
 7. **Bootstrap the owner** — run the snippet at the bottom of `00_core.sql` with that email to
    grant the `owner` role. From then on, manage everyone from the in-app **Users & Permissions**
@@ -200,54 +202,15 @@ or change settings. The `github.ref` job guards on both deploy workflows and the
 `github-pages` environment's `main`-only branch policy are what keep a dispatch
 from publishing anything but the tier's own branch.
 
-## Edge Function telemetry (Bluebox / OpenTelemetry)
+## Edge Function telemetry — none until the 2027-04-01 review
 
-The Edge Functions emit OpenTelemetry **traces + sanitized logs** to the Bluebox
-environment (roadmap **H8**; design in
-[docs/plans/bluebox-observability.md](../docs/plans/bluebox-observability.md), helper in
-`functions/_shared/otel.ts`).
-
-**It is off unless configured.** With no telemetry secrets set, the OTel packages are never
-even imported and the functions behave exactly as they did before H8 — so a fresh project,
-a local stack, or a rolled-back token all degrade to "no telemetry", never to an error.
-
-| Secret | Purpose |
-|---|---|
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Bluebox OTLP base URL (SDK appends `/v1/traces`, `/v1/logs`) |
-| `OTEL_EXPORTER_OTLP_HEADERS` | `Authorization=Api-Token <token>` — **secret**, same class as the service-role key |
-| `OTEL_ENVIRONMENT` | `staging` / `prod` — becomes `deployment.environment` |
-| `OTEL_VCS_REVISION` | Commit SHA the deploy was built from; omitted from spans if unset |
-
-Set them per project — never in a committed file (the repo is public):
-
-```bash
-supabase secrets set --project-ref <ref> \
-  OTEL_EXPORTER_OTLP_ENDPOINT='https://<env>.live.dynatrace.com/api/v2/otlp' \
-  OTEL_EXPORTER_OTLP_HEADERS='Authorization=Api-Token <token>' \
-  OTEL_ENVIRONMENT='staging' \
-  OTEL_VCS_REVISION="$(git rev-parse HEAD)"
-```
-
-For local work, put the same keys in `supabase/functions/.env` (git-ignored) and pass
-`--env-file supabase/functions/.env` to `supabase functions serve`.
-
-**What a span may carry is an allow-list, not a deny-list** — action, step, permission key,
-outcome, error *class* and a charset-restricted error *code*, duration, HTTP method/status.
-Never an email, password, token, WebAuthn credential, or any error message text (an invite error
-message embeds the invitee's address). The allow-list is enforced in the wrapper, not by call-site
-discipline: `report()` accepts a fixed field type, and `sanitize()` gates every value — including
-the span name — on a charset that excludes `@`, whitespace and quotes. Extending it is a
-deliberate decision — see architecture invariant 3.
-
-**Reading the spans — two things that will mislead you if you don't know them:**
-
-- **`levyam.action` is what was *attempted*, not what was authorized.** It is reported before the
-  caller is authenticated, so an unauthenticated request can produce a span labelled
-  `admin-user-ops delete` / `users.delete`. That's deliberate — an attempted privileged action is
-  worth seeing — but **any alert or dashboard filtering on `levyam.action` must also filter
-  `levyam.outcome`**, or a burst of rejected probes reads as real delete traffic.
-- **Requests rejected before the wrapper are not traced at all** (bad `Origin`, wrong method).
-  Absence of a span is not absence of traffic; Supabase's own request logs have those.
+The functions exported OpenTelemetry traces to Bluebox from 2026-08-12 until mandate step 1
+removed the wrapper (`functions/_shared/otel.ts`) and its `OTEL_*` secrets
+([ADR 0093](../docs/decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)).
+A failure shows in Supabase's own function logs (Dashboard → Edge Functions → the function →
+Logs). The design that was removed is in git history and
+[docs/plans/bluebox-observability.md](../docs/plans/bluebox-observability.md); if telemetry
+returns, ADR 0013's allow-list rule returns with it (ARCHITECTURE §6b).
 
 ## Permission keys
 

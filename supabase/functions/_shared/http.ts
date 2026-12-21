@@ -1,6 +1,5 @@
-// Shared CORS/JSON-response scaffolding for Edge Functions. passkey-verify
-// predates this file and keeps its own copy (working, deployed — not touched
-// for this); new functions should import from here instead of copying again.
+// Shared CORS/JSON-response scaffolding for every Edge Function — import from
+// here instead of copying it.
 //
 // `allowedOrigins` is required (not defaulted) so a caller can't forget it —
 // echoing back an unrecognized Origin verbatim would make the allow-list a
@@ -9,10 +8,9 @@ import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2'
 
 /** The browser origins that may call the platform's functions. staging.levyam.com
  *  talks to the SEPARATE lev-yam-staging project, so listing it here does not let
- *  staging reach production data (see admin-invite for the full note). New
- *  functions pass this; admin-invite / admin-user-ops still hold their own
- *  identical copies and move to it on their next edit (they are deployed, and a
- *  refactor alone is no reason to redeploy them). */
+ *  staging reach production data (see admin-invite for the full note). Every
+ *  function but passkey-verify passes this; passkey-verify allows the origins of
+ *  its origin → RP ID map. */
 export const ALLOWED_ORIGINS = new Set([
   'http://localhost:5173',
   'https://staging.levyam.com',
