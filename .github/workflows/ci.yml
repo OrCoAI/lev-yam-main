@@ -60,9 +60,10 @@ jobs:
         run: node scripts/check-content.mjs
 
       # reason() scrubs provider errors for a public issue, and the order of its rules is the
-      # scrub: a token cut by the digit rule first would pass in pieces. Sub-second, no install.
-      - name: Scrub rule-order test
-        run: node --test scripts/lib/scrub.test.mjs
+      # scrub: a token cut by the digit rule first would pass in pieces. The guidelines PR's
+      # summary goes through the same clean(), so its test runs here too. Sub-second, no install.
+      - name: Scrub tests
+        run: node --test scripts/lib/scrub.test.mjs scripts/guidelines-summary.test.mjs
 
       # The Edge Functions are deployed by hand (`--use-api`), so nothing else
       # type-checks them before a tier runs them (mandate step 1, ADR 0080).

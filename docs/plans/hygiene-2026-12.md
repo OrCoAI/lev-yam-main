@@ -323,7 +323,7 @@ The owner has the summary (the session of 2026-12-21).
 - **Decided on the way:**
   - The refresh PR keeps the owner's merge and gains a three-line summary
     ([ADR 0064](../decisions/0064-video-is-made-with-remotion-in-the-repo-guidelines-are-the-leash-refreshed-weekly-by-pr.md),
-    amended). It is still to be built (Tier A).
+    amended), built the same day (Tier A).
   - `ANTHROPIC_API_KEY` is kept, unused; its use needs the owner's yes, since it bills.
 - **Still open inside the credentials line:** the three Meta console answers and the Arize decision (owner's
   actions 3 and 4, by 12-31).
