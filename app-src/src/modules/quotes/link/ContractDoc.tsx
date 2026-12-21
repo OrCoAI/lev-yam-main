@@ -1,24 +1,23 @@
 // The contract: its key facts, the clauses (each with its own thread), the appendix link, and
 // either the sign form or — once signed — the two signatures with the PDF button. Once signed the
-// other sections fold to their headings (Fold). The PDF is the browser's print-to-PDF of this
-// view: the print styles unfold every section and add the agreed quote as the appendix.
-import { dmy, hoursOf, Nis, Num, termsOf } from './format'
+// other sections fold to their headings (Fold). The PDF is not this view: PrintDoc lays the same
+// contract out for paper.
+import type { ReactNode } from 'react'
+import { dmy, hoursOf, Nis, Num } from './format'
 import { useT } from './i18n'
 import { Extra } from './Extra'
 import { Fold } from './Fold'
-import { ChevIcon, EyeIcon, IMG } from './icons'
+import { ChevIcon, EyeIcon, IMG, SectionTitle } from './icons'
 import { PdfButton } from './PdfButton'
-import { PriceSummary } from './PriceSummary'
 import { SignForm } from './SignForm'
 import { useLink } from './store'
 import { hasNew, Thread, ThreadButton } from './Thread'
 import type { Stroke } from './types'
-import { Vertical } from './Vertical'
 
 // Scribbles standing in for a signature in the demo: drawn paths, not anyone's signature.
 function Scribble({ d, stroke }: { d: string; stroke: string }) {
   return (
-    <svg viewBox="0 0 300 90" aria-hidden="true">
+    <svg className="sig-ink" viewBox="0 0 300 90" aria-hidden="true">
       <path d={d} fill="none" stroke={stroke} strokeWidth="3" strokeLinecap="round" />
     </svg>
   )
@@ -32,7 +31,7 @@ function Scribble({ d, stroke }: { d: string; stroke: string }) {
 function Drawn({ strokes }: { strokes: readonly Stroke[] }) {
   const { d, box } = drawing(strokes)
   return (
-    <svg viewBox={box} aria-hidden="true">
+    <svg className="sig-ink" viewBox={box} aria-hidden="true">
       <path d={d} fill="none" stroke="#1a3340" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
     </svg>
   )
@@ -74,7 +73,7 @@ function DemoMark() {
   const { t } = useT()
   return (
     <span className="demo-mark" aria-hidden="true">
-      {t('demoMark')}
+      <span>{t('demoMark')}</span>
     </span>
   )
 }
@@ -97,6 +96,43 @@ function AgreedQuote() {
   )
 }
 
+/** The two signature boxes of a signed contract: the customer's drawn signature and Lev Yam's. `frame`: what the paper draws around each. */
+export function SigBoxes({ frame }: { frame?: ReactNode }) {
+  const { t } = useT()
+  const { s, isDemo } = useLink()
+  if (!s.signed) return null
+  return (
+    <div className="sigs">
+      <div className="sig">
+        {frame}
+        <div className="small soft">{t('sigYou')}</div>
+        {s.sigStrokes.length > 0 ? (
+          <Drawn strokes={s.sigStrokes} />
+        ) : (
+          isDemo && <Scribble d="M20 60c30-40 40 30 70-10s30 40 60 0 50 30 110-20" stroke="#1a3340" />
+        )}
+        {isDemo && <DemoMark />}
+        <div className="sig-name">{s.signed.name}</div>
+      </div>
+      <div className="sig">
+        {frame}
+        <div className="small soft">{t('sigUs')}</div>
+        {isDemo && <Scribble d="M30 55c20-35 35-35 45 0s25 20 40-10 30 45 55 5 40 10 100-15" stroke="#1f6f93" />}
+        {isDemo && <DemoMark />}
+        <div className="sig-name">
+          {t('levyam')}
+          {isDemo && (
+            <>
+              {' '}
+              <span className="soft small">· {t('demoSig')}</span>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Signatures() {
   const { t, tn } = useT()
   const { s, q, isDemo } = useLink()
@@ -104,64 +140,11 @@ function Signatures() {
   return (
     <Fold k="signed" icon={IMG.signedTitle} title={t('signedTitle')} tools={isDemo && <span className="demo-tag">{t('demoMark')}</span>}>
       <p className="soft signed-at">
-        {tn('signedAt', {
-          d: <Num>{s.signed.d}</Num>,
-          t: <Num>{s.signed.t}</Num>,
-        })}
+        {tn('signedOn', { d: <Num>{s.signed.d}</Num>, t: <Num>{s.signed.t}</Num> })}. {t('signedKeep')}
       </p>
       <PdfButton what="contract" label={t('pdfSigned')} fileTitle={t('pdfFile', { n: 'C-' + q.number })} />
-      <div className="sigs">
-        <div className="sig">
-          <div className="small soft">{t('sigYou')}</div>
-          {s.sigStrokes.length > 0 ? (
-            <Drawn strokes={s.sigStrokes} />
-          ) : (
-            isDemo && <Scribble d="M20 60c30-40 40 30 70-10s30 40 60 0 50 30 110-20" stroke="#1a3340" />
-          )}
-          {isDemo && <DemoMark />}
-          <div className="sig-name">{s.signed.name}</div>
-        </div>
-        <div className="sig">
-          <div className="small soft">{t('sigUs')}</div>
-          {isDemo && <Scribble d="M30 55c20-35 35-35 45 0s25 20 40-10 30 45 55 5 40 10 100-15" stroke="#1f6f93" />}
-          {isDemo && <DemoMark />}
-          <div className="sig-name">
-            {t('levyam')}
-            {isDemo && (
-              <>
-                {' '}
-                <span className="soft small">· {t('demoSig')}</span>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
+      <SigBoxes />
     </Fold>
-  )
-}
-
-/** The agreed quote: printed after the contract as its appendix, or alone as the quote PDF; never shown on screen. */
-function PrintAppendix() {
-  const { t } = useT()
-  const { q } = useLink()
-  return (
-    <div className="print-only print-appendix">
-      <h2 className="t">{t('agreedQuote')}</h2>
-      {/* the screen heading drops it; the signed paper still says which version was agreed */}
-      <p className="soft small">
-        {t('quote')} <Num>{q.number}</Num> · {t('version')} <Num>{q.version}</Num>
-      </p>
-      {q.verticals.map((v) => (
-        <Vertical key={v.key} vertical={v} />
-      ))}
-      <PriceSummary />
-      <section className="sheet">
-        <h3>{t('terms')}</h3>
-        <p>{termsOf(q)}</p>
-        <h3>{t('cancel')}</h3>
-        <p>{q.cancel}</p>
-      </section>
-    </div>
   )
 }
 
@@ -242,19 +225,15 @@ export function ContractDoc() {
         })}
       </Fold>
       {isSigned ? (
-        <Fold k="appendix" title={t('agreedQuote')}>
+        <Fold k="appendix" icon={IMG.agreedQuote} title={t('agreedQuote')}>
           <AgreedQuote />
         </Fold>
       ) : (
-        <section className="sheet" id="sec-appendix">
-          <h2 className="t">
-            <img src={IMG.summary} alt="" />
-            {t('agreedQuote')}
-          </h2>
+        <section className="sheet">
+          <SectionTitle k="agreedQuote" />
           <AgreedQuote />
         </section>
       )}
-      <PrintAppendix />
       {!isSigned && <SignForm />}
     </>
   )

@@ -7,7 +7,7 @@ import { PenIcon, SectionTitle } from './icons'
 import { FACT_INPUT, factDisp, factRaw, hoursInOrder, useLink } from './store'
 import type { FactKey, Quote } from './types'
 
-const FACT_KEYS = Object.keys(FACT_INPUT) as FactKey[]
+export const FACT_KEYS = Object.keys(FACT_INPUT) as FactKey[]
 
 /** A detail's value on the page: dates, hours and counts sit in an LTR-isolated span. */
 function factNode(k: FactKey, a: string, b: string): ReactNode {
@@ -15,7 +15,7 @@ function factNode(k: FactKey, a: string, b: string): ReactNode {
   return FACT_INPUT[k] === 'text' ? text : <Num>{text}</Num>
 }
 
-const factVal = (q: Quote, k: FactKey): ReactNode => factNode(k, factRaw(q, k), q.hoursTo)
+export const factVal = (q: Quote, k: FactKey): ReactNode => factNode(k, factRaw(q, k), q.hoursTo)
 
 function FactForm({ k }: { k: FactKey }) {
   const { t } = useT()

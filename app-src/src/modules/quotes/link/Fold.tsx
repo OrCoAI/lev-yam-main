@@ -1,7 +1,7 @@
 // A section of the page that folds once the contract is signed. Before the signing every section
 // is open, as it always was; after it every section, the signatures included, folds to its heading.
-// An `early` section (the conversation) folds from the contract step, before the signing. Printing
-// unfolds everything (link.css), so the PDF always carries the whole contract.
+// An `early` section (the conversation) folds from the contract step, before the signing. A PDF
+// is not this view (PrintDoc), so a fold never hides anything from it.
 import type { ReactNode } from 'react'
 import { ChevIcon } from './icons'
 import { useLink } from './store'
@@ -34,7 +34,7 @@ export function Fold({
   )
   if (!isSigned && !early) {
     return (
-      <section className="sheet" id={`sec-${k}`}>
+      <section className="sheet">
         <div className="sheet-h">
           <h2 className="t">{head}</h2>
           {tools}
@@ -45,7 +45,7 @@ export function Fold({
   }
   const open = s.unfolded.includes(k)
   return (
-    <section className={open ? 'sheet fold on' : 'sheet fold'} id={`sec-${k}`}>
+    <section className={open ? 'sheet fold on' : 'sheet fold'}>
       <div className="fold-top">
         <h2 className="t fold-t">
           <button className="fold-h" type="button" aria-expanded={open} aria-controls={`sb-${k}`} onClick={() => act.toggleSection(k)}>

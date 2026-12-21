@@ -1,15 +1,15 @@
 // Printing the link page to a PDF without the link's key in it.
 //
 // On a real link the URL fragment is the link's key, and browsers write the page URL into the PDF's
-// margin, so a forwarded PDF would forward the quote. The print styles blank the margin boxes, but
-// only Chromium honours that; so for the length of any print — the page's PDF buttons, Ctrl/Cmd+P or
+// margin, so a forwarded PDF would forward the quote. The print styles fill every margin box
+// themselves, but only Chromium honours that; so for the length of any print — the page's PDF buttons, Ctrl/Cmd+P or
 // the browser's menu — the fragment leaves the address and comes back afterwards.
 
 import { translate } from './i18n'
 import type { Lang } from './types'
 
-/** What a print puts in the PDF: the whole contract, only the agreed quote, or the open quote as it stands (offer). */
-export type PrintWhat = 'contract' | 'quote' | 'offer'
+/** What a print puts in the PDF: the contract with its quote after it, or the quote alone (PrintDoc). */
+export type PrintWhat = 'contract' | 'quote'
 
 /** The restore of the print in progress, if any: a new print ends the previous one before starting. */
 let pendingRestore: (() => void) | null = null
@@ -55,7 +55,7 @@ export function guardPrints(): () => void {
  *   address are put back on afterprint, on the print media query turning off, or on the first sign the
  *   page is in front again (a tap, a key, focus, the tab becoming visible). The print mode stays until the
  *   next tap or key (it only acts inside @media print), so a sheet that lays the pages out again after
- *   an early afterprint still prints the same thing, and Ctrl/Cmd+P afterwards prints the whole contract.
+ *   an early afterprint still prints the same thing; a Ctrl/Cmd+P after that prints what the customer is looking at.
  * - If no beforeprint came within a second while the page is still in front, the print did not happen:
  *   the caller is told. A beforeprint that still comes later puts the print state back and clears the message.
  */

@@ -22,7 +22,7 @@ export function QuoteDoc() {
         <Vertical key={v.key} vertical={v} />
       ))}
       <PriceSummary />
-      <PdfButton what="offer" label={t('pdfOffer')} fileTitle={t('pdfQuoteFile', { n: q.number, v: q.version })} />
+      <PdfButton what="quote" label={t('pdfOffer')} fileTitle={t('pdfQuoteFile', { n: q.number, v: q.version })} />
       <div id="extra">
         <Extra />
       </div>
