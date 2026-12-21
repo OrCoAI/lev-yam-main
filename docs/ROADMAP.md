@@ -206,12 +206,12 @@ time every week, and no empty week.*
       nothing expiring*. **One PR, planned 2026-12-20:** the run sheet
       [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md) (branch `step1-hygiene`, merge by 12-30;
       [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md),
-      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md))
-  - [ ] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
+      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the credentials session (owner, by 12-31). Follow-ups (ordinary, no block): the run sheet's close-out**
+  - [x] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
         2026-12-10), then re-run the staging grant audit (last run 2026-11-25) and re-test the users admin functions
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
-  - [ ] The 18 `revoke … from public` lines with RLS-matrix assertions — staging, then prod
-  - [ ] `@simplewebauthn/server` `^10` → current; passkey sign-up and login re-tested on staging, then prod (Tier A)
+  - [x] The 18 `revoke … from public` lines with RLS-matrix assertions — staging, then prod
+  - [x] `@simplewebauthn/server` `^10` → current; passkey sign-up and login re-tested on staging, then prod (Tier A)
   - [ ] **The credentials session** *(by 2026-12-31)*: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
         on 01-04, a Monday run day); regenerate `CLAUDE_CODE_OAUTH_TOKEN`; rotate `GOOGLE_SA_KEY`, `META_ACCESS_TOKEN`,
         `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` (set 2026-07-28; the staging deploy's) and the Supabase CLI
@@ -222,7 +222,7 @@ time every week, and no empty week.*
         step 4's Gate 1 needs them on 01-09; **read Arize's retention and data-processing terms and decide keep or
         drop** (ADR 0074, on its draft branch — it is rebased onto this roadmap, since ADR 0045's list is closed; the
         owner, 2026-12-10: tracing stays on until this session)
-  - [ ] **Dynatrace out** (ADR 0079) — the tag is **not** in `js/vendor-tags.js`: it is an inline script in the `<head>`
+  - [x] **Dynatrace out** (ADR 0079) — the tag is **not** in `js/vendor-tags.js`: it is an inline script in the `<head>`
         of every public page, about two dozen tracked files (`index.html`, `business/`, the `happening/` shells and
         templates, the story templates, both hubs and every committed story page — in story pages it sits outside the
         stamped chrome, so the templates and each page are edited). With it go the bizevent calls in six scripts
@@ -238,12 +238,12 @@ time every week, and no empty week.*
         skill, and the weekly review's Alerts line and its "cost per merged PR: n/a until H9.5-E"; sweep the notes that
         still call the home deferred (`agent-report.yml`'s rotation comment, `master-execution-plan.md`,
         `marketing-analytics-wiring.md`)
-  - [ ] **Bluebox, the only alert source left — removed** ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)):
+  - [x] **Bluebox, the only alert source left — removed** ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)):
         no weekly review could read it, and spans were confirmed once, on 2026-08-12, never since (#62, #208). The
         owner took it out until the 2027-04-01 review: `otel.ts` and every `traced()` wrapper go, the OTEL secrets
         are unset on both tiers, the `bluebox-*` and `production-query` skills go, and the weekly review says plainly
         that nothing watches the platform. **Built 2026-12-20 in [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md)**
-  - [ ] **Instruction-file hygiene** (Tier A; it touches `.github/workflows/`, so staging verification applies; was due
+  - [x] **Instruction-file hygiene** (Tier A; it touches `.github/workflows/`, so staging verification applies; was due
         before the 2026-11-01 monthly run): (a) the close-out ritual in CLAUDE.md also says "update
         `docs/modules/<module>.md`"; (b) `quarterly-review/evidence-pack.md` names ADR 0045 as a live deferral — point
         it at ADR 0079; (c) `monthly-triage.yml` and `quarterly-prep.yml` still assert present state (ADR 0062) —
@@ -256,29 +256,29 @@ time every week, and no empty week.*
         step that links a plan as "in progress" (step 3 links one) and offers a lane item only once the block has none
         left, so a quotes PR never reaches the board; (i) ARCHITECTURE says "CI has exactly two secrets" (ten exist)
         and `supabase/README.md` that self-signup is open on prod
-  - [ ] **The POS menu exemption written into CLAUDE.md** (Tier A, the leash): the "No prices anywhere in the repo"
+  - [x] **The POS menu exemption written into CLAUDE.md** (Tier A, the leash): the "No prices anywhere in the repo"
         line names what [ADR 0088](decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md) decided —
         the rule covers the venue's offer; the POS menu prices in its schema seed are exempt
-  - [ ] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
+  - [x] **Edge functions in CI** (Tier A) — `deno check` over `supabase/functions/` in `ci.yml`; a rate limit on
         passkey `login/options` (a pre-auth amplification vector)
-  - [ ] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;
+  - [x] **Observability docs carve-outs** (docs-only) — H9.5-F query-hygiene rules; H9.5-A's deployment-marker note;
         re-checked against ADR 0079 first, since the Dynatrace home they served is retired
-  - [ ] **Skill evals** — the first real run of every `.claude/skills/*/EVALS.md`; `verify` and `production-query` get
+  - [x] **Skill evals** — the first real run of every `.claude/skills/*/EVALS.md`; `verify` and `production-query` get
         their three cases
-  - [ ] **Two workflow rules** (Tier A): the video refresh keeps one rolling PR (ADR 0080) — **first**, since until it
+  - [x] **Two workflow rules** (Tier A): the video refresh keeps one rolling PR (ADR 0080) — **first**, since until it
         lands every Monday opens another refresh PR (12-14, 12-21, 12-28, 01-04); GitHub-Actions bumps auto-merge after
         seven days, majors wait (ADR 0085, with CLAUDE.md's dependabot paragraph) — after step 0's auto-merge fix
-  - [ ] Take `gh` away from the report agents, with the report's other gate follow-ups
+  - [x] Take `gh` away from the report agents, with the report's other gate follow-ups
         ([plans/marketing-weekly-report.md](plans/marketing-weekly-report.md), "Follow-ups found by the gate": a test
         for `reason()`, `follows_and_unfollows`, the refresh workflow's `id-token: write` and the wrong claim in its
         header)
-  - [ ] **Loose ends placed** (docs-only): `docs/ideas.md` annotated (the context graph's trigger is met at 81 ADRs —
+  - [x] **Loose ends placed** (docs-only): `docs/ideas.md` annotated (the context graph's trigger is met at 81 ADRs —
         the January monthly batch; the AI pre-review line was answered by ADRs 0080 and 0085; the December-season line
         has expired); the weekly review's noise logged where it is fixed (dependabot PRs counted as drift, the boundary
         day counted twice, `claude.yml` starting on a bot PR whose body says "@claude"); the two events follow-ups
         (`friendlyError`'s raw text; `events.tasks` readable with `events.view` alone) moved into
         [modules/events.md](modules/events.md); the `users-hardening` verdict dated
-  - [ ] **To watch: the Sunday report of 2026-12-20** carries none of the four flags the owner paused (the cadence,
+  - [x] **To watch: the Sunday report of 2026-12-20** carries none of the four flags the owner paused (the cadence,
         per-channel overdue, stale idea cards, "drafted, never marked posted") — step 0's last done-when condition,
         moved here when step 0 closed on 2026-12-17 (ADR 0089). If the report still flags one, this line becomes the
         fix to #235's `paused` switch

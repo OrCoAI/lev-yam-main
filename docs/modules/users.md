@@ -10,14 +10,15 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 - Lint warnings (oxlint, ratcheted at 24 total on 2026-09-09): `react(set-state-in-effect)` ×3 in UsersAdmin.tsx — see `npm run lint`
 
-- **`admin-user-ops` / `admin-invite` on staging — verify.** The bug filed 2026-07-30 said their `ALLOWED_ORIGINS`
-  missed `https://staging.levyam.com`. The fix is in code since 2026-08-12 (ff9578b; today
-  `supabase/functions/_shared/http.ts:18`) but was never confirmed on the staging site. Re-test invite / delete /
-  deactivate / password / confirm-email there after the staging database password reset (roadmap Phase 2b, step 1),
-  then move this to Done. The step-1 PR ([hygiene-2026-12.md](../plans/hygiene-2026-12.md)) redeploys both functions
-  (tracing removed, ADR 0093; `requireUser` closes over the admin client), so the same re-test signs off both.
-
 ## Done (cont.)
+
+- **2026-12-21** — **`admin-user-ops` / `admin-invite` verified on staging** (filed 2026-07-30: `ALLOWED_ORIGINS`
+  missed `https://staging.levyam.com`; fixed in code 2026-08-12, ff9578b, never confirmed there). Re-tested after the
+  step-1 redeploy ([hygiene-2026-12.md](../plans/hygiene-2026-12.md), #246), from the staging site with the seed
+  accounts: the owner's deactivate, reactivate, set password and confirm email → 200; delete / deactivate self →
+  `self_forbidden`; staff's invite, deactivate, delete and send reset → 403; invite of an existing address →
+  `invite_failed`. No mail was sent, so a real invite, a real reset and a real delete were not run on staging (the
+  same code ran them locally).
 
 - **2026-08-05** — **PROD privilege escalation: any signed-up user could make themselves
   owner.** `core.admin_assign_role()` is `SECURITY DEFINER` with no internal permission
