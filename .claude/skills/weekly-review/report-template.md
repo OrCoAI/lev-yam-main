@@ -20,24 +20,24 @@ Ticked this week: … · Still open in the block: …
 - `docs/plans/….md` — since …
 
 ## Drift check
-N of M PRs off-roadmap: … (target 0)
+N of M off-roadmap: … (target 0)
 
 ## Marketing
 Traffic, channels, content freshness and outcome checks due: [the Marketing report issues](https://github.com/OrCoAI/lev-yam-main/issues?q=label%3Amarketing-report) (ADR 0073)
 
-- Dynatrace bizevents: n/a — observability home deferred (ADR 0045)
-
 ## Alerts & problems
-- Davis problems (home env): opened … / closed … / open now … — links
-- Bluebox Routine (edge functions): … — link to the Routine run
-- Unseen > 7 days? yes/no
+None watched: the platform has no telemetry until the 2027-04-01 review (ADR 0093). A failing
+Edge Function shows only in Supabase's own function logs.
 
 ## Harness health
 | Tier | PRs merged | Median time-to-merge | Rework rate |
 |---|---|---|---|
-Gate-2 queue: N open PRs awaiting the owner (oldest: …) · Cost per merged PR: n/a until H9.5-E
+Gate-2 queue: N open PRs awaiting the owner (oldest: …)
+
+<!-- First week of a quarter only (SKILL.md step 9): -->
+Quarterly check: `@simplewebauthn/server` (Deno, not watched by dependabot) — latest release …, the pin …
 
 ## Open decisions (Gate 1)
 - …
 
-*Sources: gh CLI, git log, docs/ROADMAP.md, docs/plans/, dtctl (context …), bluebox ask.*
+*Sources: .reports/github/ (the dump step), git log, docs/ROADMAP.md, docs/plans/.*

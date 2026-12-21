@@ -1,25 +1,28 @@
 ---
 name: verify
-description: "Drive the pending diff's affected flow end-to-end on localhost — the gate's step 3. Serves the right surface, screenshots/clicks through it via headless Chrome, and (for supabase/ diffs) runs the RLS matrix."
+description: "Drive the pending diff's affected flow end-to-end on localhost — the gate's step 3. Serves the right surface, screenshots/clicks through it via headless Chrome, and (for supabase/ diffs) runs the RLS matrix. Triggers: \"/verify\", \"verify the diff\", \"gate step 3\". Local only — never staging or prod."
+metadata:
+  version: '0.2.0'
 ---
 
 # /verify
 
 Backs the pre-commit gate's step 3 in `CLAUDE.md` ("drive the affected flow end-to-end in
 the real app, not just typecheck/build"). Formalizes what used to be a fresh Playwright/CDP
-script hand-rolled every session (see the many `verify*.mjs` entries in
-`.claude/settings.json`'s permission history — this replaces that pattern).
+script hand-rolled every session — this replaces that pattern.
 
 Skip entirely for diffs with no runtime surface (docs-only), per CLAUDE.md's diff-class
 scaling.
 
 ## 1. Serve the affected surface
 
-- **Static** (marketing `index.html`, `/stories/`, `pos.html`, `survey-june.html`):
-  `python3 -m http.server 8080` from the repo root.
+- **Static** (marketing `index.html`, `/business/`, `/stories/`, `/happening/` hubs, `survey-june.html`):
+  `python3 -m http.server 8080` from the repo root. A `/happening/` item page exists only when
+  built: `node scripts/gen-happening.mjs --fixture --out <dir>` renders the CI fixture.
 - **Platform** (`/app`): needs **Node 22**
-  (`/opt/homebrew/opt/node@22/bin/node` — the repo's default `node` is 20.11.1 and Vite 8
-  requires 22) and the **local Supabase stack** running first: `supabase start && supabase
+  (`/opt/homebrew/opt/node@22/bin/node` if `node --version` says otherwise; Vite 8 requires 22)
+  and the **local Supabase stack** running first: `node supabase/tests/build-baseline.mjs --write`
+  (a reset applies the committed baseline, not `schema/*.sql`), then `supabase start && supabase
   db reset`. Then `cd app-src && npm run dev` → `localhost:5173/app`. Seed logins are in
   `supabase/seed.sql`.
   - Append `?preview` to skip login entirely — it renders whatever `permissionsFixture` in
@@ -64,9 +67,11 @@ node scripts/verify/screenshot.mjs <url> <outPrefix> \
 ## 3. RLS matrix — `supabase/` diffs only
 
 Run `supabase/tests/rls_matrix.sql` to a green `RLS MATRIX: ALL ASSERTIONS PASSED`. It's
-transaction-wrapped and rolls itself back, but still run it against the **local** stack (or
-staging), never prod directly — extend it first with assertions for whatever the diff added
-or changed.
+transaction-wrapped and rolls itself back, but runs against the **local** stack only —
+extend it first with assertions for whatever the diff added or changed, regenerate the baseline
+and reset (§1), then `psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" -1 -f
+supabase/tests/rls_matrix.sql`. Staging gets the matrix only as part of a staging sign-off the
+owner runs (CLAUDE.md "Staging verification"); never prod.
 
 ## Gotchas
 

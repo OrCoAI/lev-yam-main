@@ -35,7 +35,8 @@ open an issue, or run a command.
   paste).
 - `.reports/analytics.json` — GA4 + Search Console; shape, local run and the `error` rule in
   `marketing-report/queries.md` §1.
-- The last four marketing reports, and the weekly reports' drift lines.
+- The last four marketing reports, and the weekly reports' drift lines: `.reports/github/issues-marketing-report.json`
+  and `issues-weekly-review.json` (bodies and comments; written before the agent runs, `agent-report.yml`).
 
 ## Procedure
 

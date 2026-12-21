@@ -1,10 +1,9 @@
 # 0093 — Bluebox tracing is removed until the 2027-04-01 review; the platform runs without telemetry until then
 
 - **Date:** 2026-12-20
-- **Status:** accepted — amends [0079](0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)
+- **Status:** accepted; deferred — 2027-04-01 review (whether telemetry returns, and on which vendor) — amends [0079](0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)
   ("Bluebox tracing on the Edge Functions stays"), suspends [0013](0013-platform-telemetry-separate-envs-allow-list-additive.md)
-  (its allow-list rule comes back with any telemetry) and [0030](0030-bluebox-env-write-access.md); a deferral to
-  the next full quarterly review, 2027-04-01
+  (its allow-list rule comes back with any telemetry) and [0030](0030-bluebox-env-write-access.md)
 - **Decided by:** owner (2026-12-20, by closed questions, in the session that planned step 1)
 - **Source:** [plans/hygiene-2026-12.md](../plans/hygiene-2026-12.md); the roadmap line "Bluebox, the only alert
   source left" (Phase 2b, step 1)

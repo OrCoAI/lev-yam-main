@@ -23,7 +23,7 @@ end on different days (GA4 lags 1, GSC lags 3); quote both ranges.
 conversion_pct}`), `devices[]`, `countries[]`, `visitors[]` (each `{device|country|visitor, sessions}`),
 `arabic_url_landings` and `channels_from_site.{ig,fb,gbp,wa}` (`{sessions, whatsapp_click}`). A `0` there
 means no visit carried that channel's source, not that the channel sent nobody: until the owned links
-carry UTM (mandate item 7), a Google Business button lands as `google / organic`. Never conclude from it.
+carry UTM (the owned-links UTM work), a Google Business button lands as `google / organic`. Never conclude from it.
 `arabic_url_landings` counts Arabic URLs only: the homepage swaps language client-side, so its Arabic
 visits are not separable. Say so beside the number.
 
@@ -126,7 +126,7 @@ ADR 0019: skip it. Flag any check more than a month overdue.
 
 ## 5. The previous report — followers
 
-```
-gh issue list --state all --label marketing-report --limit 2 --json number,title
-gh issue view <n> --json body
-```
+Read `.reports/github/issues-marketing-report.json` (written before the agent by
+`agent-report.yml`'s dump step; the agent has no `gh`): the newest issue other than this
+week's, its `body` — and its `comments`, since a rerun with the same title lands as a comment
+on the existing issue. In a local session the same file is made by that step's command.

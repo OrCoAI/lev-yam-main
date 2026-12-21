@@ -52,7 +52,11 @@ file storage, and the only place privileged code runs.
   file backup lives in the separate **private** repo `OrCoAI/lev-yam-quotes`).
 - **Privilege separation.** The service-role key exists only inside Supabase Edge
   Functions (e.g. `passkey-verify`) — never in the repo, never in the browser, never in
-  `.env` files. CI has exactly two secrets (Supabase URL + anon key), both safe to leak.
+  `.env` files. CI's secrets are named in the workflows and each read only by
+  the job that needs it: the Supabase URL + anon key (safe to leak), the deploy tokens
+  (`SUPABASE_ACCESS_TOKEN` for the grant audit, `CLOUDFLARE_*` for staging), the report jobs'
+  `CLAUDE_CODE_OAUTH_TOKEN`, the snapshot job's `GOOGLE_SA_KEY` / `META_ACCESS_TOKEN` / `GBP_CLIENT_ID` /
+  `GBP_CLIENT_SECRET` / `GBP_REFRESH_TOKEN` (CLAUDE.md "Automations"), and `VIDEO_GUIDELINES_PAT`. None is a service-role key.
 - **Sensitive artifacts get the strictest storage.** Signed contracts (legal documents)
   and the owner's signature go to private Storage buckets / permission-gated settings
   rows readable only via `quotes.settings`-class permissions. Money visibility follows
@@ -196,38 +200,27 @@ flexible"* — maps to specific structural choices:
 
 ## 6b. Observability
 
-*Added 2026-08-12 with roadmap H8, which gave the platform its first telemetry of its own.*
+*Added 2026-08-12 with roadmap H8; rewritten 2026-12-20 when the platform's telemetry was removed
+([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)).*
 
-**Two environments, deliberately separate, both the owner's.** Dynatrace RUM + business events
-cover the **public marketing site** *(the environment that held them was deactivated — found
-2026-09-09; the home is **retired**, ADR 0079: the dead tag is removed and the events worth keeping
-move to GA4 in the hygiene block — until then this line is dead on production)* (`index.html`, `js/wa-track.js`, `/stories/`). The **Bluebox**
-environment holds **platform edge-function traces**. They are not merged; the Meta/GA4/Dynatrace
-split described in `CLAUDE.md` is untouched by platform telemetry.
+**The public site is measured by GA4 alone** (with Meta's `Contact` on the WhatsApp click): one
+sender, `js/wa-track.js`, and the events of [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md).
+The Dynatrace RUM tag and its business events are gone (ADR 0079).
 
-**What is instrumented:** the five Supabase Edge Functions (`admin-invite`, `admin-user-ops`,
-`passkey-verify`, `rebuild-site`, `translate`) — the only server-side code the platform owns. `app-src/` is deliberately **not** instrumented (it is a browser app; RUM already
-covers it, and an ingest token must never reach a `VITE_*` variable). Postgres is a managed
-service, not ours to instrument.
+**The platform has no telemetry until the 2027-04-01 review.** The five Edge Functions
+(`admin-invite`, `admin-user-ops`, `passkey-verify`, `rebuild-site`, `translate`) exported traces to
+Bluebox from 2026-08-12 until step 1 of the Dec–Feb mandate removed the wrapper and its secrets. A
+failing function is seen in Supabase's own function logs and by the person it fails for; the deploy
+smoke checks and the grant audit are the remaining automated eyes. `app-src/` was never instrumented
+and an ingest token must never reach a `VITE_*` variable.
 
-**The rule telemetry lives under — invariant 3 applies to spans, not just the repo.** A span
-carries an **allow-list** of attributes, never a deny-list: action, step, permission key, outcome,
-error *class* and a charset-restricted error *code*, duration, HTTP method/status. Never an email,
-password, token, WebAuthn credential, or **any error message text** — an invite failure message
-embeds the invitee's address. This is enforced by the wrapper (`supabase/functions/_shared/otel.ts`),
-not by call-site discipline: `report()` accepts a fixed type and `sanitize()` gates every value,
-including the span name. Adding a field is a decision, not a convenience.
-
-**Telemetry is additive and never load-bearing** (the general rule is §6, *Side systems*). With no `OTEL_*` secrets the SDK is never even
-imported and the functions behave exactly as before (invariant 7). A broken exporter degrades to
-"no telemetry", never to a failed request — but never *silently*: initialization and emit failures
-log once to Supabase's own function logs, because "no spans" and "no traffic" are otherwise
-indistinguishable.
-
-**Reading it:** `levyam.action` is what was *attempted*, recorded before authentication — any alert
-on it must also filter `levyam.outcome`. Requests rejected before the wrapper (bad `Origin`, wrong
-method) are not traced at all. Details and the operational runbook: `supabase/README.md`; design
-and decisions: [plans/bluebox-observability.md](plans/bluebox-observability.md).
+**When telemetry returns, its rules return with it** ([ADR 0013](decisions/0013-platform-telemetry-separate-envs-allow-list-additive.md)):
+invariant 3 applies to spans — an **allow-list** of attributes (action, step, permission key,
+outcome, error class and a charset-restricted code, duration, HTTP method/status), never an email,
+password, token, WebAuthn credential or any error message text, enforced in one wrapper rather than
+by call-site discipline; and telemetry is **additive, never load-bearing** (§6, *Side systems*):
+with no secrets the functions behave exactly as without it. The removed design is in git history
+and [plans/bluebox-observability.md](plans/bluebox-observability.md).
 
 ## 6c. Delivery rails
 

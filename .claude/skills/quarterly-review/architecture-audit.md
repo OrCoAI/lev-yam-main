@@ -8,8 +8,9 @@ itself decides nothing.
 1. RLS on every table; UI never the only gate — new tables this quarter with policies?
    `rls_matrix.sql` extended for each? Grant audit (`audit-grants.mjs`) green on both tiers?
 2. Anon keys only in browser/repo; service-role only in Edge Functions — any leak candidates?
-3. No PII/secrets/signatures in the public repo — grep pass on the quarter's diffs; span
-   allow-list (§6b) still enforced by `otel.ts`? OpenPipeline masking in place (H9.5-C)?
+3. No PII/secrets/signatures in the public repo — grep pass on the quarter's diffs;
+   no PII in a GA4 parameter? If platform telemetry is on (its newest ADR's Status line), its span
+   allow-list, §6b.
 4. Business invariants in Postgres — any rule that lives only in the client?
 5. HE + AR everywhere, RTL correct — strings added without the twin? story pages twins?
 6. Visibility flag on public content tables — new content tables this quarter?
@@ -27,8 +28,8 @@ itself decides nothing.
   rework, queue depth) → propose tier promotions/demotions and whether the deferred AI
   pre-review (ADR 0034) is now warranted. Skill evals (`.claude/skills/*/EVALS.md`) run this
   quarter — any drift?
-- **Observability generation**: summarize the monthly `obs-best-practices` audits; count
-  switchover thresholds (count-based → rate-based SLOs); deprecations with dates.
+- **Observability**: its state is read from its newest ADR's **Status** line (a deferral to this review lands in item 8's grep); when the deferral is due, this review decides whether it
+  returns and on which vendor (ADR 0093).
 - **Delivery rails** (§6c): branch protection still as documented; required checks `build`
   + `tier` still enforced; permissions file (`.claude/settings.json`) diff since last quarter
   reviewed by the owner.

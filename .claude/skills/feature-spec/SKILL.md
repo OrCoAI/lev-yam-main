@@ -28,7 +28,7 @@ Run `product-context` (VISION, invariants, current roadmap block, FACTS rules, n
 `session-start` opened this session, steps 1, 2, 4 and the five newest ADRs are done; still run
 step 3 for the block the initiative belongs to, the topic-matched ADRs of step 5, and step 6 —
 the touched module's log in full. If the initiative is not in the current roadmap block (the
-roadmap's **Blocks** rule), stop and say which block it belongs to; the roadmap decides order,
+roadmap's **Blocks** rule), stop and say which block it belongs to, or that none holds it (ADR 0086); the roadmap decides order,
 the request does not — the item is added or flagged there first (step 4; CLAUDE.md kickoff
 step 2), never specced around it; whole-quarter priorities are set at the quarterly review
 (`quarterly-review` agenda step 5; the cadence is ADR 0021).
@@ -39,7 +39,7 @@ Ask until both sides are 100% aligned; no artifacts before that:
 - **Outcome**: what number moves, for whom, by when it is checked (2–4 weeks after ship)?
 - **Scope**: the thinnest end-to-end slice that proves the outcome.
 - **Explicitly out of scope**: what a reasonable reader might assume is included.
-- **Circle + phase**: Operate / Create / Join; roadmap phase; why now.
+- **Circle + block**: Operate / Create / Join; the roadmap block or lane (or none, ADR 0086); why now.
 - **Data**: new schema? new permissions? touches the events/finance spine?
 - **Surface**: which modules / public pages; bilingual HE+AR; phone-first.
 - **Rollback**: how the change is undone if the outcome check fails.
@@ -51,8 +51,7 @@ Any answer that changes a standing rule becomes an ADR the same day (`docs/decis
 
 `docs/plans/<module>-<initiative>.md` from [plan-template.md](plan-template.md). Link it from
 `docs/ROADMAP.md` under the right block. The **Outcome metric** section is mandatory
-(work order G5): the number, its source (GA4 / Dynatrace bizevent / a DB count / a module
-report), the baseline today, the check date, and who decides "validated / not".
+(work order G5): the number, its source (GA4 / a DB count / a module report), the baseline today, the check date, and who decides "validated / not".
 
 ## 4. The three checks (write the verdicts into the plan)
 

@@ -27,13 +27,16 @@ id. Steps 5 and 9 need clean sources.
 
 1. **All four groups move to GA4** (the owner picked every option offered):
    - `language_switch` — `from`, `to`, `page_slug` (homepage and `/business/`).
-   - `planner_step` — `planner` (`home` | `business`), `from`, `to`, `via`, `page_slug`: one name for both planners,
-     which until now used `planner_step` and `planner.step`. `planner_select` carries `/business/`'s selections
-     (`group`, `value`, `selected`).
+   - `planner_step` — `planner` (`home` | `business`), `from`, `to`, `via`, `page_slug`, and the homepage's `path`:
+     one name for both planners, which until now used `planner_step` and `planner.step`. `planner_select` carries
+     `/business/`'s selections (`group`, `option`, `selected`) — `option`, not Dynatrace's `value`, which GA4 reads
+     as a monetary amount.
    - `contact_intent` — `intent`, `page_slug`; `service_interest` — `service`, `cta`, `page_slug`.
    - `faq_open` — the question's key, not its text; `cta_click` — `cta`, `target`; `pillar_toggle` — `pillar`,
-     `action`.
-   Every one goes through `js/wa-track.js` (`LevYamTrack`), the one sender, with `lang` and `page_slug` as today.
+     `action`, `via` (`head` | `more` a click, `nav` | `hash` an open the page made — added at the gate, so a
+     forced open is never counted as a reader's toggle).
+   Every one goes through `js/wa-track.js` (`LevYamTrack`), the one sender, with `lang` and `page_slug` as today;
+   the homepage's `app.js` events keep a plain-`gtag` fallback for when `wa-track.js` failed to load.
 2. **`levyam.whatsapp.click` on `/business/` is not carried over:** the same click already sends `whatsapp_click`,
    and the planner's state at that moment is recorded by `planner_step` / `planner_select`.
 3. **`whatsapp_click`'s `source` parameter becomes `cta`** (`page_slug`, `cta`, `lang`). The value stays the CTA id;

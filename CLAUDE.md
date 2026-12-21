@@ -37,16 +37,19 @@ block** — the roadmap's **Blocks** rule defines it and says where its mandate 
   `TRANSLATIONS` in `js/business.js`); every copy change
   updates **both** languages and the `data-i18n` keys. Fonts are self-hosted woff2 subsets in
   `fonts/` — no font CDN calls.
-- **Analytics — three vendors, deliberately unequal scopes.** A WhatsApp CTA click fans out through
-  `js/wa-track.js` (`LevYamTrack.whatsappClick`) to Dynatrace `levyam.whatsapp_cta`, Meta Pixel
-  `Contact`, and GA4 `whatsapp_click` (with `page_slug` from `<body data-page-slug>`). Everything
-  else (service interest, contact intent, FAQ opens, language switch, `/business/`'s planner) is
-  homepage and `/business/` only and goes to **Dynatrace alone**. GA4 is `G-VWL45MKK76`, Enhanced
-  Measurement ON; `whatsapp_click` and `share_click` (a share of a `/happening/` landing page,
-  `LevYamTrack.shareClick` → Dynatrace `levyam.share` + GA4, no Meta — [ADR 0057](docs/decisions/0057-ga4-carries-share-click-for-happening-landing-pages.md))
-  are the two hand-written GA4 events — adding another is a deliberate decision, not a default
-  ([ADR 0006](docs/decisions/0006-ga4-carries-whatsapp-click-tier-separation-console-side.md)). **Staging is excluded from GA
-  console-side** (hostname filter), never by a hostname guard in the snippet (same ADR).
+- **Analytics — two vendors, deliberately unequal scopes; one sender, `js/wa-track.js`** (the homepage's `app.js`
+  events keep a plain-`gtag` fallback for when it fails to load). A WhatsApp
+  CTA click goes to Meta Pixel `Contact` and GA4 `whatsapp_click` (`page_slug` from
+  `<body data-page-slug>`, `cta` from the element's `data-bizevent-source`) — the one key event.
+  Everything else goes to **GA4 alone**, through `LevYamTrack.event`: `share_click` (a share of a
+  `/happening/` landing page, [ADR 0057](docs/decisions/0057-ga4-carries-share-click-for-happening-landing-pages.md)),
+  and the language switch, both planners, contact intent, service interest, FAQ opens and
+  `/business/`'s CTA and pillar clicks — the list and its parameters are
+  [ADR 0092](docs/decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md).
+  GA4 is `G-VWL45MKK76`, Enhanced Measurement ON; adding an event is a deliberate decision, not a
+  default ([ADR 0006](docs/decisions/0006-ga4-carries-whatsapp-click-tier-separation-console-side.md)). **Staging is excluded from GA
+  console-side** (hostname filter), never by a hostname guard in the snippet (same ADR). No
+  Dynatrace anywhere ([ADR 0079](docs/decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)).
 - **One chrome on every public page** — header, phone menu, footer, floating WhatsApp button.
   Behaviour in `js/chrome.js`; CSS in `css/styles.css` **and** its scoped copy
   `css/business-chrome.css` — a chrome change edits both ([ADR 0076](docs/decisions/0076-one-shared-site-chrome-business-page-events-map-key-and-retired-subdomains.md)).
@@ -59,7 +62,9 @@ Answer-first content pages, one per query cluster — plan: [docs/plans/content-
   [ADR 0007](docs/decisions/0007-story-page-ships-only-with-arabic-twin.md)). Copy `stories/_template.html` /
   `_template.ar.html`; underscore-prefixed files are never served.
 - **`FACTS.md` (served as `/facts.txt`) is the only fact source.** Anything else → `[חסר: ...]` /
-  `[مفقود: ...]`. **No prices anywhere in the repo** — inquiry by WhatsApp only.
+  `[مفقود: ...]`. **No prices of the venue's offer anywhere in the repo** (events, rentals, packages,
+  quotes, contracts) — inquiry by WhatsApp only. The POS menu prices in its schema seed and the
+  fixtures that mirror them are exempt ([ADR 0088](docs/decisions/0088-pos-menu-prices-are-exempt-from-the-no-prices-rule.md)).
 - **Story pages load `js/stories.js`, never `js/app.js`** (one URL per language vs. client-side swap;
   `app.js` would overwrite their SEO metadata). Asset paths are root-absolute.
 - **`sitemap.xml`, both hubs and every page's chrome are generated:** `node scripts/gen-stories-index.mjs`
@@ -161,9 +166,11 @@ gates. Dev: `cd video && npm ci && npm run dev` (Studio); `npm run lint` before 
   the whole baseline, pre-cut-over POS layers included
   ([ADR 0061](docs/decisions/0061-staging-schema-applied-by-hand-never-db-push.md)). Full workflow:
   [supabase/README.md](supabase/README.md).
-- **Platform telemetry** (edge functions → Bluebox; marketing → Dynatrace): span attributes are an
-  allow-list, never PII or error text; telemetry is additive, never load-bearing
-  ([ADR 0013](docs/decisions/0013-platform-telemetry-separate-envs-allow-list-additive.md), ARCHITECTURE §6b).
+- **Platform telemetry: none until the 2027-04-01 review** — Bluebox was removed with its code and
+  secrets ([ADR 0093](docs/decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md));
+  a failing Edge Function shows in Supabase's own function logs. The public site is measured by GA4
+  alone. When telemetry returns, ADR 0013's rules return with it: attributes are an allow-list, never
+  PII or error text; additive, never load-bearing.
 
 ## Decisions
 
@@ -182,15 +189,17 @@ inline whatever its tier), and kickoff alignment follows initiative-vs-bugfix, n
 
 | Tier | What (the script is authoritative; this is the summary) | Human checkpoints |
 |---|---|---|
-| **A** | `supabase/`, `.github/workflows/`, `scripts/*.sh`, analytics/RUM wiring (`js/vendor-tags.js`, `js/wa-track.js`), the platform `lib/`+`shell/` and the finance/pos/quotes/users modules (named UI-only files excepted), and **the leash** — `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`, `video/GUIDELINES.md`, the tier script and the verify harness ([ADR 0036](docs/decisions/0036-agent-instruction-files-are-the-leash.md)) | localhost UI confirmation + staging sign-off where the diff has a deployed surface; otherwise the owner reviews the PR before merge |
+| **A** | `supabase/`, `.github/workflows/`, `scripts/*.sh`, analytics wiring (`js/vendor-tags.js`, `js/wa-track.js`), the platform `lib/`+`shell/` and the finance/pos/quotes/users modules (named UI-only files excepted), and **the leash** — `.claude/`, `CLAUDE.md`, `AGENTS.md`, `.gitignore`, `video/GUIDELINES.md`, the tier script and the verify harness ([ADR 0036](docs/decisions/0036-agent-instruction-files-are-the-leash.md)) | localhost UI confirmation + staging sign-off where the diff has a deployed surface; otherwise the owner reviews the PR before merge — **except** dependabot's GitHub-Actions minor/patch bumps, which merge on green ([ADR 0085](docs/decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)) |
 | **B** | Everything unlisted: module UI files named as exceptions, `index.html`/`js/`/`css/`, `FACTS.md`, `llms.txt`, build scripts, templates, human edits to `package.json`, `video/` (the project, its briefs and committed assets; not `GUIDELINES.md`) | full gate; Claude's screenshots stay step zero; the human look happens **once, on staging** |
 | **C** | `docs/`, README, tests under `app-src/`, module i18n dictionaries, `img/`+`fonts/`, generated files, `/stories/` content pages (twin rule via the generator), dependabot npm bumps | none — full gate + CI + staging deploy still run; **merge on green**; the merge is reported in the weekly review |
 
-Dependabot needs no declaration: `check-tier.mjs` resolves its PRs to C from the PR author.
-`dependabot-auto-merge.yml` queues auto-merge for **npm minor/patch** only
-([ADR 0039](docs/decisions/0039-dependabot-auto-merge-scope.md)); **npm majors** are merged by
-the owner, and its **GitHub-Actions bumps touch workflows**, so the path floor is A and the owner
-writes that line by hand (the `edited` event re-runs the check). Detector/dashboard YAML has no path rule yet — declare B when
+Dependabot's npm PRs need no declaration: `check-tier.mjs` resolves them to C from the PR author.
+`dependabot-auto-merge.yml` queues auto-merge for **minor/patch** bumps of npm
+([ADR 0039](docs/decisions/0039-dependabot-auto-merge-scope.md)) and of **GitHub Actions** — an Actions
+release only once it is seven days old (`cooldown` in `.github/dependabot.yml`); `check-tier.mjs`
+declares A for a dependabot PR that touches only workflow files
+([ADR 0085](docs/decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md)).
+**Majors** of either wait for the owner. Detector/dashboard YAML has no path rule yet — declare B when
 adding, C when tuning (work order Part 4).
 
 **Agent permissions** ([ADR 0022](docs/decisions/0022-agent-permissions-allowlist.md)): the committed
@@ -262,8 +271,8 @@ A commit with an unrun or failing gate step is a process violation.
 
 [ADR 0012](docs/decisions/0012-staging-verification-mandatory-before-main.md). **Applies to** any diff with a
 deployed surface (the assemble allowlist, `app-src/`, `supabase/`, `.github/workflows/`); **not** to
-`docs/`, `CLAUDE.md`, `.claude/`, `tests/` — never deployed, so a Tier-A diff there gets the owner's PR
-review instead. After the gate: (1) bring the branch up to date with `main`, push it onto
+`docs/`, `CLAUDE.md`, `.claude/` — never deployed, so a Tier-A diff there gets the owner's PR
+review instead — nor to dependabot's GitHub-Actions minor/patch bumps, which merge on green (ADR 0085). After the gate: (1) bring the branch up to date with `main`, push it onto
 `staging` (merge/fast-forward, never force) — **pre-authorized**, no need to ask; sequence behind any
 branch already mid-verification; (2) wait for `deploy-staging.yml`, smoke-check the routes; (3) give the
 user the `staging.levyam.com` click-list per change; (4) sign-off **per the tier table**, then merge.
@@ -273,8 +282,9 @@ user the `staging.levyam.com` click-list per change; (4) sign-off **per the tier
 An item is done only when: (1) a `## Close-out` section in its plan file says what shipped, what
 schema/permission changes were applied, what was decided on the way (→ ADRs), what was left out;
 (2) alignment against VISION and ARCHITECTURE is stated explicitly — drift is a conflict, raised and
-resolved first; (3) `docs/ROADMAP.md` is ticked and discovered follow-ups added; (4) the user has seen
-the summary and verdict.
+resolved first; (3) `docs/ROADMAP.md` is ticked and discovered follow-ups added, and each touched
+module's `docs/modules/<module>.md` is updated (items moved to Done, new ones logged); (4) the user has
+seen the summary and verdict.
 
 **Outcome check** ([ADR 0019](docs/decisions/0019-outcome-metrics-validation-loop.md)): close-out
 proves the thing was *built*, not that it *worked*. Every plan **from 2026-09-21 onward** names an
@@ -297,7 +307,7 @@ needed. **Live since 2026-09-21** on the owner's subscription token
 | When | What | Who |
 |---|---|---|
 | **Weekly** (Sun) | `weekly-review` — shipped vs the roadmap block, Tier-C merges that auto-shipped, plans missing a close-out, drift check, Alerts & problems, Harness health · `marketing-report` — the posting cadence, website, every channel, content freshness, outcome checks now due | automated; owner reads |
-| **Monthly** (1st) | `feedback-triage` digest + parking-lot batch + obs-best-practices audit + shipped-but-unvalidated | automated agenda; owner decides |
+| **Monthly** (1st) | `feedback-triage` digest + parking-lot batch + shipped-but-unvalidated | automated agenda; owner decides |
 | **Quarterly** (1st of Jan/Apr/Jul/Oct) | vision audit, architecture audit, then the one sanctioned divergent brainstorm, then converge | **owner's judgment, never run unattended**; evidence pack assembled for them |
 | **Per initiative** | kickoff alignment (Gate 1) → build → outcome check (Gate 2) | owner at the two gates only |
 
@@ -340,7 +350,7 @@ rebuilt from the feed) and on a `workflow_dispatch` from the `rebuild-site` func
 jobs carry a `github.ref` guard so a dispatch on any other ref no-ops. `main` is branch-protected: PR + green `ci.yml` required, no direct pushes, admins
 included (ARCHITECTURE §6c). Pushing `staging` triggers `deploy-staging.yml` → `staging.levyam.com`
 (Cloudflare Pages, noindex, `lev-yam-staging` Supabase); only `main` and `staging` are long-lived.
-`docs/`, `tests/`, `supabase/`, `video/` are never deployed. One-time setup: [supabase/README.md](supabase/README.md).
+`docs/`, `supabase/`, `video/` are never deployed. One-time setup: [supabase/README.md](supabase/README.md).
 
 ## Automations (the night shift)
 
@@ -350,11 +360,11 @@ work order G4). All of them go through the same rails as a human PR — none is 
 | Workflow | Fires | Produces |
 |---|---|---|
 | `claude.yml` | `@claude` on an issue or PR | a branch + PR through the normal gate, tier declared |
-| `weekly-review.yml` | Sun 17:00 UTC | `report.md` → issue `Weekly review YYYY-Www` — the solo product council, incl. **Alerts & problems** (the only weekly eyes Dynatrace/Bluebox get) and **Harness health** |
+| `weekly-review.yml` | Sun 17:00 UTC | `report.md` → issue `Weekly review YYYY-Www` — the solo product council, incl. **Alerts & problems** (none until the 2027-04-01 review — ADR 0093 — and the report says so) and **Harness health** |
 | `marketing-report.yml` | Sun 17:30 UTC | `report.md` → issue `Marketing report YYYY-Www` — the cadence, the website, every channel's native numbers, content freshness, outcome checks due; GitHub's notification is the email ([ADR 0073](docs/decisions/0073-the-marketing-report-is-its-own-sunday-issue-github-notification-is-the-email.md)) |
-| `monthly-triage.yml` | 1st of the month | `report.md` → issue `Monthly roadmap review YYYY-MM` — feedback digest + parking-lot batch + obs-best-practices audit |
+| `monthly-triage.yml` | 1st of the month | `report.md` → issue `Monthly roadmap review YYYY-MM` — feedback digest + parking-lot batch |
 | `quarterly-prep.yml` | 1st of Jan/Apr/Jul/Oct | `report.md` → issue `Quarterly review YYYY-Qn` — evidence pack + agenda checklist. **The review session itself is never run unattended** |
-| `dependabot-auto-merge.yml` | dependabot PRs | the Tier line, and auto-merge for npm minor/patch |
+| `dependabot-auto-merge.yml` | dependabot PRs | auto-merge for npm and GitHub-Actions minor/patch (Actions after seven days) |
 | `video-guidelines-refresh.yml` | Mon 05:00 UTC | a PR amending `video/GUIDELINES.md` from Remotion releases, the official skills, the license page and Meta specs — Tier A, the owner merges; a research job on a read-only token and a separate publish job with no agent ([ADR 0064](docs/decisions/0064-video-is-made-with-remotion-in-the-repo-guidelines-are-the-leash-refreshed-weekly-by-pr.md)) |
 
 The four report jobs share one reusable worker, `agent-report.yml` (`workflow_call` only) —
@@ -401,7 +411,7 @@ established, both load-bearing:
   never reach is a deploy: `deploy-staging.yml` fires on *any* push to `staging`, and
   `.claude/settings.json` allows `Bash(git push origin staging)` for local dev. `--disallowedTools`
   is what overrides that, since deny beats allow; the action pushes its own branch through the API,
-  so denying the command costs nothing. `supabase`, `dtctl` and `gh api/secret/workflow` are denied
+  so denying the command costs nothing. `supabase` and `gh api/secret/workflow` are denied
   for the same reason. It triggers for **write-access accounts only** (`allowed_non_write_users`
   and `allowed_bots` pinned to `""`).
 
@@ -419,8 +429,8 @@ through GitHub's OIDC endpoint and fails without it. The report jobs pass `githu
 no OIDC call and hold no such grant: it could be exchanged for the Claude App's write token (ADR 0073).
 
 **A skill's `queries.md` and its workflow's `allowed_tools` are one unit.** The weekly report failed
-its first live run because the skill's shell pipelines (`date`, `grep`, `awk`) and its `dtctl` /
-`bluebox` sections were not in the allowlist: each denial costs a turn, and the turn budget ran out
+its first live run because the skill's shell pipelines (`date`, `grep`, `awk`) and its CLI
+sections were not in the allowlist: each denial costs a turn, and the turn budget ran out
 before the issue was written. Change one, check the other. `max_turns` is a **runaway guard, not a
 budget** — the action fails a job that finishes successfully past the cap, so set it well above the
 real count (observed: weekly 73, monthly 50, quarterly 34).
@@ -436,11 +446,10 @@ line, so a bare `Bash(git log *)` splits into three tokens and the rule silently
   `docs/ideas.md` (one dated line each, via the `idea-capture` skill; module ideas stay in
   `docs/modules/`).
 - **`.claude/skills/` and `.claude/settings.json` are versioned with the repo** (the gate depends on
-  `verify`; the settings file is the committed permission policy). Skills: engineering — `verify`,
-  `production-query`, `bluebox-*`; product — `session-start`, `product-context`, `feature-spec`,
-  `idea-capture`, `weekly-review`, `marketing-report`, `feedback-triage`, `quarterly-review`; content — `content-week`, `media-intake`, `story-author`, `new-video`; monthly
-  `obs-best-practices`. Each ships a
-  3-case `EVALS.md`, run at the quarterly ceremony audit. `.claude/settings.local.json` and other
+  `verify`; the settings file is the committed permission policy). Skills: engineering — `verify`;
+  product — `session-start`, `product-context`, `feature-spec`,
+  `idea-capture`, `weekly-review`, `marketing-report`, `feedback-triage`, `quarterly-review`; content — `content-week`, `media-intake`, `story-author`, `new-video`
+  (the observability skills left with Bluebox, ADR 0093). Each ships a
+  3-case `EVALS.md`, run at the quarterly ceremony audit and recorded in the file. `.claude/settings.local.json` and other
   agent state stay untracked. Also ignored: `.DS_Store`, `node_modules/`, `app-src/dist/`, `.env*`, raw source media.
-- `tests/` holds Dynatrace bizevent test harnesses (open in a browser), not a unit-test suite.
 - `AGENTS.md` at the root is a pointer to this file for other harnesses — never duplicate content there.
