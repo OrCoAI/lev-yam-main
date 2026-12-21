@@ -1,6 +1,6 @@
 name: video guidelines refresh
 
-# Mandate item 15 (ADR 0064): keep `video/GUIDELINES.md` current with
+# The weekly video-guidelines refresh (ADR 0064): keep `video/GUIDELINES.md` current with
 # Remotion releases, the official remotion-dev/skills rules, the license terms and Meta's
 # platform specs — as a PULL REQUEST the owner reads, never as a merge (the file is the
 # leash, ADR 0036, Tier A). Why this is its own worker and not agent-report.yml: that one
@@ -16,8 +16,9 @@ name: video guidelines refresh
 #     read path to the OAuth token there is nothing to send, and the domain scope on
 #     WebFetch is the second layer (a GET to an unlisted host is denied). The job's token
 #     is read-only and pinned through `github_token`, checkout persists no credentials, no
-#     GH_TOKEN is set, `.git/` is unreadable and uneditable for the agent, the runner's
-#     file commands point at /dev/null. THE CONTAINMENT IS THE HAND-OFF: a fixed step takes
+#     GH_TOKEN is set, `.git/` is unreadable and uneditable for the agent, and with no
+#     shell it cannot reach the runner's file commands (GITHUB_ENV, GITHUB_STEP_SUMMARY…),
+#     which a step's env does not redirect. THE CONTAINMENT IS THE HAND-OFF: a fixed step takes
 #     `git diff` of the guidelines file alone — a patch, not the tree — and passes it on as
 #     a base64 output (GitHub caps outputs at 1 MB). Whatever else the agent did never
 #     leaves this job. That step first restores every file the run itself touched and runs
@@ -28,9 +29,11 @@ name: video guidelines refresh
 #     run, not the boundary.
 #   publish (contents + pull-requests: write) — NO agent. Applies the patch to a fresh
 #     checkout (`git apply` fails loudly if main's guidelines moved in between, where a
-#     whole-file restore would silently overwrite), commits to `video-guidelines/<ISO week>`,
-#     pushes, and opens or updates the PR with its Tier line. Branch protection, ci.yml and
-#     tier.yml apply as to any PR.
+#     whole-file restore would silently overwrite), commits to ONE rolling branch,
+#     `video-guidelines/rolling`, rebuilt from main every run, and edits the open refresh PR
+#     or opens it (ADR 0080: one PR to read, never a queue of weekly ones; an unmerged
+#     proposal is re-proposed by the next run, which reads main). Branch protection, ci.yml
+#     and tier.yml apply as to any PR.
 #
 # Residual channels, stated: WebSearch query text reaches the search provider through
 # Anthropic (not attacker-readable); fetched pages can carry injected instructions, which
@@ -74,11 +77,10 @@ jobs:
   research:
     runs-on: ubuntu-latest
     permissions:
+      # No id-token: `github_token` is passed below, so the action makes no OIDC call (the
+      # reasoning in agent-report.yml) — and that grant could be exchanged for the Claude
+      # App's write token.
       contents: read
-      # The action mints its identity through GitHub's OIDC endpoint and fails without this.
-      # Not a repo-write grant; `github_token` below pins API calls to the job's own
-      # read-only token.
-      id-token: write
     outputs:
       changed: ${{ steps.vet.outputs.changed }}
       patch_b64: ${{ steps.vet.outputs.patch_b64 }}
@@ -196,13 +198,12 @@ jobs:
           # lacks, and the Claude Code install itself fails without it (acceptance run
           # 37465705189, 2026-10-06). The layer is moot anyway: the agent holds no shell tool, so
           # there is no subprocess env to scrub — the denies above are the boundary.
-          # No GH_TOKEN: the agent needs no GitHub API at all. The runner's file commands are a
-          # write surface for anything with a shell — GITHUB_STEP_SUMMARY renders on a public
-          # run page, GITHUB_ENV / PATH / OUTPUT feed later steps.
-          GITHUB_STEP_SUMMARY: /dev/null
-          GITHUB_ENV: /dev/null
-          GITHUB_PATH: /dev/null
-          GITHUB_OUTPUT: /dev/null
+          # No GH_TOKEN: the agent needs no GitHub API at all. The runner's file commands
+          # (GITHUB_STEP_SUMMARY renders on a public run page; GITHUB_ENV / PATH / OUTPUT feed
+          # later steps) are a write surface for anything with a shell, and a step's env cannot
+          # point them elsewhere — the runner writes them by path. What keeps the agent off
+          # them is that it has no shell, and an Edit outside the working directory needs a
+          # permission prompt that no one answers in a headless run.
           BASH_ENV: ''
 
       # Fixed step. The agent had Edit in this workspace, so before the first git call: put
@@ -316,28 +317,29 @@ jobs:
             echo 'Refusing: unexpected working-tree state.'; echo "$dirty"; exit 1
           fi
           week=$(date -u +%G-W%V)
-          branch="video-guidelines/$week"
-          title="Video guidelines refresh $week"
+          branch='video-guidelines/rolling'
+          title="Video guidelines refresh (through $week)"
           git config user.name 'video-guidelines-refresh'
           git config user.email 'noreply@levyam.com'
           git checkout -b "$branch"
           git add -- "$GUIDELINES"
-          git commit -m "Video guidelines: weekly refresh $week" -m 'Proposed by .github/workflows/video-guidelines-refresh.yml (ADR 0064). The owner reviews and merges.'
-          # The branch is this job's own, re-created from main every week; a leftover from a
-          # re-run is replaced, never merged into.
+          git commit -m "Video guidelines: refresh through $week" -m 'Proposed by .github/workflows/video-guidelines-refresh.yml (ADR 0064, ADR 0080). The owner reviews and merges.'
+          # The one rolling branch, rebuilt from main every run: last run's unmerged proposal is
+          # replaced, never merged into (this run read main and re-proposes what still applies).
           git push --force origin "HEAD:refs/heads/$branch"
           git diff --stat HEAD~1 -- "$GUIDELINES" > "$RUNNER_TEMP/stat.txt"
           # To a file first: a `| head -c` on a long diff would SIGPIPE git under pipefail.
           git diff HEAD~1 -- "$GUIDELINES" > "$RUNNER_TEMP/full.diff"
           head -c 50000 "$RUNNER_TEMP/full.diff" > "$RUNNER_TEMP/short.diff"
           {
-            echo '**Tier:** A — weekly video-guidelines refresh (agent-proposed; `.claude/` is the leash, ADR 0036/0064 — the owner reviews and merges)'
+            echo '**Tier:** A — video-guidelines refresh (agent-proposed; `video/GUIDELINES.md` is the leash, ADR 0036/0064 — the owner reviews and merges)'
             echo
             echo '## What'
             echo
-            echo "Amendments to \`$GUIDELINES\` found by this week's research run (Remotion releases, the"
-            echo 'official skills, the license page, Meta specs). Section 1 (rules of the house) is never edited'
-            echo 'by the job. Read the Changelog entry first, then the diff.'
+            echo "Amendments to \`$GUIDELINES\` found by the research run of $week (Remotion releases, the"
+            echo 'official skills, the license page, Meta specs). One rolling PR (ADR 0080): each Monday run'
+            echo 'rebuilds this branch from main, so it always holds everything main still lacks. Section 1'
+            echo '(rules of the house) is never edited by the job. Read the Changelog entry first, then the diff.'
             echo
             echo '```'; cat "$RUNNER_TEMP/stat.txt"; echo '```'
             echo
@@ -350,9 +352,10 @@ jobs:
             echo
             echo '🤖 Generated with [Claude Code](https://claude.com/claude-code)'
           } > "$RUNNER_TEMP/body.md"
-          existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+          # Same-repo PRs only: a fork can open a PR from a branch of the same name.
+          existing=$(gh pr list --head "$branch" --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           if [ -n "$existing" ]; then
-            gh pr edit "$existing" --body-file "$RUNNER_TEMP/body.md"
+            gh pr edit "$existing" --title "$title" --body-file "$RUNNER_TEMP/body.md"
             echo "Updated PR #$existing ($title)." >> "$GITHUB_STEP_SUMMARY"
           else
             url=$(gh pr create --base main --head "$branch" --title "$title" --body-file "$RUNNER_TEMP/body.md")

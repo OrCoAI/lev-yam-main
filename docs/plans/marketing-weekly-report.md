@@ -156,17 +156,18 @@ the weekly; Sunday evening; a reel is marked by `reel:`; citations print `n/a` �
 and Google, not through Windsor.ai · ADR 0073.
 
 ## Follow-ups found by the gate
-- **Confirm the `post-days` artifact on the first real run** — none has ever been produced.
-- **Take `gh` away from the report agents** — a fixed step dumps the issues and PRs they read into
-  `.reports/`. The deny on URLs and `-R` is a pattern, and every report job has this exposure today.
+- ~~**Confirm the `post-days` artifact on the first real run**~~ — *done:* the acceptance run of #174 produced it (below).
+- ~~**Take `gh` away from the report agents**~~ — *done in [hygiene-2026-12.md](hygiene-2026-12.md):* a fixed step
+  dumps the PRs and issues they read into `.reports/github/`; the agents hold no `gh`.
 - **`follows_and_unfollows` has no number** (2026-11-25): Meta may want `breakdown=follow_type`, and its
   docs don't say which row is follows. Left as a named gap, never guessed; followers week to week show the net.
-- **No test holds `reason()`** — the order of its rules matters, and nothing in the repo would notice a swap.
+  *Named in the report template (hygiene-2026-12.md).*
+- ~~**No test holds `reason()`**~~ — *done in hygiene-2026-12.md:* `scripts/lib/scrub.test.mjs`, run by `ci.yml`.
 - **Left open by the 2026-11-25 security review (low):** pieces of an echoed token under 12 characters pass.
 - **Compare one Facebook post's reaction and comment counts with the public Page** once the report lists
   one: an answer of zero that Meta gives for want of a permission would look real.
-- **`video-guidelines-refresh.yml`** still sets `GITHUB_*: /dev/null`, which does nothing, and
-  `id-token: write`. Its agent has no shell, so neither is urgent; the claim in its header is wrong.
+- ~~**`video-guidelines-refresh.yml`** still sets `GITHUB_*: /dev/null`, which does nothing, and
+  `id-token: write`.~~ — *done in hygiene-2026-12.md:* both gone, the header corrected.
 - **`git log -p` runs `textconv`** if the agent reaches `.git/config` by a redirect (weekly, monthly,
   quarterly; the marketing agent has no `git`).
 

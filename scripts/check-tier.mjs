@@ -46,7 +46,7 @@ const RULES = [
   ['A', /^supabase\//],
   ['A', /^\.github\/workflows\//],
   ['A', /^scripts\/.*\.sh$/],                                                     // assemble/build/audit — the deploy path
-  ['A', /^js\/(vendor-tags|wa-track)\.js$/],                                      // analytics / RUM wiring (three vendors)
+  ['A', /^js\/(vendor-tags|wa-track)\.js$/],                                      // analytics wiring (GA4 + Meta, ADR 0092)
   ['A', /^app-src\/src\/(lib|shell)\//],                                          // auth, passkeys, permissions, client, i18n runtime
   ['A', /^app-src\/src\/modules\/(finance|pos|quotes|users)\//],                  // money spine, payments, signing, identity admin
   // ── 4. Tier C ────────────────────────────────────────────────────────────────
@@ -63,6 +63,12 @@ const RULES = [
  *  never deployed, ADR 0064); a human editing package.json (build scripts, hooks, new deps) is B.
  *  Deliberately a list, not a glob: a new npm directory is added here and in dependabot.yml together. */
 const DEPENDABOT_PATHS = /^(app-src|video)\/package(-lock)?\.json$/
+/** Dependabot's GitHub-Actions bumps move SHA pins in workflow files: Tier A by path, and ADR 0085 lets
+ *  dependabot-auto-merge.yml merge the minor/patch ones with no owner checkpoint. So when every changed
+ *  file is a workflow, A is dependabot's declaration — made here, because a body the workflow wrote with
+ *  GITHUB_TOKEN would start no `edited` run of tier.yml (GitHub's recursion guard). A dependabot PR that
+ *  touches anything else keeps the C declaration and fails on the A path, as before. */
+const DEPENDABOT_ACTIONS_PATHS = /^\.github\/workflows\/[^/]+\.ya?ml$/
 
 const tierFor = (path, dependabot) =>
   (dependabot && DEPENDABOT_PATHS.test(path)) ? 'C' : (RULES.find(([, re]) => re.test(path))?.[0] ?? 'B')
@@ -91,8 +97,6 @@ const tierFlag = flag('--tier')?.toUpperCase()
 if (tierFlag && !RANK[tierFlag]) fail(`--tier must be A, B or C (got "${tierFlag}")`)
 const body = process.env.PR_BODY ?? ''
 const dependabot = process.env.PR_ACTOR === 'dependabot[bot]'
-// Dependabot cannot fill the template; its bumps are Tier C by path, so C is its declaration.
-const declared = tierFlag ?? parseDeclaredTier(body) ?? (dependabot ? 'C' : null)
 
 try { execFileSync('git', ['rev-parse', '--verify', '--quiet', `${base}^{commit}`], { cwd: ROOT, stdio: 'ignore' }) } catch { fail(`base ref "${base}" does not resolve to a commit (fetch it, or pass --base <ref>)`) }
 // Shallow CI clone (fetch-depth 2, base = HEAD^1) has no merge base beyond the parent; two-dot is exact there.
@@ -100,6 +104,10 @@ let from = base
 try { from = execFileSync('git', ['merge-base', base, 'HEAD'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { /* shallow */ }
 const files = git('diff', '--name-only', from, 'HEAD').split('\n').filter(Boolean)
 if (files.length === 0) { console.log('check-tier: no changed files against base — nothing to check'); process.exit(0) }
+
+// Dependabot cannot fill the template: its declaration (DEPENDABOT_ACTIONS_PATHS, above).
+const dependabotTier = files.every((f) => DEPENDABOT_ACTIONS_PATHS.test(f)) ? 'A' : 'C'
+const declared = tierFlag ?? parseDeclaredTier(body) ?? (dependabot ? dependabotTier : null)
 
 const mapped = files.map((f) => [f, tierFor(f, dependabot)])
 const required = mapped.reduce((acc, [, t]) => (RANK[t] > RANK[acc] ? t : acc), 'C')

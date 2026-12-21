@@ -1,22 +1,19 @@
 name: dependabot auto-merge
 
-# G4.5 + G1 (ADR 0015): dependabot's npm bumps are Tier C — merge on green, no
-# human checkpoint. This is the piece that makes that true in practice.
-#
-# NOTE what this does NOT do: it does not stamp a tier. `scripts/check-tier.mjs`
-# already resolves a dependabot PR's declaration to C on its own (it reads
-# `pull_request.user.login` and maps app-src/ and video/ package{,-lock}.json to C), so the
-# `tier` check is green without help. The floor is still derived from the changed
-# paths, so a dependabot PR that somehow touched `.github/workflows/` would map
-# to A and fail — the leash (ADR 0036) holds regardless of what runs here.
-#
-# SCOPE, deliberately narrower than "all npm bumps" — see ADR 0039:
-#   npm minor/patch  → auto-merged on green. This is the Tier-C promise.
-#   npm MAJOR        → left for the owner. A major of supabase-js or
-#                      @simplewebauthn is a behaviour change in the auth path;
-#                      Tier C means no human CHECKPOINT, not "mechanical".
-#   github-actions   → not touched at all. Those bumps change
-#                      `.github/workflows/` — Tier A, the leash.
+# ADR 0015 / 0039 / 0085: two classes of Dependabot PR merge on green with no owner checkpoint.
+#   npm minor/patch             → Tier C (ADR 0039). `scripts/check-tier.mjs` declares C for a
+#                                 dependabot PR that touches only app-src/ or video/ package files.
+#   github-actions minor/patch  → Tier A, merged anyway (ADR 0085): the release is at least seven
+#                                 days old (`cooldown` in .github/dependabot.yml), and check-tier
+#                                 declares A for a dependabot PR that touches only workflow files.
+#   anthropics/claude-code-action → left for the owner at any version (ADR 0085, amended 2026-12-21):
+#                                 it runs the agents beside CLAUDE_CODE_OAUTH_TOKEN and the report secrets.
+#   any MAJOR                   → left for the owner. A major of supabase-js or @simplewebauthn is a
+#                                 behaviour change in the auth path; an Actions major changes how a
+#                                 job holding the repo's tokens runs.
+# The floor is still derived from the changed paths, so a dependabot PR that touched anything
+# outside its class keeps the C declaration and fails `tier` — the leash (ADR 0036) holds
+# regardless of what runs here.
 #
 # Auto-merge only QUEUES the merge; GitHub still waits for `build` and `tier`.
 # It changes when the merge happens, not what is allowed to merge.
@@ -25,9 +22,15 @@ name: dependabot auto-merge
 # repos; ADR 0039's 2026-12-13 amendment). On a Dependabot PR the `permissions:` block
 # grants the write scopes; a fork PR's token stays read-only whatever this file asks.
 # This file runs from the PR's HEAD, so a PR that edits it runs its own edit. That is
-# why the job also requires an npm branch: a github-actions bump is the one Dependabot
-# PR that can move the pin below, and it must not run a new action with a write token.
-# No `actions/checkout`. Do not add one.
+# why each job is bound to its branch prefix, and why the github-actions job runs NO
+# third-party action: an Actions bump is the one Dependabot PR that can move a pin in this
+# file, and the new release must never run here with a write token. That job reads the
+# update types from Dependabot's own commit messages (the YAML block fetch-metadata parses)
+# with the runner's gh and jq. No `actions/checkout` in either job. Do not add one.
+#
+# ACCEPTANCE (first Actions bump after 2026-12-30): the merge of a PR that changes
+# `.github/workflows/` is made by GITHUB_TOKEN, which holds no `workflows` scope. If GitHub
+# refuses it, the PR waits like a major, and that is recorded against ADR 0085.
 
 on:
   pull_request:
@@ -39,7 +42,7 @@ permissions:
   pull-requests: write
 
 jobs:
-  auto-merge:
+  npm:
     # The PR's AUTHOR, not the event actor: `github.actor` is whoever triggered
     # this run, so a human reopening a stale dependabot PR would skip the job.
     # Matches how scripts/check-tier.mjs identifies dependabot.
@@ -65,3 +68,39 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: gh pr merge --auto --merge "$PR_URL"
+
+  github-actions:
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      startsWith(github.event.pull_request.head.ref, 'dependabot/github_actions/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge for Actions minor and patch bumps (ADR 0085)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -euo pipefail
+          gh pr view "$PR_URL" --json commits,files > "$RUNNER_TEMP/pr.json"
+          # Dependabot's commits only (its noreply address, id 49699333), workflow files only — the same
+          # pattern as DEPENDABOT_ACTIONS_PATHS in scripts/check-tier.mjs (no checkout here to import it);
+          # `tier` would fail a stray path anyway, so this is the early, readable refusal.
+          others=$(jq '[.commits[].authors[].email | select(. != "49699333+dependabot[bot]@users.noreply.github.com")] | length' "$RUNNER_TEMP/pr.json")
+          paths=$(jq '[.files[].path | select(test("^\\.github/workflows/[^/]+\\.ya?ml$") | not)] | length' "$RUNNER_TEMP/pr.json")
+          if [ "$others" != 0 ] || [ "$paths" != 0 ]; then
+            echo "Not auto-merged: $others commit author(s) other than Dependabot, $paths path(s) outside .github/workflows/." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # anthropics/claude-code-action runs the agents next to the repo's secrets: its bumps wait for
+          # the owner like a major (ADR 0085, amended 2026-12-21).
+          if jq -r '.commits[].messageBody' "$RUNNER_TEMP/pr.json" | grep -q 'dependency-name: anthropics/claude-code-action'; then
+            echo 'Not auto-merged: anthropics/claude-code-action — the owner merges (ADR 0085).' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # One `update-type:` line per dependency in a grouped PR. None found = no metadata = owner.
+          jq -r '.commits[].messageBody' "$RUNNER_TEMP/pr.json" | grep -o 'update-type: version-update:semver-[a-z]*' | sort -u > "$RUNNER_TEMP/types.txt" || true
+          if [ ! -s "$RUNNER_TEMP/types.txt" ] || grep -q 'semver-major' "$RUNNER_TEMP/types.txt"; then
+            { echo 'Not auto-merged: a major (or no update type) — the owner merges.'; cat "$RUNNER_TEMP/types.txt"; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh pr merge --auto --merge "$PR_URL"
