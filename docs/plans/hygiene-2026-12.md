@@ -60,9 +60,14 @@ review covers about 80 files.
   by PUBLIC (`pg_proc` + `aclexplode`), which covers the class, not just the 18; the anon feed and passed reads and
   the manager's publish and image-path update stay green. `audit-grants.mjs`'s "unrevoked by the files" bucket
   becomes fatal, so the class cannot return. `node supabase/tests/build-baseline.mjs --write`.
-- **Deploy order:** staging, then **prod before the merge** — once the files stop granting PUBLIC, the prod deploy's
-  gating audit fails until prod matches. A missing grant never shows as drift: the anon feed is checked by hand on
-  both tiers after applying.
+- **Deploy order:** staging, then prod **and the merge back to back, minutes apart** — the prod deploy's gating audit
+  fails in *either* gap: prod with `70_` against `main`'s files reads the three helpers' explicit grants as drift;
+  `main` with `70_` against a prod without it reads the 18 live PUBLIC grants as drift. Every `deploy.yml` run in the
+  gap stops at the audit — the nightly (22:30 UTC) and each `rebuild-site` dispatch from an `/app/events` publish — so
+  `/happening/` is not rebuilt. So: away from 22:30 UTC, the owner not publishing; apply `70_`, merge, re-run the
+  deploy if one failed. *(Corrected at the gate, 2026-12-21: the plan said "prod before the merge", and a gap of
+  days would have stopped the rebuilds.)* A missing grant never shows as drift: the anon feed is checked by hand
+  on both tiers after applying.
 
 ### B. Passkeys and the Edge Functions — `supabase/functions/`, `app-src/src/lib/`, `ci.yml`
 
@@ -73,8 +78,9 @@ review covers about 80 files.
   before the bump.
 - The browser's `startRegistration` / `startAuthentication` take `{ optionsJSON }` (`lib/passkeys.ts:29, 39`).
 - **A rate limit on `login/options`** (pre-auth, `--no-verify-jwt`): before inserting a challenge, count the
-  challenges created in the last minute (the table is purged every five minutes) and answer `429` above a global cap.
-  No new schema.
+  challenges created in the last minute (the table is purged every five minutes) and answer `429` above a global cap
+  of 300 a minute. No new schema. The cap is global, not per caller: the forwarded-IP header can be set by the caller,
+  so it is no key (gate decision, 2026-12-21, below).
 - **`deno check`** over `supabase/functions/*/index.ts` in `ci.yml` (Deno set up with a SHA-pinned action).
 - **Bluebox out (ADR 0093):** `_shared/otel.ts` and the `traced()` wrappers go from all five functions;
   `supabase/README.md`'s telemetry section goes.
@@ -176,8 +182,8 @@ a flag shows, the fix to #235's `paused` switch joins this PR.
 
 ## The sequence
 
-1. **Build** in the worktree `../lev-yam-step1` (another session may share the main checkout), parts A–G, committed by
-   part on the one branch.
+1. **Build** in the worktree `../lev-yam-step1` (another session may share the main checkout), parts A–G, uncommitted until the
+   gate has passed on the whole diff (CLAUDE.md: no commit before the gate); then committed by part.
 2. **Localhost:** `supabase db reset` + the RLS matrix to `RLS MATRIX: ALL ASSERTIONS PASSED`; headless screenshots
    of the changed pages at 360 / 390 / 1280; the GA4 event spy; passkey sign-up and login on the local stack.
 3. **The gate:** `/simplify`, then `/code-review high` and `/security-review` concurrently, as subagents; `/verify`.
@@ -186,6 +192,61 @@ a flag shows, the fix to #235's `paused` switch joins this PR.
 5. **Prod** (the owner's go-ahead): `70_` applied, the audit at 0 drift, the five functions deployed, the `OTEL_*`
    secrets unset; then the merge — **by 2026-12-30**.
 6. **Close-out** below; the roadmap ticked.
+
+## What's left (written 2026-12-21)
+
+**Done on 12-20/21, uncommitted in `../lev-yam-step1`:** parts A–G built (117 paths); localhost step 2 run (RLS matrix
+green; no overflow at 360 / 390 / 1280 on the changed pages; every GA4 event spied in both languages, no Dynatrace
+anywhere; the passkey round trip on v14 and the rate cap (429 past it); the admin functions' 200 / 403 / 401); the 39 eval
+cases run and recorded; gate step 1, `/simplify`, applied (below). **The watch item is closed:** the Sunday report of
+12-20 ([#245](https://github.com/OrCoAI/lev-yam-main/issues/245)) shows the cadence and overdue lines as paused and
+none of the other two flags, so #235's switch needs no fix.
+
+| # | Step | Who | When | Done when |
+|---|---|---|---|---|
+| 1 | Gate step 2: `/code-review high` + `/security-review`, concurrent subagents, on the whole diff; every finding fixed or waived by the owner; a fix in cleared code re-runs that pass | Claude | 12-21 | both clean |
+| 2 | Gate step 3: `/verify` — the RLS matrix after `build-baseline --write` + reset, the passkey round trip, the GA4 spy, the screenshots, re-run on the final tree | Claude | 12-21 | all green |
+| 3 | **Localhost confirmation (Tier A):** the owner opens the served site and `/app`, clicks the list Claude gives, says yes | owner | 12-22 | the owner's yes |
+| 4 | Commit by part (A–G), push the branch, open the PR with `**Tier:** A`; `ci.yml` and `tier.yml` green | Claude | 12-22 | PR green |
+| 5 | **Staging** — blocked on the owner's action 1 (the database password): `70_` applied by the management API, `notify pgrst`, the grant audit at 0 drift; the five functions deployed (`--use-api`); the branch merged onto `staging`; the smoke routes; the click-list (passkeys, the users admin actions, the GA4 events, a share) | Claude, then the owner signs off | 12-22 → 12-27 | the owner's sign-off |
+| 6 | **Prod** — with the owner's go-ahead: the five functions deployed and `OTEL_*` unset one at a time on both tiers (any time after staging); then, **in one sitting with step 7**, away from 22:30 UTC and with no `/app/events` publish in between: `70_` applied | Claude | 12-28 → 12-29 | functions answering |
+| 7 | **Merge**, minutes after `70_` reaches prod (part A, Deploy order); the deploy re-run if one failed in the gap; the audit at 0 drift on the merge's deploy | owner, Claude | **by 12-30** | on `main`, audit 0 drift |
+| 8 | Close-out below, the roadmap's step-1 lines ticked, ADR 0085's status line (in force), the owner's action 5 (GA4 dimensions) | Claude, owner | 12-30 | the summary seen |
+
+**The owner, besides the table:** close the last weekly refresh PR, [#230](https://github.com/OrCoAI/lev-yam-main/pull/230)
+(`video-guidelines/2026-W51`) — the rolling branch replaces it, and the workflow no longer closes old ones itself.
+Actions 2–4 above stay due 12-31.
+
+**`/simplify`, 2026-12-21 — applied:** `wa-track.js` sends both of its events through `event()` (an undefined value
+keeps the default); `admin-invite` and `admin-user-ops` use the shared origin list; `passkey-verify` uses the shared
+`cors` / `json` / `requireUser` (its 401 carries CORS without a re-wrap; a disallowed origin gets `'null'`, not an
+echo); a dead branch and five leftover one-statement blocks from the telemetry removal; `WA_KEY_SOURCE` → `WA_KEY_CTA`;
+the dump step's merged-PR window is the caller's `pr_days` (weekly and marketing 14, monthly 35, quarterly 100); the
+Deno type-check runs only when `supabase/functions/` or `ci.yml` changed; the one-time loop closing weekly refresh PRs
+removed. **Skipped, with the reason:** the `app.js` GA4 fallback (dropping it changes what a page without
+`wa-track.js` sends); callers passing `lang` that `event()` would fill (a behaviour check across three pages for no
+gain); one shared `deny` / handler wrapper for the five functions, a default-privileges revoke in place of the
+per-function list (the grant audit cannot read default ACLs yet), one table for dependabot's classes in
+`check-tier.mjs`, one job for both dependabot ecosystems, the "no `gh`" sentence said once in `agent-report.yml`, and
+`data-bizevent-source` → `data-cta` (stamped chrome, 23 pages) — each a follow-up, listed in the close-out;
+`Promise.all` for the purge and the rate count (one round trip on a rare path).
+
+**Gate step 2, 2026-12-21:** the security review found no high or medium, three lows; the code review one important
+finding (the prod deploy order, fixed in part A and rows 6–7 above) and nits, all fixed; the re-review of the fixes
+was clean. The owner's decisions on the lows:
+- **A fork PR could take over the rolling refresh branch's PR** → fixed: the lookup keeps same-repo PRs only.
+- **The `login/options` cap could be filled by anyone, locking out passkey sign-in** → the cap is raised from 30 to
+  300 a minute, still one global count. A per-IP key was ruled out because the forwarded-IP header can be set by the
+  caller; the challenge table stays under ~1,500 rows between purges.
+- **The Actions auto-merge could merge a minor bump of `claude-code-action`**, the action that holds the agent's
+  token → excluded: its bumps wait for the owner at any version ([ADR 0085](../decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md), amended 2026-12-21).
+
+**Gate step 3, `/verify`, 2026-12-21, on the final tree — all green:** `build-baseline --write` + `supabase db reset`,
+the RLS matrix `ALL ASSERTIONS PASSED`, no application function executable by PUBLIC; the passkey round trip
+(password login → register → sign out → passkey login); 305 calls to `login/options` → 300 × 200, then 429; every
+GA4 event spied on the homepage, `/business/`, a story pair, both hubs and an item pair, none to Dynatrace; 24 shots
+at 360 / 390 / 1280, no overflow; the platform's lint, unit tests and build; the generators' `--check`,
+`check-content`, the scrub test, the baseline and permission drift.
 
 ## Close-out
 

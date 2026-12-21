@@ -18,7 +18,7 @@ default") and invariant 6 (visibility flag on public content) meet a real public
 | Source | GA4 Data API + Search Console — the weekly-review analytics snapshot ([ADR 0047](../decisions/0047-analytics-wiring-ga4-and-gsc-only-public-numbers.md)) |
 | Baseline (today) | 0 / 0 / 0 / 0 — the pages do not exist (2026-09-25) |
 | Target | clicks ≥ 10 in the first 21 days; visits, impressions and shares are a first read (reported, no pass line) |
-| Check date | **2026-10-21** (ship + 21 days; PR 2 merged 2026-09-30) — `weekly-review` lists it when due |
+| Check date | **2026-10-21** (ship + 21 days; PR 2 merged 2026-09-30) — `marketing-report` lists it when due (ADR 0073) |
 | Verdict owner | owner |
 
 ## Scope
@@ -457,7 +457,7 @@ columns are nullable and can stay; the bucket is emptied by hand.
   the next schema change so two rows can never share an object.~~ **Closed by
   `59_events_landing.sql` (PR 2): the helper takes the row's `id`; `rls_matrix` asserts a path
   under another item's id is refused.**
-- *(same review)* `friendlyError`'s fallback shows raw PostgREST text (table/constraint names, no
+- *(moved to [docs/modules/events.md](../modules/events.md) 2026-12-20, with the next one)* *(same review)* `friendlyError`'s fallback shows raw PostgREST text (table/constraint names, no
   data) for unmapped errors, e.g. an RLS refusal. Pre-existing; map the RLS message to
   `errNotWritten` and fall back to a generic bilingual line when the module doc is written.
 - *(logged at the gate, 2026-09-28)* `events.tasks` is readable with `events.view` alone, so staff
