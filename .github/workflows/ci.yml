@@ -59,6 +59,40 @@ jobs:
       - name: Content check
         run: node scripts/check-content.mjs
 
+      # reason() scrubs provider errors for a public issue, and the order of its rules is the
+      # scrub: a token cut by the digit rule first would pass in pieces. Sub-second, no install.
+      - name: Scrub rule-order test
+        run: node --test scripts/lib/scrub.test.mjs
+
+      # The Edge Functions are deployed by hand (`--use-api`), so nothing else
+      # type-checks them before a tier runs them (mandate step 1, ADR 0080).
+      # Deno 2, the runtime's major (supabase/config.toml [edge_runtime]). Only when
+      # supabase/functions/ or this file changed — the same rule and fallback as video/ below.
+      - name: Did the Edge Functions change?
+        id: functions
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=HEAD^1
+          [ "$EVENT" = push ] && base="$BEFORE"
+          if git cat-file -e "$base^{commit}" 2>/dev/null && git diff --quiet "$base" HEAD -- supabase/functions/ .github/workflows/ci.yml; then
+            echo 'changed=false' >> "$GITHUB_OUTPUT"; echo 'supabase/functions/ unchanged — type-check skipped.'
+          else
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.functions.outputs.changed == 'true'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: v2.x
+
+      - name: Type-check Edge Functions
+        if: steps.functions.outputs.changed == 'true'
+        working-directory: supabase/functions
+        run: deno check */index.ts
+
       - name: Install platform dependencies
         working-directory: app-src
         run: npm ci

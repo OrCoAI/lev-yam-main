@@ -37,7 +37,7 @@ with many other MCPs and connectors in an easy way."*
 | Source | a count over `content/posts/` (each posted piece is one entry; the owner marks it posted) · the CI check's last run on `main` · `content/media.json` rows by `published` date · `Records/` sort notes |
 | Baseline (2026-10-12) | 0 of the last 4 weeks (nothing posted on any social channel since 2026-08-31; the site got story pairs only) · check does not exist · 0 photos/week · no session yet |
 | Target | **3 of the first 4 weeks** after the first pack · 0 findings · ≥ 3 photos/week · ≤ 30 min/session |
-| Check date | **2026-11-26** — the real first pack (posted from 2026-10-29) + 4 weeks; was 2026-11-16, planned from a first pack in the week of 2026-10-19. `weekly-review` lists it when due; the primary number is the Content freshness line of the 2026-11-29 report, whose four whole weeks are W44–W47, the first four of the pack |
+| Check date | **2026-11-26** — the real first pack (posted from 2026-10-29) + 4 weeks; was 2026-11-16, planned from a first pack in the week of 2026-10-19. `marketing-report` lists it when due (ADR 0073); the primary number is the Content freshness line of the 2026-11-29 report, whose four whole weeks are W44–W47, the first four of the pack |
 | Verdict owner | owner |
 
 "Cannot tell" on the primary number means the owner did not mark posts — a finding about the pack's

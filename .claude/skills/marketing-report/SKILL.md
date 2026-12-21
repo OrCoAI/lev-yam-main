@@ -37,7 +37,7 @@ Read the three files first, whole: `.reports/analytics.json`, `.reports/freshnes
 3. **Channels** (§1, §2): one row per channel, native numbers next to what the site saw from it, then
    the posts of the last 14 days. A channel's numbers are compared with its previous week.
 4. **Content freshness** (§3).
-5. **AI citations**: `n/a — no log yet (mandate item 3)`.
+5. **AI citations**: `n/a — no log yet (the AI-citation log the AI-search work starts)`.
 6. **Outcome checks due** (§4): plan files with a check date ≤ today and no verdict yet.
 7. **What the week means**: last to write, placed after *At a glance*. 3–5 lines, each one naming a
    number already in the report. A small number stays small: on this traffic a change of a few visits

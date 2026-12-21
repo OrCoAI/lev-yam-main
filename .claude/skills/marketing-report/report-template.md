@@ -92,6 +92,8 @@ Instagram  week ████████████████████ 1,2
 Google Business search terms (YYYY-MM): `…` n
 
 Not here by nature: Instagram stories (their numbers last 24 hours), the slides inside a carousel.
+A named gap, never guessed: Instagram's follows and unfollows — `follows_and_unfollows` comes back with no
+number (Meta's docs don't say which row is follows); the Followers Δ, week to week, is the net.
 
 ## Content freshness
 <!-- queries.md §3. While `paused` is set, the paused line replaces the first two bullets. -->
@@ -100,7 +102,7 @@ Not here by nature: Instagram stories (their numbers last 24 hours), the slides 
 - Photos published YYYY-MM … (last month …) · backlog … cards, … stale · story pairs past re-check: …
 
 ## AI citations
-n/a — no log yet (mandate item 3)
+n/a — no log yet (the AI-citation log the AI-search work starts)
 
 ## Outcome checks due
 <!-- queries.md §4 -->

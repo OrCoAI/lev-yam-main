@@ -49,8 +49,8 @@
 
   track.onWhatsAppClick(function (link) {
     track.whatsappClick({
-      source: link.getAttribute('data-bizevent-source') || 'story',
-      lang:   lang
+      cta:  link.getAttribute('data-bizevent-source') || 'story',
+      lang: lang
     });
   });
 })();

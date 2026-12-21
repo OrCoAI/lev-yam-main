@@ -28,7 +28,7 @@ fresh improvisation and the public-repo rules get re-discovered the hard way.
 | Source | this plan's publish log · `gh pr list --label video-guidelines` + the workflow's run summaries · `.reports/analytics.json` via `weekly-review` |
 | Baseline (today) | 0 reels published from a brief (2 built by hand outside the repo, rendered 2026-10-06, none posted) · 0 refresh runs · social-referred numbers: first read from the next weekly report (2026-10-11) |
 | Target | 4 reels published from briefs within 4 weeks of ship (1 a week: the weekend open house in HE and AR, then two initiative promos), each in both languages · 4 of 4 weekly runs produced a PR or a logged "no change", 0 auto-merged · social sessions > 0 and at least one `whatsapp_click` with a social source |
-| Check date | **2026-11-10** (planned ship 2026-10-13 + 4 weeks; corrected at close-out to the real merge date + 4 weeks) — `weekly-review` lists it when due |
+| Check date | **2026-11-10** (planned ship 2026-10-13 + 4 weeks; corrected at close-out to the real merge date + 4 weeks) — `marketing-report` lists it when due (ADR 0073) |
 | Verdict owner | owner |
 
 "Cannot tell" on the secondary number is a finding about the snapshot (does it break sessions

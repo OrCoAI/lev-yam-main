@@ -4,17 +4,11 @@
 // Conversion is WhatsApp only (decision: Or, 2026-10-12). No form, no backend.
 const WA_NUMBER = '972506669138';
 
-// ── Dynatrace business events ─────────────────────────────────
-// dynatrace.sendBizEvent is the correct API (not dtrum). Cached once at startup.
-const _dtSendBizEvent = typeof dynatrace !== 'undefined' && typeof dynatrace.sendBizEvent === 'function'
-  ? dynatrace.sendBizEvent.bind(dynatrace)
-  : null;
-
-function sendBizEvent(type, data = {}) {
-  if (!_dtSendBizEvent) return;
+// ── Analytics (GA4, ADR 0092) ─────────────────────────────────
+// Through js/wa-track.js, which fills in page_slug from <body data-page-slug>.
+function track(name, params = {}) {
   try {
-    // lang/page as on b2b.levyam.com (its history); event.lang/event.page_slug as on the rest of the site
-    _dtSendBizEvent(type, { ...data, lang: currentLang, page: 'venue-landing', 'event.lang': currentLang, 'event.page_slug': 'business' });
+    if (window.LevYamTrack) window.LevYamTrack.event(name, { ...params, lang: currentLang });
   } catch (_) { /* never let analytics break the page */ }
 }
 
@@ -380,7 +374,7 @@ function initLangSwitch() {
       applyLanguage(next);
       // remembered only here, on an explicit choice (js/stories.js keeps the same rule)
       try { localStorage.setItem('lev-yam-lang', next); } catch (_) { /* ignore */ }
-      sendBizEvent('levyam.language_switch', { 'lang.from': from, 'lang.to': next });
+      track('language_switch', { from, to: next });
     });
   });
 }
@@ -679,7 +673,7 @@ function goToStep(step, { via = 'next' } = {}) {
   // Screen readers hear the new question; keyboard users continue from it
   const heading = document.querySelector(`.step[data-step="${step}"] .step-q`);
   if (heading) heading.focus({ preventScroll: true });
-  sendBizEvent('levyam.planner.step', { from, to: step, via });
+  track('planner_step', { planner: 'business', from, to: step, via });
 }
 
 function choose(btn) {
@@ -693,7 +687,7 @@ function choose(btn) {
       ? planner.comps.filter((c) => c.value !== value)
       : [...planner.comps, { value, labelKey: btn.dataset.label }];
     refreshWhatsAppLinks({ changed: 'comp' });
-    sendBizEvent('levyam.planner.select', { group, value, selected: !wasPressed });
+    track('planner_select', { group, option: value, selected: !wasPressed });
     return;
   }
 
@@ -705,7 +699,7 @@ function choose(btn) {
     ? { value, msgKey: btn.dataset.msg, labelKey: btn.dataset.label }
     : value;
   refreshWhatsAppLinks({ changed: group });
-  if (!wasPressed) sendBizEvent('levyam.planner.select', { group, value, selected: true });
+  if (!wasPressed) track('planner_select', { group, option: value, selected: true });
   clearTimeout(advanceTimer);
   advanceTimer = setTimeout(() => goToStep(nextStep(), { via: 'answer' }), ADVANCE_MS);
 }
@@ -781,23 +775,14 @@ function initTracking() {
     if (wa) {
       try {
         if (window.LevYamTrack) {
-          window.LevYamTrack.whatsappClick({ source: 'business_' + wa.dataset.wa, lang: currentLang });
+          window.LevYamTrack.whatsappClick({ cta: 'business_' + wa.dataset.wa, lang: currentLang });
         }
       } catch (_) { /* analytics never break the click */ }
-      sendBizEvent('levyam.whatsapp.click', {
-        source: wa.dataset.wa,
-        event_type: planner.event ? planner.event.value : '',
-        group_size: planner.size || '',
-        when: planner.when || '',
-        components: planner.comps.map((c) => c.value).join(','),
-        has_selection: Boolean(planner.event || planner.size || planner.when || planner.comps.length),
-        planner_step: currentStep,
-      });
       return;
     }
     const cta = e.target.closest('[data-track]');
     if (cta) {
-      sendBizEvent('levyam.cta.click', { source: cta.dataset.track, target: cta.getAttribute('href') });
+      track('cta_click', { cta: cta.dataset.track, target: cta.getAttribute('href') });
     }
   });
 }
@@ -899,12 +884,7 @@ function togglePillar(pillar, { forceOpen = false, source = 'click' } = {}) {
     setPillarOpen(pillar, willOpen);
   }
 
-  sendBizEvent('levyam.pillar.toggle', {
-    pillar: pillar.id,
-    action: willOpen ? 'open' : 'close',
-    scope: desktopMQ.matches ? 'all' : 'single',
-    source,
-  });
+  track('pillar_toggle', { pillar: pillar.id, action: willOpen ? 'open' : 'close', via: source });
 }
 
 function initPillars() {

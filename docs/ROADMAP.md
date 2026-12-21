@@ -203,7 +203,10 @@ time every week, and no empty week.*
       run, and `VIDEO_GUIDELINES_PAT`, set 2026-10-06, may end on 01-04)* —
       [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) §3,
       [ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md) → *debt paid,
-      nothing expiring*
+      nothing expiring*. **One PR, planned 2026-12-20:** the run sheet
+      [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md) (branch `step1-hygiene`, merge by 12-30;
+      [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md),
+      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md))
   - [ ] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
         2026-12-10), then re-run the staging grant audit (last run 2026-11-25) and re-test the users admin functions
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
@@ -235,10 +238,11 @@ time every week, and no empty week.*
         skill, and the weekly review's Alerts line and its "cost per merged PR: n/a until H9.5-E"; sweep the notes that
         still call the home deferred (`agent-report.yml`'s rotation comment, `master-execution-plan.md`,
         `marketing-analytics-wiring.md`)
-  - [ ] **Bluebox, the only alert source left:** no weekly review has been able to read it (`weekly-review.yml` tells
-        the agent to write `n/a`), and span delivery was never confirmed (#62, #208). Confirm spans arrive, and that
-        taking Dynatrace out does not cut them (`supabase/README.md` gives the exporter a Dynatrace address); then give
-        the weekly review a read, or have it say plainly that nothing watches the platform
+  - [ ] **Bluebox, the only alert source left — removed** ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)):
+        no weekly review could read it, and spans were confirmed once, on 2026-08-12, never since (#62, #208). The
+        owner took it out until the 2027-04-01 review: `otel.ts` and every `traced()` wrapper go, the OTEL secrets
+        are unset on both tiers, the `bluebox-*` and `production-query` skills go, and the weekly review says plainly
+        that nothing watches the platform. **Built 2026-12-20 in [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md)**
   - [ ] **Instruction-file hygiene** (Tier A; it touches `.github/workflows/`, so staging verification applies; was due
         before the 2026-11-01 monthly run): (a) the close-out ritual in CLAUDE.md also says "update
         `docs/modules/<module>.md`"; (b) `quarterly-review/evidence-pack.md` names ADR 0045 as a live deferral — point
@@ -466,7 +470,8 @@ deadline does not move, and in a week both need the owner the mandate step goes 
 ## The 2027-01-01 re-check list — decided 2026-12-10 ✅
 
 *ADR 0045's list was decided at the early quarterly review ([ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)):
-the observability home is retired (the dead RUM tag goes, the events worth keeping move to GA4, Bluebox stays);
+the observability home is retired (the dead RUM tag goes, the events worth keeping move to GA4, Bluebox stays —
+*reversed 2026-12-20: Bluebox goes too, [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)*);
 the passkey library bump, the credentials session, the break-glass check and the skill evals run in step 1 of
 the Dec–Feb mandate. An eighth item, added by the then-unmerged ADR 0074 — Arize tracing of Claude Code sessions,
 keep or drop — is decided in the same step. The 2027-01-01 review becomes a short progress check of that mandate.*

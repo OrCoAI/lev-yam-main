@@ -10,12 +10,17 @@ description: >
   "פוסטים לשבוע". Not for a story page (story-author), a reel (new-video) or a sort alone
   (media-intake).
 metadata:
-  version: '0.4.0'
+  version: '0.5.0'
 ---
 
 # Content week
 
 Claude drafts; the owner posts — every channel in `content/channels.json` is `draft` (ADR 0068 §2).
+
+**Paused first:** while `content/channels.json` carries a `paused` block, the session is one line —
+*"The weekly pack is paused since <from>, until <until> (ADR <adr>)."* — and stops: no intake, no
+cards, no pack, no PR. The owner lifts the pause by removing the block (ADR 0081).
+
 **Read first, every time:** [`content/README.md`](../../../content/README.md),
 [`content/VOICE.md`](../../../content/VOICE.md), `content/channels.json`, `FACTS.md`, ADR 0070 (themes
 are audiences, business first), `content/backlog.md`, `content/calendar.md` and the post records of
@@ -75,8 +80,9 @@ Propose the week as one table and one closed multi-select (yes / no per piece):
   channel's presets;
 - **business first** (ADR 0070): `companies` and `private` carry at least half; a calendar hook due
   within six weeks goes in;
-- **November 2026 (ADR 0072):** one idea cut for all four channels, the Instagram piece a 5-slide
-  carousel, plus seven wordless daily photos for the week ahead, each cut `story` and `ig-post`;
+- **the week's shape is the cadence's:** `cadence` in `content/channels.json` holds the target and the
+  ADR that set it names the shape (November 2026's was ADR 0072; a new cadence comes with its own —
+  ask the owner which, when none is named) — read it there, never from this file;
 - each piece's media IDs — a picked or published original whose consent covers `social` (or shows no
   recognisable person); a WhatsApp copy only where its preset allows one and the size fits;
 - **one experiment for the pack**: a written hypothesis (hook, format, posting time, language first,

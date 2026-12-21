@@ -26,10 +26,12 @@ destination. Everything else is the module's own UI.
   metric** table — `.claude/skills/feature-spec/plan-template.md` is the shape. A module with
   no named metric cannot be validated later, only admired; `marketing-report` lists the check when
   it comes due and the verdict is appended to the plan under **Outcome check**.
-- [ ] **Instrumentation is part of the slice, not a follow-up.** If the metric is a Dynatrace
-  bizevent or a GA4 event, the emitting code ships with the feature — allow-listed attributes
-  only, never PII or error text, telemetry additive and never load-bearing
-  ([ADR 0013](decisions/0013-platform-telemetry-separate-envs-allow-list-additive.md), ARCHITECTURE §6b).
+- [ ] **Instrumentation is part of the slice, not a follow-up.** If the metric is a GA4 event (a
+  public surface, through `js/wa-track.js` — a new event is a decision, ADR 0006), the emitting code
+  ships with the feature: no PII in a parameter, analytics additive and never load-bearing. A
+  platform metric is a DB count or a module report: the platform has no telemetry until the
+  2027-04-01 review ([ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md),
+  ARCHITECTURE §6b).
 - [ ] **Answer the two spine questions** (design:
   [plans/cross-module-foundation.md](plans/cross-module-foundation.md)):
   1. *What does this module project into `events`?* Anything with a date on the shared

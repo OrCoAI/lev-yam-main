@@ -14,7 +14,8 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
   missed `https://staging.levyam.com`. The fix is in code since 2026-08-12 (ff9578b; today
   `supabase/functions/_shared/http.ts:18`) but was never confirmed on the staging site. Re-test invite / delete /
   deactivate / password / confirm-email there after the staging database password reset (roadmap Phase 2b, step 1),
-  then move this to Done.
+  then move this to Done. The step-1 PR ([hygiene-2026-12.md](../plans/hygiene-2026-12.md)) redeploys both functions
+  (tracing removed, ADR 0093; `requireUser` closes over the admin client), so the same re-test signs off both.
 
 ## Done (cont.)
 
