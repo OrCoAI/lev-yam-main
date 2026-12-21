@@ -7,7 +7,8 @@
     could steer its edit to this instruction file, and the merge is the only human look.
   - Instead, the PR is to open with a three-line summary (what changed, why, what to check). The agent writes it
     at the top of its Changelog entry, and the publish job, which has no agent, lifts it to the top of the PR
-    body. To be built as a Tier-A change to `video-guidelines-refresh.yml`.
+    body as plain text, with links, mentions, HTML and code stripped, labelled as the agent's words beside the job's own count of the lines the diff adds and removes. If the three lines are missing, the PR says so
+    and still opens. Built 2026-12-21 in `video-guidelines-refresh.yml`.
 - **Decided by:** owner (kickoff alignment, 2026-10-06) + Claude Code
 - **Source:** the owner's request "We are going to start using Remotion inside our project" with a
   research document (2026-10-06); the eight alignment answers recorded in
