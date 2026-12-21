@@ -434,7 +434,8 @@ deadline does not move, and in a week both need the owner the mandate step goes 
       (ADRs 0082–0084); **Gate 1 approved 2026-12-10**; both design mocks approved 2026-12-17, which added
       the next step on every quote and the two recorded payments
       ([ADR 0091](decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md))
-  - [ ] PR 1 — the customer page at `/quote/` with made-up data
+  - [x] PR 1 — the customer page at `/quote/` with made-up data — #242, live 2026-12-21 after three review
+        rounds on staging
   - [ ] PRs 2–11 — per the plan's build sequence
 
 ## Parked until a trigger *(deferred)*

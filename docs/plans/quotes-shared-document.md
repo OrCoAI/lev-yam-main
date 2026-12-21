@@ -250,9 +250,11 @@ and posted finance entries stay in the books.
 ## Open questions
 
 - **Blocking:** none.
-- **Non-blocking:** the four checkpoints above; and three things only real devices answer, in
-  PR 1 — whether WhatsApp keeps the `#` part of a link on iOS and Android, whether print works in
-  the browser WhatsApp opens, and which forwarded-IP header the function can trust.
+- **Non-blocking:** the four checkpoints above; and three things only real devices answer, planned
+  for PR 1 — whether WhatsApp keeps the `#` part of a link on iOS and Android, whether print works in
+  the browser WhatsApp opens, and which forwarded-IP header the function can trust. PR 1 shipped
+  (2026-12-21) without them: the mock has no real link and no function. They are checked in PR 6,
+  the first PR with a real link.
 
 ## Decisions made on the way
 
@@ -265,6 +267,8 @@ and posted finance entries stay in the books.
 | 2026-12-10 | On the mock: the event details are six tidy tiles, and a customer's edit to one is a **request the owner accepts** — chosen over saving at once, over per-person lines following the count, and over keeping the details read-only | this plan |
 | 2026-12-17 | The build starts now, beside the mandate, not from March; the mandate's deadline and "mandate first" stand | [0090](../decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md) |
 | 2026-12-17 | On the two mocks, approved that day: every quote names its next step and whose turn it is; two recorded payments, deposit then balance, through the finance spine; "deposit paid" is a derived stage; the balance is Lev Yam's task on the event day; approvals in either order; four steps on the customer's page; the customer page's look | [0091](../decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md) |
+| 2026-12-20 | On PR 1's review rounds: after the signing every section of the page folds to its heading; the PDF is its own designed A4 document, not a print of the screen — a first page per document, then each section on a new page, no block cut across two pages, and the word "נספח" nowhere | this plan |
+| 2026-12-21 | A document's first page always prints as one page: Chromium, which prints the A4 page asked for and reports its height, keeps the full first page and fills it; every other browser (Safari, every iPhone browser) gets a compact first page that fits Letter paper and added margins | this plan |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification
