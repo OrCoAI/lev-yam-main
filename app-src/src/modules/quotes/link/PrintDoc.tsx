@@ -16,6 +16,16 @@ import { hasContract, usePayLines } from './view'
 /** The facts under a quote's title. The customer and the kind of event are the title itself, so they are not said twice. */
 const COVER_FACTS = FACT_KEYS.filter((k) => k !== 'customer' && k !== 'type')
 
+// A document's first page has to hold on whatever paper and margins the browser prints with. Only
+// Chromium prints the page link.css asks for (A4, its margins) and tells the page its height (100vh
+// is the page's area): there the first page keeps its full size and spreads what is left of the page
+// between its blocks. Every other browser (Safari on a phone above all) may print on Letter or add
+// its own margins, header and footer, and is not told: there the first page is compact, about
+// 200mm (210mm with a long title or customer), and still fits Safari's print on Letter with half an
+// inch of margins added to ours. (`userAgentData` exists on https pages only: on
+// plain http, a LAN address in testing, Chromium gets the compact page too.)
+const FULL = 'userAgentData' in navigator
+
 // A zigzag's teeth are counted from its length on paper, so a tooth is as long on every side of
 // every stamp. The lengths are link.css's, in mm: change one there, change it here.
 const TOOTH_MM = 3.5
@@ -23,11 +33,11 @@ const teethIn = (mm: number): number => Math.round(mm / TOOTH_MM)
 /** A4 less the page's side margins (@page) */
 const PAGE_W = teethIn(180)
 /** the title stamp (.pd-title), and the lower one of a contract's first page (.short) */
-const TITLE_H = teethIn(72)
-const TITLE_SHORT_H = teethIn(64)
+const TITLE_H = teethIn(FULL ? 72 : 52)
+const TITLE_SHORT_H = teethIn(FULL ? 64 : 46)
 /** a signature box (.pd .sig): half the page less the gap between the two */
 const SIG_W = teethIn(87)
-const SIG_H = teethIn(40)
+const SIG_H = teethIn(FULL ? 40 : 35)
 
 type Pt = readonly [x: number, y: number]
 
@@ -134,7 +144,7 @@ function Details() {
   const { t } = useT()
   const { q } = useLink()
   return (
-    <section className="pd-sec">
+    <section>
       <Band title={t('details')} icons={[IMG.details]} />
       <dl className="pd-tiles">
         {COVER_FACTS.map((k) => (
@@ -199,12 +209,15 @@ function TotalCallout({ agreed }: { agreed: boolean }) {
   )
 }
 
+/** The space between two blocks of a first page: the page's spare height, shared out (FULL), or a fixed gap. */
+const Gap = () => <i className="pd-gap" aria-hidden="true" />
+
 /** The quote's first page: whose event, when, what it holds and what it comes to. */
 function QuoteCover({ agreed }: { agreed: boolean }) {
   const { t } = useT()
   const { s, q } = useLink()
   return (
-    <>
+    <div className="pd-cover">
       <Letterhead ids={[[t('quote'), q.number], [t('version'), q.version], agreed ? [t('contract'), `C-${q.number}`] : [t('updatedOn'), q.updated]]} />
       <TitleStamp
         eyebrow={
@@ -216,10 +229,12 @@ function QuoteCover({ agreed }: { agreed: boolean }) {
         title={q.type}
         sub={q.customer}
       />
+      <Gap />
       <Details />
+      <Gap />
       <Included />
       <TotalCallout agreed={agreed} />
-    </>
+    </div>
   )
 }
 
@@ -227,7 +242,7 @@ function KeyFacts() {
   const { t, tn } = useT()
   const { q, tot } = useLink()
   return (
-    <section className="pd-sec">
+    <section>
       <Band title={t('keyFacts')} icons={[IMG.keyFacts]} />
       <dl className="pd-tiles">
         <Tile label={t('type')}>{q.type}</Tile>
@@ -260,7 +275,7 @@ function Signatures() {
   const { s, isSigned } = useLink()
   const frame = <Frame across={SIG_W} down={SIG_H} />
   return (
-    <section className="pd-sec">
+    <section>
       {isSigned && s.signed ? (
         <>
           <Band title={t('signedTitle')} icons={[IMG.signedTitle]} note={tn('signedOn', { d: <Num>{s.signed.d}</Num>, t: <Num>{s.signed.t}</Num> })} />
@@ -378,20 +393,24 @@ function ContractPages() {
   const { q, isSigned } = useLink()
   return (
     <>
-      <Letterhead ids={[[t('contract'), `C-${q.number}`], [t('quote'), q.number], [t('version'), q.version]]} />
-      <TitleStamp
-        eyebrow={
-          <>
-            {t('contract')} <Num>C-{q.number}</Num>
-            {isSigned && <span className="pd-chip">{t('sSigned')}</span>}
-          </>
-        }
-        title={t('contractTitle')}
-        sub={t('parties', { c: q.customer })}
-        short
-      />
-      <KeyFacts />
-      <Signatures />
+      <div className="pd-cover">
+        <Letterhead ids={[[t('contract'), `C-${q.number}`], [t('quote'), q.number], [t('version'), q.version]]} />
+        <TitleStamp
+          eyebrow={
+            <>
+              {t('contract')} <Num>C-{q.number}</Num>
+              {isSigned && <span className="pd-chip">{t('sSigned')}</span>}
+            </>
+          }
+          title={t('contractTitle')}
+          sub={t('parties', { c: q.customer })}
+          short
+        />
+        <Gap />
+        <KeyFacts />
+        <Gap />
+        <Signatures />
+      </div>
       <Clauses />
     </>
   )
@@ -405,7 +424,7 @@ export function PrintDoc() {
   const { s } = useLink()
   const agreed = hasContract(s.view)
   return (
-    <div className="pd" data-sub={agreed ? s.sub : undefined}>
+    <div className={FULL ? 'pd full' : 'pd'} data-sub={agreed ? s.sub : undefined}>
       {agreed && (
         <div className="pd-of-contract">
           <ContractPages />
