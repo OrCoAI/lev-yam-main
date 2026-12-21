@@ -250,7 +250,61 @@ at 360 / 390 / 1280, no overflow; the platform's lint, unit tests and build; the
 
 ## Close-out
 
-*(written when the PR merges)*
+*(2026-12-21, the day the PR merged.)*
+
+**What shipped:** [#246](https://github.com/OrCoAI/lev-yam-main/pull/246), parts A–G as above, merged 2026-12-21
+09:27 UTC; nine days before the 12-30 deadline. Everything in step 1 is done except the owner's **credentials
+session** (action 2, by 12-31; `VIDEO_GUIDELINES_PAT` before 01-04), so step 1's roadmap line stays open for that
+one sub-line.
+
+**Applied to the tiers, by hand:**
+- **Staging** (12-21): `70_` through the management API, `notify pgrst`, grant audit 18 drift → 0. The anon
+  `events.feed` / `events.passed` read, and the three grants checked by `has_function_privilege`. The five functions
+  deployed (`--no-verify-jwt --use-api`, as they were live). The `OTEL_*` secrets (4) unset one at a time. The branch
+  was merged onto `staging` and the deploy came back green.
+- **Prod** (12-21, the owner's go-ahead): the five functions deployed. The `OTEL_*` secrets (4) unset one at a time.
+  `70_` applied at 09:27:15 UTC with the audit going 18 → 0 drift, then the merge eleven seconds later. The merge's
+  deploy passed its grant audit and the production smoke check; no `deploy.yml` run fell in the gap. Checked from
+  outside afterwards: no Dynatrace on any page, the new `wa-track.js`, passkey `login/options` answering.
+- **No permission rows changed.** Nothing was deleted from either database. The only staging writes were the test
+  passkey (removed) and the seed staff account's admin actions (returned to its seed state).
+
+**Staging checks, run by Claude at the owner's request** (the owner signed off on them):
+- The passkey round trip through the built UI with a virtual authenticator.
+- The users admin actions (the module log's Done entry).
+- Every GA4 event and a share in both languages.
+- Quotes and `/quote/`.
+- A rolled-back staff edit on an event, proving the triggers still fire after `70_`.
+
+**Decided on the way** (all recorded the same day):
+- The passkey cap is 300 a minute, global (the gate decision above).
+- `claude-code-action` bumps wait for the owner, and `check-tier.mjs` derives the Tier-A line for dependabot's
+  workflow PRs rather than the workflow writing it. Both are amendments to
+  [ADR 0085](../decisions/0085-github-actions-bumps-auto-merge-after-seven-days-majors-wait.md), now in force.
+- The deploy order became "prod and merge minutes apart" (part A).
+
+**Left out, as follow-ups** (ordinary, no block; none blocks a later step):
+- One shared deny / handler wrapper for the five Edge Functions.
+- A default-privileges revoke in place of the per-function list. The grant audit cannot read default ACLs yet.
+- One table for dependabot's classes in `check-tier.mjs`, and one auto-merge job for both ecosystems.
+- The "no `gh`" sentence said once in `agent-report.yml`.
+- `data-bizevent-source` → `data-cta`: the attribute's name outlived Dynatrace. Its values are uneven as well
+  (`happening-header` beside `stories_header`, and the shared chrome sends `stories_header` from `/happening/`), and
+  GA4 reports them verbatim as `cta`.
+- `Promise.all` for the passkey purge and the rate count.
+- A real invite, reset and delete on staging, the next time a test inbox exists.
+
+**Alignment:**
+- **VISION:** hygiene serves no circle directly. It removes the debt and the expiring parts (ADR 0079 / 0080 §3)
+  before the community and marketing steps build on the platform.
+- **ARCHITECTURE:**
+  - Permissions stay DB-first. `70_` narrows EXECUTE, the RLS matrix asserts the class, and the audit makes it fatal.
+  - The schema lives in `supabase/schema/`, applied by hand per tier with no `db push`.
+  - No PII in telemetry, because there is no telemetry until the 2027-04-01 review (ADR 0093). ARCHITECTURE §6b
+    says so, and the quote link's allow-list rule now also covers its logs.
+- **No drift found.**
+
+The owner has the summary (the session of 2026-12-21).
 
 ## Where this came from
 
