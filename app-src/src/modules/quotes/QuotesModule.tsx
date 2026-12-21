@@ -18,12 +18,12 @@ import { dbDate, eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
 import NewQuoteModal from './NewQuoteModal'
 import SettingsModal from './SettingsModal'
+import { showsVat } from './totals'
 import { useToday } from './useToday'
 import type { ChecklistItem, ContractRow, QuoteRow, QuoteStatus } from './types'
-import { isConfirmed, isWaitingPayment } from './types'
+import { isConfirmed, isWaitingPayment, STATUSES } from './types'
 import './quotes.css'
 
-const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
 type ViewMode = 'live' | 'happy' | 'archive' | 'all'
 /** 'waiting_payment' is a derived filter (confirmed + event date passed + not paid),
  *  not a real quotes.status value — see isWaitingPayment. */
@@ -508,9 +508,7 @@ export default function QuotesModule() {
                   (q.discount_pct ?? 0) > 0 && subtotal > 0 && q.final_price != null && subtotal !== q.final_price
                 // same tweaks read as contractDataFromQuote — a quote saved with
                 // the VAT toggle off must not claim its total includes VAT
-                const withVat =
-                  (q.content as { tweaks?: { showVat?: boolean } } | null)?.tweaks?.showVat !== false
-                const showVat = q.final_price != null && q.final_price > 0 && withVat
+                const showVat = q.final_price != null && q.final_price > 0 && showsVat(q.content)
                 const done = q.prep_checklist.filter((it) => it.done).length
                 const clTotal = q.prep_checklist.length
                 const waiting = waitingIds.has(q.id)

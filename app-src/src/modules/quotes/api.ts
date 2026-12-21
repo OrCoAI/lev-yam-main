@@ -2,6 +2,9 @@
 // user's JWT — RLS + the triggers in 30_quotes.sql enforce all invariants
 // (stamps, immutability, event confirmation); this file just moves data.
 import { quotes } from '../../lib/supabase'
+import { newContent, readDefaults } from './content'
+import type { QuoteDefaults } from './content'
+import { showsVat } from './totals'
 import { formatDate } from './format'
 import type {
   CatalogItem,
@@ -25,7 +28,7 @@ export interface AllData {
 // silently dropped and must surface as an error (it reaches alert() directly,
 // hence the bilingual text).
 const WRITE_DENIED = 'השמירה נדחתה — אין הרשאה מתאימה / تم رفض الحفظ — لا توجد صلاحية مناسبة'
-function assertWritten(data: unknown[] | null): void {
+function assertWritten<T>(data: T[] | null): asserts data is T[] {
   if (!data || data.length === 0) throw new Error(WRITE_DENIED)
 }
 
@@ -71,19 +74,24 @@ export async function createQuote(fields: {
   hours: string
   lead_source_id: string // '' = none picked
 }): Promise<QuoteRow> {
+  // a new quote is a vertical one, starting from the settings' defaults (deposit, VAT, the two texts)
+  const content = newContent(readDefaults((await getSettings()).quote_defaults))
   const { data, error } = await quotes()
     .from('quotes')
-    .insert({ ...fields, event_date: fields.event_date || null, lead_source_id: fields.lead_source_id || null })
+    .insert({ ...fields, event_date: fields.event_date || null, lead_source_id: fields.lead_source_id || null, content })
     .select()
     .single()
   if (error) throw new Error(error.message)
   return data as QuoteRow
 }
 
-export async function updateQuote(id: string, patch: Partial<QuoteRow>): Promise<void> {
-  const { data, error } = await quotes().from('quotes').update(patch).eq('id', id).select('id')
+/** Writes the patch and returns the row as the database now holds it — its totals and the dates a
+ *  status change stamps are the database's, not the caller's. */
+export async function updateQuote(id: string, patch: Partial<QuoteRow>): Promise<QuoteRow> {
+  const { data, error } = await quotes().from('quotes').update(patch).eq('id', id).select()
   if (error) throw new Error(error.message)
   assertWritten(data)
+  return data[0] as QuoteRow
 }
 
 export const setQuoteStatus = (id: string, status: QuoteStatus) => updateQuote(id, { status })
@@ -105,8 +113,7 @@ export async function deleteQuote(id: string): Promise<void> {
  *  so both paths always agree. Empty quote fields are skipped on re-import to
  *  never wipe values typed on the contract. */
 export function contractDataFromQuote(quote: QuoteRow): Record<string, string> {
-  const tweaks = (quote.content as { tweaks?: { showVat?: boolean } } | null)?.tweaks
-  const withVat = tweaks?.showVat !== false // template default is VAT on
+  const withVat = showsVat(quote.content) // the switch as the totals rule reads it; on by default
   const amount = quote.final_price ?? quote.subtotal
   const out: Record<string, string> = {
     customerName: quote.customer_name,
@@ -117,10 +124,12 @@ export function contractDataFromQuote(quote: QuoteRow): Record<string, string> {
     eventType: quote.event_type,
     guests: quote.guests,
   }
+  // as the quote states them: a vertical quote's total is to the agora, its deposit percent to the hundredth
+  const exact = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })
   if (amount != null && amount > 0)
-    out.price = `${Math.round(amount).toLocaleString('en-US')} ₪ ${withVat ? '(כולל מע״מ)' : '(לא כולל מע״מ)'}`
+    out.price = `${exact(amount)} ₪ ${withVat ? '(כולל מע״מ)' : '(לא כולל מע״מ)'}`
   if (quote.deposit_pct != null && quote.deposit_pct > 0)
-    out.paymentTerms = `מקדמה ${Math.round(quote.deposit_pct)}% בהזמנה, היתרה ביום האירוע`
+    out.paymentTerms = `מקדמה ${Number(quote.deposit_pct)}% בהזמנה, היתרה ביום האירוע`
   for (const k of Object.keys(out)) if (!out[k]) delete out[k]
   return out
 }
@@ -181,14 +190,19 @@ export async function getSettings(): Promise<QuoteSettings> {
   return data as QuoteSettings
 }
 
-export async function saveDefaultChecklist(items: string[]): Promise<void> {
-  const { data, error } = await quotes()
-    .from('settings')
-    .update({ default_prep_checklist: items })
-    .eq('id', true)
-    .select('id')
+async function updateSettings(patch: Partial<QuoteSettings>): Promise<void> {
+  const { data, error } = await quotes().from('settings').update(patch).eq('id', true).select('id')
   if (error) throw new Error(error.message)
   assertWritten(data)
+}
+
+export const saveDefaultChecklist = (items: string[]) => updateSettings({ default_prep_checklist: items })
+
+/** Writes the defaults a new quote starts with. The other keys of quote_defaults (the deposit's
+ *  due days, read by the money plan) are kept: the row is read, merged and written back. */
+export async function saveQuoteDefaults(d: QuoteDefaults): Promise<void> {
+  const current = (await getSettings()).quote_defaults
+  await updateSettings({ quote_defaults: { ...current, ...d } })
 }
 
 export async function getOwnerSignature(): Promise<string> {
@@ -214,9 +228,10 @@ export async function saveOwnerSignature(dataUrl: string): Promise<void> {
 
 type ListTable = 'catalog_items' | 'lead_sources'
 
-/** the live (not archived) rows, in their order */
-async function listActive<T>(table: ListTable): Promise<T[]> {
-  const { data, error } = await quotes().from(table).select('*').eq('active', true).order('sort')
+/** the rows in their order: the live ones, or with the archived ones too */
+async function listRows<T>(table: ListTable, withArchived = false): Promise<T[]> {
+  const all = quotes().from(table).select('*')
+  const { data, error } = await (withArchived ? all : all.eq('active', true)).order('sort')
   if (error) throw new Error(error.message)
   return (data as T[]) ?? []
 }
@@ -233,11 +248,13 @@ async function archiveRow(table: ListTable, id: string): Promise<void> {
   assertWritten(data)
 }
 
-export const listCatalog = () => listActive<CatalogItem>('catalog_items')
+export const listCatalog = () => listRows<CatalogItem>('catalog_items')
 export const addCatalogItem = (item: Pick<CatalogItem, 'vertical' | 'name' | 'description' | 'price' | 'sort'>) =>
   insertRow<CatalogItem>('catalog_items', item)
 export const archiveCatalogItem = (id: string) => archiveRow('catalog_items', id)
 
-export const listLeadSources = () => listActive<LeadSource>('lead_sources')
+export const listLeadSources = () => listRows<LeadSource>('lead_sources')
+/** archived sources too: a quote keeps naming the source it was given */
+export const listAllLeadSources = () => listRows<LeadSource>('lead_sources', true)
 export const addLeadSource = (label: string, sort: number) => insertRow<LeadSource>('lead_sources', { label, sort })
 export const archiveLeadSource = (id: string) => archiveRow('lead_sources', id)

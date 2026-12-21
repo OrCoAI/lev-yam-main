@@ -1285,15 +1285,17 @@ select pg_temp.assert_totals($vectors$
 {"name": "flat: unreadable numbers are 0, readable prefixes count", "content": {"items": [{"qty": "x", "price": "100"}, {"qty": "1.5.2", "price": "₪ 200 לאדם"}, {"qty": null, "price": "50"}, {"desc": "no numbers"}], "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "abc", "discountPct": ""}, "expect": {"net": 300, "vat": 54, "total": 354, "layout": "flat", "balance": 354, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 300, "byVertical": null, "depositPct": 0, "discountPct": 0}},
 {"name": "flat: an empty item list totals 0", "content": {"items": [], "tweaks": {}}, "expect": {"net": 0, "vat": 0, "total": 0, "layout": "flat", "balance": 0, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 0, "byVertical": null, "depositPct": 30, "discountPct": 0}},
 {"name": "no items array: no totals yet", "content": {"greeting": "שלום"}, "expect": null},
-{"name": "verticals: the demo quote", "content": {"items": [{"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "40", "price": "10", "vertical": "food"}, {"qty": "40", "price": "40", "vertical": "food"}, {"qty": "1", "price": "1000", "vertical": "content"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 500.0, "subtotal": 5000.0, "byVertical": {"food": 2000.0, "venue": 2000.0, "content": 1000.0}, "depositPct": 30, "discountPct": 10}},
-{"name": "verticals: every amount rounded to the agora and still adds up", "content": {"items": [{"qty": "3", "price": "33.33", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "7"}, "expect": {"net": 92.99, "vat": 16.74, "total": 109.73, "layout": "verticals", "balance": 76.81, "deposit": 32.92, "vatRate": 0.18, "discount": 7.0, "subtotal": 99.99, "byVertical": {"food": 99.99}, "depositPct": 30, "discountPct": 7}},
-{"name": "verticals: VAT rounds a true half up", "content": {"items": [{"qty": "1", "price": "854.25", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 854.25, "vat": 153.77, "total": 1008.02, "layout": "verticals", "balance": 1008.02, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 854.25, "byVertical": {"venue": 854.25}, "depositPct": 0, "discountPct": 0}},
-{"name": "verticals: the deposit to the agora (1005 × 30%)", "content": {"items": [{"qty": "1", "price": "1005", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1005.0, "vat": 0.0, "total": 1005.0, "layout": "verticals", "balance": 703.5, "deposit": 301.5, "vatRate": 0.18, "discount": 0.0, "subtotal": 1005.0, "byVertical": {"venue": 1005.0}, "depositPct": 30, "discountPct": 0}},
-{"name": "verticals: no float noise (0.1 + 0.2)", "content": {"items": [{"qty": "1", "price": "0.1", "vertical": "food"}, {"qty": "1", "price": "0.2", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 0.3, "vat": 0.0, "total": 0.3, "layout": "verticals", "balance": 0.3, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 0.3, "byVertical": {"food": 0.3}, "depositPct": 0, "discountPct": 0}},
-{"name": "verticals: a fractional quantity and a sub-agora price", "content": {"items": [{"qty": "2.5", "price": "100.005", "vertical": "content"}, {"qty": "1", "price": "0.125", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.17, "depositPct": "33.33", "discountPct": "12.5"}, "expect": {"net": 218.89, "vat": 37.21, "total": 256.1, "layout": "verticals", "balance": 170.74, "deposit": 85.36, "vatRate": 0.17, "discount": 31.27, "subtotal": 250.16, "byVertical": {"venue": 0.13, "content": 250.03}, "depositPct": 33.33, "discountPct": 12.5}},
+{"name": "verticals: the demo quote", "content": {"items": [{"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "40", "price": "10", "vertical": "food"}, {"qty": "40", "price": "40", "vertical": "food"}, {"qty": "1", "price": "1000", "vertical": "content"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 500.0, "subtotal": 5000.0, "byVertical": {"food": 2000.0, "venue": 2000.0, "content": 1000.0}, "depositPct": 30, "discountPct": 10}},
+{"name": "verticals: every amount rounded to the agora and still adds up", "content": {"items": [{"qty": "3", "price": "33.33", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "7"}, "expect": {"net": 92.99, "vat": 16.74, "total": 109.73, "layout": "verticals", "balance": 76.81, "deposit": 32.92, "vatRate": 0.18, "discount": 7.0, "subtotal": 99.99, "byVertical": {"food": 99.99}, "depositPct": 30, "discountPct": 7}},
+{"name": "verticals: VAT rounds a true half up", "content": {"items": [{"qty": "1", "price": "854.25", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 854.25, "vat": 153.77, "total": 1008.02, "layout": "verticals", "balance": 1008.02, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 854.25, "byVertical": {"venue": 854.25}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: the deposit to the agora (1005 × 30%)", "content": {"items": [{"qty": "1", "price": "1005", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1005.0, "vat": 0.0, "total": 1005.0, "layout": "verticals", "balance": 703.5, "deposit": 301.5, "vatRate": 0.18, "discount": 0.0, "subtotal": 1005.0, "byVertical": {"venue": 1005.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "verticals: no float noise (0.1 + 0.2)", "content": {"items": [{"qty": "1", "price": "0.1", "vertical": "food"}, {"qty": "1", "price": "0.2", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 0.3, "vat": 0.0, "total": 0.3, "layout": "verticals", "balance": 0.3, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 0.3, "byVertical": {"food": 0.3}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: a fractional quantity, a line that lands on half an agora (2.5 × 100.01)", "content": {"items": [{"qty": "2.5", "price": "100.01", "vertical": "content"}, {"qty": "1", "price": "0.13", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.17, "depositPct": "33.33", "discountPct": "12.5"}, "expect": {"net": 218.89, "vat": 37.21, "total": 256.1, "layout": "verticals", "balance": 170.74, "deposit": 85.36, "vatRate": 0.17, "discount": 31.27, "subtotal": 250.16, "byVertical": {"venue": 0.13, "content": 250.03}, "depositPct": 33.33, "discountPct": 12.5}},
 {"name": "flat: rates are taken at their stored precision (33.335% → 33.34%, 0.1234 → 0.123)", "content": {"items": [{"qty": "1", "price": "100000"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.1234, "depositPct": "33.335", "discountPct": "0"}, "expect": {"net": 100000, "vat": 12300, "total": 112300, "layout": "flat", "balance": 74859.18, "deposit": 37440.82, "vatRate": 0.123, "discount": 0, "subtotal": 100000, "byVertical": null, "depositPct": 33.34, "discountPct": 0}},
 {"name": "verticals: odd vertical keys are summed like any other; a non-string one counts under ''", "content": {"items": [{"qty": "1", "price": "10", "vertical": "constructor"}, {"qty": "1", "price": "20", "vertical": "__proto__"}, {"qty": "1", "price": "30", "vertical": 5}, {"qty": "1", "price": "40"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 100.0, "vat": 0.0, "total": 100.0, "layout": "verticals", "balance": 100.0, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 100.0, "byVertical": {"": 70.0, "__proto__": 20.0, "constructor": 10.0}, "depositPct": 0, "discountPct": 0}},
-{"name": "verticals: a JSON number in exponent form is read as the number it is", "content": {"items": [{"qty": 1, "price": 1e-07, "vertical": "venue"}, {"qty": 2, "price": 1500, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 3000.0, "vat": 540.0, "total": 3540.0, "layout": "verticals", "balance": 2478.0, "deposit": 1062.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 3000.0, "byVertical": {"venue": 3000.0}, "depositPct": 30, "discountPct": 0}}
+{"name": "verticals: a JSON number in exponent form is read as the number it is", "content": {"items": [{"qty": 1.5e1, "price": 1e2, "vertical": "venue"}, {"qty": 2, "price": 1500, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 4500.0, "byVertical": {"venue": 4500.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "verticals: the discount is discountPct itself; the old page's showDiscount switch is not read", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": 30, "discountPct": 10}, "expect": {"net": 900.0, "vat": 0.0, "total": 900.0, "layout": "verticals", "balance": 630.0, "deposit": 270.0, "vatRate": 0.18, "discount": 100.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 10}},
+{"name": "verticals: no discountPct is no discount (an old flat quote's default of 10 is not taken)", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": 30}, "expect": {"net": 1000.0, "vat": 0.0, "total": 1000.0, "layout": "verticals", "balance": 700.0, "deposit": 300.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 0}}
 ]
 $vectors$::jsonb);
 
@@ -1317,14 +1319,38 @@ declare bad text;
 begin
   select string_agg(r || ' → ' || f, ', ') into bad
   from unnest(array['anon', 'authenticated']) r,
-       unnest(array['quotes.num(jsonb)', 'quotes.truthy(jsonb,boolean)',
+       unnest(array['quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
                     'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)',
                     'quotes.apply_totals()']) f
   where has_function_privilege(r, f, 'execute');
   if bad is not null then
     raise exception 'FAIL: the money math is executable by a client role: %', bad;
   end if;
-  raise notice 'ok: no client role can execute the five money-math functions';
+  -- ...and the seven are all there is under those names: an overload left behind by an older
+  -- version of the file would be a function this list does not look at
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p
+  where p.pronamespace = 'quotes'::regnamespace
+    and p.proname in ('num', 'strict_num', 'strict_amount', 'truthy', 'round_half_up', 'compute_totals', 'apply_totals')
+    and p.oid::regprocedure::text not in (
+      'quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
+      'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)', 'quotes.apply_totals()');
+  if bad is not null then
+    raise exception 'FAIL: a money-math function has an overload the matrix does not check: %', bad;
+  end if;
+  raise notice 'ok: no client role can execute the seven money-math functions';
+end $$;
+
+-- quotes.strict_amount with no precision refuses: it must never pass a number through unchecked
+do $$
+begin
+  begin
+    perform quotes.strict_amount('1.005'::jsonb, null);
+  exception when raise_exception then
+    raise notice 'ok: strict_amount refuses when it is given no precision';
+    return;
+  end;
+  raise exception 'FAIL: strict_amount with a null precision let a number through';
 end $$;
 
 select pg_temp.become_anon();
@@ -1411,6 +1437,82 @@ select pg_temp.assert_raises('totals: a huge JSON number is refused',
 select pg_temp.assert_raises('totals: a JSON number of more than twenty decimals is refused',
   $q$ update quotes.quotes set content = '{"items":[{"qty":1e-300,"price":1}]}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+-- a vertical quote's quantities, prices and rates are numbers and nothing else (quotes.strict_num):
+-- a value that silently counted as 0 would be a wrong total. Quantities and prices have at most
+-- two decimals, as have the discount and the deposit, and the VAT rate three
+-- (quotes.strict_amount): a finer one is read differently by a browser
+select pg_temp.assert_raises('totals: a vertical quote refuses a price finer than the agora',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":200000,"price":0.00499999999999999999}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a quantity with three decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":"1.005","price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a discount finer than its column, never rounded',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000000}],"discountPct":12.3449999999999999999}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a deposit with three decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"depositPct":33.333}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a VAT rate with four decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"vatRate":0.1785}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_ok('manager: a VAT rate of three decimals is a rate the column stores',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"vatRate":0.175,"depositPct":"12.50"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...and is the rate the total is computed with',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1175);
+select pg_temp.assert_raises('totals: ...and a VAT switch that is not true or false',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":{"showVat":1e-400}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'כן או לא');
+select pg_temp.assert_raises('totals: ...a JSON null included',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":{"showVat":null}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'כן או לא');
+select pg_temp.assert_ok('manager: a vertical quote whose tweaks hold no switch is saved',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":"none"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...with VAT, the default',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1180);
+select pg_temp.assert_ok('manager: an old flat quote keeps any switch',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1,"price":1000}],"tweaks":{"showVat":0}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...read by its truthiness, as the old page read it',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1000);
+select pg_temp.assert_raises('totals: ...and a discount that is not a plain number',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"discountPct":"50 percent"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...and a deposit that is not a number at all',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"depositPct":"abc"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: a vertical quote refuses a price that is not a plain number',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":2,"price":"1,250"}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...a quantity that is missing',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...and a quantity that is true',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":true,"price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_ok('manager: saves a vertical quote the way the editor writes it',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[
+        {"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":1000},
+        {"id":"b","vertical":"food","name":"y","desc":"","qty":2.5,"price":99.9}],
+        "vatRate":0.18,"discountPct":10,"depositPct":30,"tweaks":{"showVat":true},
+        "terms":"","cancellation":""}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: the editor''s quote stores its total to the agora',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1327.23);
+select pg_temp.assert_ok('manager: an old flat quote still takes a price written as text',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":"1","price":"1,250 ₪"}],"tweaks":{"showVat":false}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...read the way the old page read it',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1250);
+
+-- what a new quote starts with is in the settings row (62 §6)
+select pg_temp.assert_rows('settings: the quote defaults carry the deposit, the VAT rate and both texts',
+  $q$ select 1 from quotes.settings
+      where quote_defaults ?& array['depositPct', 'vatRate', 'terms', 'cancellation']
+        and jsonb_typeof(quote_defaults -> 'depositPct') = 'number'
+        and length(quote_defaults ->> 'terms') > 0 $q$, 1);
 
 -- a custom role with quotes.view only: reads the lists, cannot change them.
 -- Savepoint: the extra user/role must not change counts asserted later.

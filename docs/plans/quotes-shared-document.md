@@ -153,8 +153,9 @@ expected one.
 - **Owner, `/app/quotes`:** `QuotesHome` (calendar by default) and `QuotesTable`; a phone-first
   `QuoteEditor` with a card per vertical and tabs for editing, the conversation, sharing and
   closing, the document, and — from approval on — expenses and profit. Settings gain the saved
-  lists, the contract template, lead sources and the defaults. Old flat quotes open read-only in the new screen (view, print, status, notes, the manual
-  `paid` step); the old page is deleted in the last stage (ADR 0094).
+  lists, the contract template, lead sources and the defaults. Old flat quotes open read-only in the
+  new screen (view, print, status, notes, the manual `paid` step) through `FlatSheet`, which keeps
+  their A4 design; the old page (`QuotePage.tsx`) and `defaults.ts` were deleted in stage 1 (ADR 0094).
 - **Customer, `/quote/`:** a second Vite entry in `app-src/`, never under `/app`. One column on
   a phone; from about 1024px the document sits beside a fixed conversation-and-actions panel.
   The signature pad takes a finger or a mouse. No analytics, `noindex`, not in the sitemap.
@@ -176,7 +177,7 @@ the end. Tick a stage here when its commit lands.
 |---|---|---|---|---|
 | 0 | Prepare | `main` merged in; ADR 0094; this section | — | 2026-12-21 |
 | — | Saved lists (2) | Saved lists and lead sources; lead source at creation; totals in the database | `62_quotes_catalog.sql` | 2026-12-21 |
-| 1 | New quote screen (3) | `QuoteEditor`, phone-first: the event-details card, a card per vertical, the picker from the saved lists, free lines, the price summary; `content.layout = 'verticals'`, read strictly; the read-only A4 document tab; default texts move from `defaults.ts` into `settings.quote_defaults`; old flat quotes open read-only | `62` amended | |
+| 1 | New quote screen (3) | `QuoteEditor`, phone-first: the event-details card, a card per vertical, the picker from the saved lists, free lines, the price summary; `content.layout = 'verticals'`, read strictly; the read-only A4 document tab; default texts move from `defaults.ts` into `settings.quote_defaults` (editable in settings); old flat quotes open read-only through `FlatSheet`; `QuotePage.tsx` and `defaults.ts` deleted | `62` amended (`strict_num`, `strict_amount`, the vertical discount and VAT-switch rules, the defaults seed) | 2026-12-21 |
 | 2 | Contract (5) | The contract template in settings; generation in the database with the agreed version as its appendix; fee figures leave `contract-defaults.ts`; wording aligned with the customer page ("לב ים" and "עיקרי ההסכם" in place of "המשכיר" / "השוכר" / "טבלת הפרטים למילוי" — owner, 2026-12-17) | `64_quotes_contract_template.sql` | |
 | 3 | Sharing (6) | Publish; the share link (on / off, replace, copy, WhatsApp); validity and extending it; the customer page reads a real link, read-only | `65_quotes_share.sql`, function `quote-link` (`view`, `seen`) | |
 | 4 | Conversation (7) | Comments, change requests on the event details, "new" badges, both sides | `66_quotes_comments.sql`; actions `comment`, `request` | |
@@ -184,7 +185,20 @@ the end. Tick a stage here when its commit lands.
 | 6 | Signing (9) | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql`; action `sign` | |
 | 7 | Money (10) | The two payments (deposit, balance) and the customer page's payment steps with a real "paid" state; expenses per vertical in the finance books; profit on each quote | `71_quotes_money.sql` | |
 | 8 | Home (4) | The calendar as the home, the table one tap away, the "what you need to do now" list, stage colours, the next step on every quote, the projection fix | `63_quotes_spine.sql`, `72_quotes_board.sql` | |
-| 9 | Close (11) | Lockdown with its tested undo script; the old page and the two defaults files deleted; the module's dictionary onto `makeDictHook`; the documents below | `73_quotes_lockdown.sql` | |
+| 9 | Close (11) | Lockdown with its tested undo script; `contract-defaults.ts` deleted (the old page and `defaults.ts` went in stage 1); the module's dictionary onto `makeDictHook`; the documents below | `73_quotes_lockdown.sql` | |
+
+**Carried from stage 1's security review (2026-12-21):** "locked after signing or payment" is a rule of the
+screen only until the lockdown, and the database still takes a negative quantity, a discount or deposit
+above 100% and a VAT rate above 1 through the API (the screen refuses to open such a quote for editing,
+and no screen shows a number the database did not compute). Stage 9 closes all of it; the parts that
+feed money — a signed or paid quote's lines unchangeable, the deposit percent at most 100, a total of
+zero or more — are built **no later than stage 6 (signing)**, so signing and the payments of stage 7
+never rest on a rule the database does not hold. The second review round added one line for stage 9: no screen writes a
+flat body any more, yet the API still takes one under the old page's lenient rule (a rate rounded, not
+refused) — the lockdown refuses a write that sets or keeps a flat body's lines. The third round added one for the
+shell: a save that failed with no connection is kept on the quote screen and guarded by the back link and
+the browser's close, but the platform's own links and the browser's Back button leave without asking —
+a navigation guard in the shell, built **no later than stage 9**.
 
 The home comes late on purpose: its stage and next-step rules read versions, links, approvals, signatures
 and payments, which stages 3–7 create — which is also why the board file is numbered after them. `69_` is
@@ -254,8 +268,8 @@ and posted finance entries stay in the books.
   sample prices and fee figures now in the repo are removed by this work. (4) Totals, version
   immutability, approvals, signing and expense posting are enforced in Postgres. (5) Hebrew and
   Arabic on both surfaces; document content as entered. (6) No public content table; quote
-  events stay internal. (7) Old quotes and the six statuses keep working throughout; the old page goes in the
-  last stage. (8) The roadmap line is added. §6: money through the finance spine, lifecycle through
+  events stay internal. (7) Old quotes and the six statuses keep working throughout; the old page went
+  in stage 1, and old quotes open read-only in the new screen. (8) The roadmap line is added. §6: money through the finance spine, lifecycle through
   the events spine. **Verdict: holds,** with ARCHITECTURE §1 / §2 amended to describe the new
   surface and the link holder (ADR 0083).
 - **Vision:** serves **Operate** (run the venue: quotes, contracts, what an event earned) and is
@@ -288,6 +302,7 @@ and posted finance entries stay in the books.
 | 2026-12-21 | A document's first page always prints as one page: Chromium, which prints the A4 page asked for and reports its height, keeps the full first page and fills it; every other browser (Safari, every iPhone browser) gets a compact first page that fits Letter paper and added margins | this plan |
 | 2026-12-21 | PR 2: the totals of a quote are computed by the database (`quotes.compute_totals`, a trigger on every write of the content or a total); a quote's stored total is always its lines' total. Old flat quotes keep the old page's rule (the total to the whole shekel), computed exactly — so the rare quote whose total lands on half a shekel, where the old page's floating point rounded down, gains ₪1 on its next save, and the deposit shown on an old quote is now taken from the rounded total (as the events spine plans it), so it can move by up to ₪1; a value of more than 200 characters, twelve whole digits or twenty decimals is refused; new vertical quotes round every amount to the agora. The owner screens show a mirror held to the same vectors as the database. Removing a saved item or a lead source archives it. The lead source is required on a new quote whenever one exists. The saved lists are their own screen, `/quotes/lists`, as on the mock. The expenses and lockdown files become `71_` and `72_`: the hygiene step took `70_` | this plan |
 | 2026-12-21 | Everything left ships as one PR, built in gated stages, with one owner check at the end; the link is built now and stays off in production until the community-tiers decision; signing goes live with the merge (the owner has the lawyer's word); old quotes are read-only in the new screen; the files are renumbered `71` money, `72` board, `73` lockdown | [0094](../decisions/0094-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
+| 2026-12-21 | Stage 1, the new quote screen: (a) the old page and `defaults.ts` are deleted now, not in the last stage — old quotes open read-only on their own A4 sheet (`FlatSheet`); (b) a vertical quote has no discount switch: its discount is `discountPct` itself (0 or absent = none), in the database and on every screen, and the old page's `tweaks.showDiscount` is read for old flat quotes only; (c) a vertical quote's numbers are read strictly: quantities, prices and rates must be plain numbers (`quotes.strict_num`) at the precision their columns store (`quotes.strict_amount`: a quantity, a price, the discount and the deposit two decimals, the VAT rate three) — a finer value would be rounded by the database but read differently by a browser, so the stored total and the shown one could part, and is refused instead; and a stored vertical body the screen could not show exactly as it is (a line outside the three verticals, a negative number, a rate out of range or finer than its column) opens with a note instead of being edited — the screen never rewrites what it did not read; (d) a quote line's name and description are as long as a saved item's (120 / 500); (e) saving returns the stored row, so the totals and the dates on the screen are the database's once a run of saves ends; (f) each quote keeps its own terms and cancellation text, editable on the edit tab as on the old page (they start from the settings' defaults); (g) hours are two time fields, and an end before the start is an event that runs past midnight — only an end equal to the start is refused; (h) a save that fails and cannot be read back keeps what was typed on the screen, says so, and offers "try again" — the rules of the write queue live in `save-queue.ts` with their own tests, and the screen is built afresh per quote so a kept change can never reach another quote; (i) "includes VAT" on the list and in the contract reads the switch the way the totals rule does (`showsVat`), and a vertical quote's switch is true, false or absent — the database refuses anything else; (j) the owner's A4 sheet is Hebrew, with the customer page's wording — whether it becomes the customer page's own printed document is decided in stage 3. | [0094](../decisions/0094-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification

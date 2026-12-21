@@ -19,6 +19,16 @@ export function Nis({ n }: { n: number }) {
   return <Num>{Number.isFinite(n) ? '₪' : ''}{money(n)}</Num>
 }
 
+/** An amount that is taken off (a discount): −₪92.50; nothing off is ₪0, with no sign. */
+export function Minus({ n }: { n: number }) {
+  return <Num>{n > 0 ? '−' : ''}₪{money(n)}</Num>
+}
+
+/** How a line's amount is made: 2 × ₪100 */
+export function Each({ qty, price }: { qty: number; price: number }) {
+  return <Num>{qty} × ₪{money(price)}</Num>
+}
+
 /** yyyy-mm-dd → dd.mm.yyyy */
 export const dmy = (iso: string): string => iso.split('-').reverse().join('.')
 

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { useCan } from '../../lib/permissions'
 import { PERM } from '../../lib/permissions'
-import { getOwnerSignature, getSettings, saveDefaultChecklist, saveOwnerSignature } from './api'
+import { getOwnerSignature, getSettings, saveDefaultChecklist, saveOwnerSignature, saveQuoteDefaults } from './api'
+import { TEXT_MAX, parsePct, readDefaults } from './content'
+import type { QuoteDefaults } from './content'
 import { swapAdjacent } from './format'
 import { useQT } from './i18n'
 
@@ -200,10 +202,95 @@ function PrepDefaultsTab() {
   )
 }
 
+/** What a new quote starts with: the deposit percent and the two texts (quotes.settings.quote_defaults). */
+function QuoteDefaultsTab() {
+  const qt = useQT()
+  const [defaults, setDefaults] = useState<QuoteDefaults | null>(null)
+  const [deposit, setDeposit] = useState('')
+  const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
+
+  useEffect(() => {
+    getSettings()
+      .then((s) => {
+        const d = readDefaults(s.quote_defaults)
+        setDefaults(d)
+        setDeposit(String(d.depositPct))
+      })
+      .catch((e: Error) => alert(e.message))
+  }, [])
+
+  if (defaults === null) return <div className="muted cfg-help">{qt.loading}</div>
+
+  const pct = parsePct(deposit)
+  const badPct = pct === null
+  const text = (key: 'terms' | 'cancellation') => (
+    <textarea
+      rows={5}
+      maxLength={TEXT_MAX}
+      value={defaults[key]}
+      onChange={(e) => {
+        setDefaults({ ...defaults, [key]: e.target.value })
+        setState('idle')
+      }}
+    />
+  )
+  const save = async () => {
+    if (badPct) return
+    setState('saving')
+    try {
+      await saveQuoteDefaults({ ...defaults, depositPct: pct })
+      setState('saved')
+    } catch (e) {
+      setState('idle')
+      alert((e as Error).message)
+    }
+  }
+
+  return (
+    <div className="cfg-section">
+      <p className="muted cfg-help">{qt.defaultsHelp}</p>
+      <label className="modal-field cfg-def-pct">
+        {qt.sumDeposit}
+        <input
+          value={deposit}
+          inputMode="decimal"
+          dir="ltr"
+          aria-invalid={badPct}
+          onChange={(e) => {
+            setDeposit(e.target.value)
+            setState('idle')
+          }}
+        />
+      </label>
+      {badPct && (
+        <p className="error cfg-help" role="alert">
+          {qt.defBadPct}
+        </p>
+      )}
+      <label className="modal-field cfg-def-text">
+        {qt.defTerms}
+        {text('terms')}
+      </label>
+      <label className="modal-field cfg-def-text">
+        {qt.defCancel}
+        {text('cancellation')}
+      </label>
+      <div className="modal-actions">
+        <button className="btn-primary" disabled={badPct || state === 'saving'} onClick={save}>
+          {state === 'saving' ? qt.saving : qt.save}
+        </button>
+        <span className="muted cfg-help" role="status">
+          {state === 'saved' ? qt.edSaved : ''}
+        </span>
+      </div>
+    </div>
+  )
+}
+
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const qt = useQT()
   const canSettings = useCan(PERM.quotesSettings)
-  const [tab, setTab] = useState<'signature' | 'prep'>(canSettings ? 'signature' : 'prep')
+  const [tab, setTab] = useState<'signature' | 'defaults' | 'prep'>(canSettings ? 'signature' : 'prep')
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -211,15 +298,21 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
         <div className="modal-title">{qt.settingsTitle}</div>
         <div className="cfg-tabs">
           {canSettings && (
-            <button className={'cfg-tab' + (tab === 'signature' ? ' active' : '')} onClick={() => setTab('signature')}>
-              {qt.tabSignature}
-            </button>
+            <>
+              <button className={'cfg-tab' + (tab === 'signature' ? ' active' : '')} onClick={() => setTab('signature')}>
+                {qt.tabSignature}
+              </button>
+              <button className={'cfg-tab' + (tab === 'defaults' ? ' active' : '')} onClick={() => setTab('defaults')}>
+                {qt.tabDefaults}
+              </button>
+            </>
           )}
           <button className={'cfg-tab' + (tab === 'prep' ? ' active' : '')} onClick={() => setTab('prep')}>
             {qt.tabPrep}
           </button>
         </div>
         {tab === 'signature' && canSettings && <SignatureTab />}
+        {tab === 'defaults' && canSettings && <QuoteDefaultsTab />}
         {tab === 'prep' && <PrepDefaultsTab />}
         <div className="modal-actions">
           <button className="btn-ghost" onClick={onClose}>

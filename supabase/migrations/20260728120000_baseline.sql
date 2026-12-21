@@ -6964,11 +6964,16 @@ where key = 'events' and label = 'מה קורה';
 --      rounded up) and a percent typed with three or more decimals (now
 --      read to the hundredth). Saving content identical to what is stored
 --      changes nothing, even on a row whose stored total predates this file.
---    Numbers are parsed the way the old page parsed them (quotes.num): drop
+--    A vertical quote's quantities, prices and rates must be numbers (or
+--    plain numeric strings), its quantities and prices with at most two
+--    decimals; anything else is refused. An old quote's
+--    numbers are parsed the way the old page parsed them (quotes.num): drop
 --    everything but digits, '.', '-', then read the leading number; nothing
---    readable is 0. VAT applies when tweaks.showVat (default on), the
---    discount when tweaks.showDiscount (default off). A missing key takes
---    the old page's default (vatRate 0.18, discountPct 10, depositPct 30).
+--    readable is 0. VAT applies when tweaks.showVat (default on). A
+--    vertical quote's discount is its discountPct (none when the key is
+--    missing); an old quote's applies only while tweaks.showDiscount is on
+--    (default off) and is 10 when the key is missing. A missing vatRate is
+--    0.18, a missing depositPct 30.
 --    Content with no items array is not a quote body yet: its totals are
 --    NULL. A body holds at most 500 lines.
 --    The rates are read at the precision their columns store (percents to
@@ -7071,6 +7076,43 @@ begin
 end
 $$;
 
+-- A number of a vertical quote — a quantity, a price, a rate: a JSON number,
+-- or a string that is nothing but a plain decimal number. Anything else is
+-- refused — the new editor writes numbers, and a value that silently counted
+-- as 0 would be a wrong total (quotes.num's leniency is for the old page's
+-- free text only).
+create or replace function quotes.strict_num(v jsonb)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog
+as $$
+begin
+  if jsonb_typeof(v) = 'number'
+     or (jsonb_typeof(v) = 'string' and (v #>> '{}') ~ '^-?[0-9]+(\.[0-9]+)?$') then
+    return quotes.num(v);
+  end if;
+  raise exception 'בהצעה יש כמות, מחיר או אחוז שאינם מספר / في العرض كمية أو سعر أو نسبة ليست رقمًا';
+end
+$$;
+
+-- A number of a vertical quote at the precision the editor writes and the
+-- columns store: strict, with at most `places` decimals (a quantity, a price
+-- and a percent two, the VAT rate three). A finer value would be rounded here
+-- but read differently by a browser (a JSON number keeps about fifteen
+-- digits), so the stored total and the one on the screen could part.
+create or replace function quotes.strict_amount(v jsonb, places integer)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog
+as $$
+declare
+  n numeric := quotes.strict_num(v);
+begin
+  if places is null or n <> round(n, places) then
+    raise exception 'בהצעה יש מספר עם יותר מדי ספרות אחרי הנקודה / في العرض رقم بخانات عشرية أكثر من المسموح';
+  end if;
+  return n;
+end
+$$;
+
 -- A jsonb value read as JS truthiness; `dflt` when the key is absent.
 create or replace function quotes.truthy(v jsonb, dflt boolean)
 returns boolean language sql immutable
@@ -7125,19 +7167,36 @@ begin
   end if;
 
   verticals := content ->> 'layout' is not distinct from 'verticals';
+  -- a vertical quote's VAT switch is true, false or absent, which is what the
+  -- editor writes: any other value could be read one way here and another by
+  -- a browser (a number too small for a double is 0 there, and not here)
+  if verticals and content -> 'tweaks' -> 'showVat' is not null
+     and jsonb_typeof(content -> 'tweaks' -> 'showVat') <> 'boolean' then
+    raise exception 'בהצעה סימון המע״מ אינו ערך של כן או לא / في العرض خيار الضريبة ليس قيمة نعم أو لا';
+  end if;
   show_vat  := quotes.truthy(content -> 'tweaks' -> 'showVat', true);
   -- the rates at the precision their columns store (discount_pct and
   -- deposit_pct numeric(5,2), vat_rate numeric(4,3)), so what is computed here
   -- is what the events spine plans from the stored row
-  disc_pct  := case when quotes.truthy(content -> 'tweaks' -> 'showDiscount', false)
-                 then quotes.round_half_up(quotes.num(coalesce(content -> 'discountPct', '"10"')), 2)
-                 else 0 end;
-  vat_rate  := quotes.round_half_up(quotes.num(coalesce(content -> 'vatRate', '0.18')), 3);
-  dep_pct   := quotes.round_half_up(quotes.num(coalesce(content -> 'depositPct', '"30"')), 2);
+  if verticals then
+    -- no discount switch: discountPct is the discount. The rates are read
+    -- strictly, as the quantities and prices are: a rate finer than its
+    -- column is refused, never rounded (round_half_up only trims the scale).
+    disc_pct := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'discountPct', '0'), 2), 2);
+    vat_rate := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'vatRate', '0.18'), 3), 3);
+    dep_pct  := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'depositPct', '30'), 2), 2);
+  else
+    disc_pct := case when quotes.truthy(content -> 'tweaks' -> 'showDiscount', false)
+                  then quotes.round_half_up(quotes.num(coalesce(content -> 'discountPct', '"10"')), 2)
+                  else 0 end;
+    vat_rate := quotes.round_half_up(quotes.num(coalesce(content -> 'vatRate', '0.18')), 3);
+    dep_pct  := quotes.round_half_up(quotes.num(coalesce(content -> 'depositPct', '"30"')), 2);
+  end if;
 
   if verticals then
     -- in agorot, every step rounded half up where it is born; a line whose
-    -- vertical is not a string counts under ''
+    -- vertical is not a string counts under ''. Quantities and prices are
+    -- read strictly, to two decimals (quotes.strict_amount).
     select coalesce(sum(s), 0), coalesce(jsonb_object_agg(k, s * 0.01), '{}'::jsonb)
       into subtotal, by_vert
     from (
@@ -7145,7 +7204,7 @@ begin
       from (
         select case when jsonb_typeof(e -> 'vertical') = 'string' then e ->> 'vertical' else '' end as k,
                quotes.round_half_up(
-                 quotes.num(e -> 'qty') * quotes.round_half_up(quotes.num(e -> 'price') * 100, 0), 0) as line
+                 quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as line
         from jsonb_array_elements(items) as e
       ) as lines
       group by k
@@ -7276,17 +7335,37 @@ create policy "quotes_leads_update" on quotes.lead_sources for update to authent
 -- ---------------------------------------------------------------------
 --  5) Grants — no delete: removing is archiving. Functions are born revoked
 --     (revoke-before-grant, 30_quotes.sql) and stay revoked: only the
---     definer trigger runs the money math, so no client can make the
---     database spend its time on it through the API.
+--     definer trigger runs the money math. A write to quotes.quotes still
+--     reaches it — a BEFORE trigger runs ahead of the row policy's check —
+--     so its cost is capped inside it (500 lines, the length limits of
+--     quotes.num), not by who may call.
 -- ---------------------------------------------------------------------
 grant select, insert, update on quotes.catalog_items to authenticated;
 grant select, insert, update on quotes.lead_sources  to authenticated;
 
 revoke all on function quotes.num(jsonb) from public, anon, authenticated;
+revoke all on function quotes.strict_num(jsonb) from public, anon, authenticated;
+revoke all on function quotes.strict_amount(jsonb, integer) from public, anon, authenticated;
 revoke all on function quotes.truthy(jsonb, boolean) from public, anon, authenticated;
 revoke all on function quotes.round_half_up(numeric, integer) from public, anon, authenticated;
 revoke all on function quotes.compute_totals(jsonb) from public, anon, authenticated;
 revoke all on function quotes.apply_totals() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+--  6) What a new quote starts with — quotes.settings.quote_defaults
+--     The deposit percent, the VAT rate and the two texts every quote
+--     carries move out of the client code (defaults.ts) into the settings
+--     row, where the owner edits them. Only missing keys are written: a
+--     value already set on a tier is kept.
+-- ---------------------------------------------------------------------
+update quotes.settings
+set quote_defaults = jsonb_build_object(
+      'depositPct', 30,
+      'vatRate', 0.18,
+      'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
+      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
+    ) || quote_defaults
+where id;
 
 -- =====================================================================
 -- schema/70_function_execute_hardening.sql

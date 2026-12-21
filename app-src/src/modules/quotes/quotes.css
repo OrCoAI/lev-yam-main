@@ -239,8 +239,8 @@
 .modal-box { background: #fff; border-radius: var(--radius-lg); box-shadow: var(--shadow-md); padding: 22px; width: min(440px, 100%); max-height: 88vh; overflow-y: auto; display: grid; gap: 12px; }
 .modal-title { font-family: var(--font-display); font-weight: 800; font-size: 1.05rem; color: var(--ink); }
 .modal-field { display: grid; gap: 5px; font-size: 0.85rem; color: var(--muted); }
-.modal-field input, .modal-field select, .ql-field input, .ql-lead-input { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; background: #fff; color: var(--ink); }
-.modal-field input:focus, .modal-field select:focus, .ql-field input:focus, .ql-lead-input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
+.modal-field input, .modal-field select, .modal-field textarea, .ql-field input, .ql-lead-input { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; background: #fff; color: var(--ink); }
+.modal-field input:focus, .modal-field select:focus, .modal-field textarea:focus, .ql-field input:focus, .ql-lead-input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-start; margin-top: 4px; }
 
 /* ── Checklist ──────────────────────────────────────────────────────── */
@@ -269,6 +269,8 @@
 .cfg-help { font-size: 0.82rem; margin: 0; }
 .cfg-sig-current img { max-height: 60px; border: 1px solid var(--sand-2); border-radius: 6px; background: #fff; }
 .cfg-sig-canvas { width: 100%; height: 120px; background: #fbf8f1; border: 1.5px dashed var(--sea); border-radius: 10px; cursor: crosshair; touch-action: none; display: block; }
+.cfg-def-pct input { width: 6em; font-size: 16px; }
+.cfg-def-text textarea { font: inherit; font-size: 16px; resize: vertical; }
 .cfg-prep-list { display: grid; gap: 2px; }
 .cfg-prep-item { display: flex; align-items: center; gap: 4px; }
 .cfg-prep-item input { flex: 1; border: 0; border-radius: 8px; padding: 7px 8px; font-size: 0.88rem; background: transparent; }
@@ -285,9 +287,10 @@
 .ql-help { margin: 4px 0 0; color: var(--muted); font-size: 0.88rem; }
 .ql-ro { color: var(--orange-dark); }
 .ql-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
-.ql-card[data-v] { --tint: #e3f0f6; }
-.ql-card[data-v="food"] { --tint: #feedd5; }
-.ql-card[data-v="content"] { --tint: #e8f3e4; }
+/* a vertical's colour: its card here, in the quote screen and on the A4 sheet (quote-editor.css) */
+.ql-card[data-v], .qe-vert[data-v], .qs-v[data-v] { --tint: #e3f0f6; }
+.ql-card[data-v="food"], .qe-vert[data-v="food"], .qs-v[data-v="food"] { --tint: #feedd5; }
+.ql-card[data-v="content"], .qe-vert[data-v="content"], .qs-v[data-v="content"] { --tint: #e8f3e4; }
 .ql-vh { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: var(--tint); }
 .ql-vh img { width: 30px; height: 30px; object-fit: contain; flex: none; }
 .ql-vh h2, .ql-leads h2 { margin: 0; font: 800 1.1rem/1.2 var(--font-display); color: var(--ink); }
@@ -307,7 +310,7 @@
 .ql-grow { flex: 1 1 10em; min-width: 0; }
 .ql-price-field { flex: 0 1 8em; }
 .ql-field input, .ql-lead-input { width: 100%; box-sizing: border-box; font-size: 16px; } /* <16px makes iOS zoom on focus */
-.ql-field input[aria-invalid="true"] { border-color: var(--danger); }
+.ql-field input[aria-invalid="true"], .cfg-def-pct input[aria-invalid="true"] { border-color: var(--danger); }
 .ql-add-btn { flex: none; }
 .ql-leads { padding: 14px 16px 0; }
 .ql-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 0 14px; }

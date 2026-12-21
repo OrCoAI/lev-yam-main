@@ -43,7 +43,9 @@ diff that size would be weak; and production gets one large go-live. Five closed
    lawyer's word."* No separate switch is built for it.
 6. **Old quotes become read-only in the new screen** — viewable and printable, with status, notes and the
    manual `paid` step as today; their lines and prices are no longer editable, and a change is a new quote.
-   The old page is deleted in the last stage.
+   The old page and `defaults.ts` were deleted in stage 1, when the new screen took the route: a second
+   editor kept "as a fallback" would have been unreachable code holding a second totals rule. The old A4
+   design survives as the read-only `FlatSheet`.
 7. **One rehearsal on staging, Claude's own,** after the first link stage: the schema so far, the function
    and the branch go to staging to learn early what only a real tier shows. It asks nothing of the owner
    but one tap on a link from his phone.

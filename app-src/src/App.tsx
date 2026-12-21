@@ -10,7 +10,7 @@ import UsersAdmin from './modules/users/UsersAdmin'
 import FinanceModule from './modules/finance/FinanceModule'
 import PosModule from './modules/pos/PosModule'
 import QuotesModule from './modules/quotes/QuotesModule'
-import QuotePage from './modules/quotes/QuotePage'
+import QuoteEditor from './modules/quotes/QuoteEditor'
 import ContractPage from './modules/quotes/ContractPage'
 import SavedLists from './modules/quotes/SavedLists'
 import EventsModule from './modules/events/EventsModule'
@@ -77,7 +77,7 @@ export default function App() {
             path="quotes/:id"
             element={
               <RequirePermission perm={PERM.quotesView}>
-                <QuotePage />
+                <QuoteEditor />
               </RequirePermission>
             }
           />

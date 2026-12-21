@@ -1,6 +1,6 @@
 // One of the three verticals (מקום / אוכל / תוכן): a tinted title with its brand icon and sum,
 // then its lines, each with its own thread. `paper`: as the PDF prints it, the lines alone.
-import { money, Nis, Num } from './format'
+import { Each, Nis } from './format'
 import { useT } from './i18n'
 import { IMG } from './icons'
 import { useLink } from './store'
@@ -11,7 +11,7 @@ import type { QuoteLine, QuoteVertical } from './types'
 function Line({ line, paper }: { line: QuoteLine; paper: boolean }) {
   const { t } = useT()
   const { s } = useLink()
-  const each = line.qty > 1 ? <Num>{line.qty} × ₪{money(line.price)}</Num> : null
+  const each = line.qty > 1 ? <Each qty={line.qty} price={line.price} /> : null
   return (
     <div className="line" id={paper ? undefined : `ln-${line.id}`}>
       <div className="line-top">

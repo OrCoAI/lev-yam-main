@@ -81,6 +81,8 @@ export const catalogFixture: CatalogItem[] = [
 // mirror the menu seed in supabase/schema/51_pos_menu.sql, which the POS needs.
 export const quotesFixture: QuoteRow[] = [
   q({
+    // a quote built in the vertical editor: its lines come from the saved lists above, and the
+    // mock network computes its totals as the database would (mock-net.ts applyTotals)
     quote_number: 'LY-260706-019',
     customer_name: 'משפחת אבו חמיד',
     contact_person: 'מוחמד',
@@ -89,6 +91,22 @@ export const quotesFixture: QuoteRow[] = [
     guests: '25',
     issue_date: iso(-3),
     status: 'draft',
+    lead_source_id: leadSourcesFixture[4].id,
+    content: {
+      layout: 'verticals',
+      items: [
+        { id: 'v1', vertical: 'venue', name: 'המתחם ליום מלא', desc: 'שימוש במתחם כולו, כולל פינות הישיבה והגישה לחוף', qty: 1, price: 100 },
+        { id: 'v2', vertical: 'food', name: 'קפה ומאפה של בוקר', desc: 'לאדם', qty: 25, price: 4 },
+        { id: 'v3', vertical: 'food', name: 'ארוחת צהריים', desc: 'לאדם, כולל מנה צמחונית למי שיבקש', qty: 25, price: 5 },
+        { id: 'v4', vertical: 'content', name: 'הנחיית יום גיבוש ופעילות', desc: 'שעתיים וחצי, בשתי קבוצות', qty: 1, price: 600 },
+      ],
+      vatRate: 0.18,
+      discountPct: 10,
+      depositPct: 30,
+      tweaks: { showVat: true },
+      terms: 'תנאים לדוגמה: ההצעה תקפה לשבוע וכפופה לזמינות.',
+      cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
+    },
   }),
   q({
     quote_number: 'LY-260708-020',
@@ -308,7 +326,12 @@ export const settingsFixture = {
     'סידור שולחנות ותאורה',
     'תיאום חניה עם הכפר',
   ],
-  quote_defaults: {},
+  quote_defaults: {
+    depositPct: 30,
+    vatRate: 0.18,
+    terms: 'תנאים לדוגמה: ההצעה תקפה לשבוע וכפופה לזמינות.',
+    cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
+  },
   contract_template: {},
 }
 

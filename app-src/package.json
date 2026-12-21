@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "TZ=Asia/Jerusalem vitest run",
-    "lint": "oxlint --max-warnings=22"
+    "lint": "oxlint --max-warnings=17"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",

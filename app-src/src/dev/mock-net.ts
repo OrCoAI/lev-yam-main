@@ -140,6 +140,8 @@ function applyTotals(r: Row): void {
     ? { subtotal: t.subtotal, discount_pct: t.discountPct, final_price: t.total, vat_rate: t.vatRate, deposit_pct: t.depositPct }
     : { subtotal: null, discount_pct: null, final_price: null, vat_rate: null, deposit_pct: null })
 }
+// as the trigger: the totals of every quote that has lines follow them
+db.quotes.filter((r) => Array.isArray((r.content as Row).items)).forEach(applyTotals)
 
 async function handleRest(table: string, req: Request, params: URLSearchParams): Promise<Response> {
   const rows = db[table] ?? []

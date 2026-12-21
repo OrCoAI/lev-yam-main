@@ -14,6 +14,7 @@ import {
   listCatalog,
   listLeadSources,
 } from './api'
+import { parseAmount } from './content'
 import { ILS } from './format'
 import { useQT } from './i18n'
 import { IMG } from './link/icons'
@@ -22,11 +23,9 @@ import type { CatalogItem, LeadSource, Vertical } from './types'
 
 const nextSort = (rows: { sort: number }[]) => rows.reduce((m, r) => Math.max(m, r.sort), 0) + 10
 
-/** '' → no usual price; otherwise shekels with at most two decimals, or undefined when unreadable */
+/** '' → no usual price; otherwise an amount as the quote screen reads one, or undefined when unreadable */
 function parsePrice(text: string): number | null | undefined {
-  const t = text.replace(/[,\s₪]/g, '')
-  if (t === '') return null
-  return /^\d{1,10}(\.\d{1,2})?$/.test(t) ? Number(t) : undefined
+  return text.replace(/[\s₪]/g, '') === '' ? null : (parseAmount(text, 2) ?? undefined)
 }
 
 function VerticalCard({

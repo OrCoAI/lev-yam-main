@@ -3,6 +3,7 @@ import { todayDbDate } from './format'
 import type { VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
+export const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
 export type ContractStatus = 'draft' | 'sent' | 'signed'
 
 export interface ChecklistItem {

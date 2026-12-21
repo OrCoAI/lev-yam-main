@@ -33,13 +33,13 @@ describe('the shared vectors', () => {
     expect(vertical.length).toBeGreaterThan(0)
     for (const v of vertical) {
       const items = v.content.items as { vertical?: unknown; qty: string | number; price: string | number }[]
-      const tweaks = v.content.tweaks as { showVat?: boolean; showDiscount?: boolean }
+      const tweaks = v.content.tweaks as { showVat?: boolean }
       const t = computeTotals({
         verticals: items.map((i) => ({
           key: typeof i.vertical === 'string' ? i.vertical : '',
           lines: [{ qty: Number(i.qty), price: Number(i.price) }],
         })),
-        discountPct: tweaks.showDiscount ? Number(v.content.discountPct) : 0,
+        discountPct: Number(v.content.discountPct ?? 0),
         vatRate: tweaks.showVat === false ? 0 : Number(v.content.vatRate),
         depositPct: Number(v.content.depositPct),
       })

@@ -1,0 +1,286 @@
+// The body of a vertical quote — quotes.quotes.content with layout 'verticals' — and the pure
+// steps the editor takes on it. A quote built before the vertical editor keeps its flat body
+// (types.ts QuoteContent) and is read-only; nothing here touches one.
+// Quantities and prices are stored as numbers: the database refuses anything else on a
+// vertical quote (quotes.strict_num, supabase/schema/62_quotes_catalog.sql).
+import { computeTotals, VAT_RATE } from './link/totals'
+import type { Totals } from './link/totals'
+import { VERTICALS } from './link/types'
+import { isObject, isPlainNumber, showsVat } from './totals'
+import type { CatalogItem, QuoteRow, Vertical } from './types'
+
+export interface VLine {
+  id: string
+  vertical: Vertical
+  name: string
+  desc: string
+  qty: number
+  price: number
+  /** the saved-list item the line was picked from; a free line has none */
+  catalog_id?: string
+}
+
+// a type, not an interface: it is written to QuoteRow.content, a plain record
+export type VerticalContent = {
+  layout: 'verticals'
+  items: VLine[]
+  vatRate: number
+  /** 0 = no discount, and no discount line on the customer's page */
+  discountPct: number
+  depositPct: number
+  tweaks: { showVat: boolean }
+  terms: string
+  cancellation: string
+}
+
+/** quotes.settings.quote_defaults, as far as a new quote reads it */
+export interface QuoteDefaults {
+  depositPct: number
+  vatRate: number
+  terms: string
+  cancellation: string
+}
+
+const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
+/** a percent as the totals rule stores it: 0–100, two decimals */
+export const pct = (n: number): number => Math.round(clamp(n, 0, 100) * 100) / 100
+/** a VAT rate as a percent for a label: 0.18 → 18 */
+export const vatPercent = (rate: number): number => Math.round(rate * 1000) / 10
+
+export const MAX_LINES = 200
+// a line's texts, as long as a saved-list item's (catalog_items, 62_quotes_catalog.sql)
+export const NAME_MAX = 120
+export const DESC_MAX = 500
+export const TEXT_MAX = 4000
+/** the totals rule's deposit when a body names none (quotes.compute_totals) */
+const DEPOSIT_PCT = 30
+
+/** A stored number between `lo` and `hi` with at most `places` decimals; `dflt` when the key is
+ *  absent; null when it is anything else. */
+function stored(v: unknown, dflt: number, lo: number, hi: number, places = 2): number | null {
+  if (v === undefined) return dflt
+  const n = isPlainNumber(v) ? Number(v) : Number.NaN
+  const f = 10 ** places
+  return n >= lo && n <= hi && Math.round(n * f) / f === n ? n : null
+}
+
+export function readDefaults(raw: unknown): QuoteDefaults {
+  const r = isObject(raw) ? raw : {}
+  return {
+    depositPct: stored(r.depositPct, DEPOSIT_PCT, 0, 100) ?? DEPOSIT_PCT,
+    vatRate: stored(r.vatRate, VAT_RATE, 0, 1, 3) ?? VAT_RATE,
+    terms: text(r.terms).slice(0, TEXT_MAX),
+    cancellation: text(r.cancellation).slice(0, TEXT_MAX),
+  }
+}
+
+export function newContent(d: QuoteDefaults): VerticalContent {
+  return {
+    layout: 'verticals',
+    items: [],
+    vatRate: d.vatRate,
+    discountPct: 0,
+    depositPct: d.depositPct,
+    tweaks: { showVat: true },
+    terms: d.terms,
+    cancellation: d.cancellation,
+  }
+}
+
+const isVerticalKey = (v: unknown): v is Vertical => (VERTICALS as readonly unknown[]).includes(v)
+
+/** A stored vertical body as the editor holds it, or null when the editor could not show it as it
+ *  is: a line outside the three verticals, a quantity or a price that is not a number of zero or
+ *  more, a rate out of range, a number finer than its column stores (the database would round it,
+ *  the screen would not). Such a body is never opened for editing — saving it back would rewrite
+ *  what was not read. A rate the body does not name is the totals rule's own default. */
+function readVertical(c: Record<string, unknown>): VerticalContent | null {
+  const items: VLine[] = []
+  for (const it of Array.isArray(c.items) ? c.items : []) {
+    if (!isObject(it) || !isVerticalKey(it.vertical) || typeof it.id !== 'string') return null
+    const qty = stored(it.qty, Number.NaN, 0, Infinity)
+    const price = stored(it.price, Number.NaN, 0, Infinity)
+    if (qty === null || price === null || Number.isNaN(qty + price)) return null
+    items.push({
+      id: it.id,
+      vertical: it.vertical,
+      name: text(it.name),
+      desc: text(it.desc),
+      qty,
+      price,
+      ...(typeof it.catalog_id === 'string' ? { catalog_id: it.catalog_id } : {}),
+    })
+  }
+  const vatRate = stored(c.vatRate, VAT_RATE, 0, 1, 3)
+  const discountPct = stored(c.discountPct, 0, 0, 100)
+  const depositPct = stored(c.depositPct, DEPOSIT_PCT, 0, 100)
+  if (vatRate === null || discountPct === null || depositPct === null) return null
+  // the VAT switch is true, false or absent (the database refuses anything else)
+  const vatSwitch = isObject(c.tweaks) ? c.tweaks.showVat : undefined
+  if (vatSwitch !== undefined && typeof vatSwitch !== 'boolean') return null
+  return {
+    layout: 'verticals',
+    items,
+    vatRate,
+    discountPct,
+    depositPct,
+    tweaks: { showVat: showsVat(c) },
+    terms: text(c.terms),
+    cancellation: text(c.cancellation),
+  }
+}
+
+/** How the quote screen opens a stored body. */
+export type Body =
+  | { kind: 'vertical'; content: VerticalContent }
+  /** built before the vertical editor: shown on its own sheet, read-only */
+  | { kind: 'flat' }
+  /** a vertical body the editor cannot show as it is (readVertical) */
+  | { kind: 'unreadable' }
+
+export function openBody(content: unknown, d: QuoteDefaults): Body {
+  if (isObject(content) && content.layout === 'verticals') {
+    const read = readVertical(content)
+    return read ? { kind: 'vertical', content: read } : { kind: 'unreadable' }
+  }
+  // nothing was ever built in it — no lines at all: it starts as a vertical quote
+  const blank = !isObject(content) || !Array.isArray(content.items) || content.items.length === 0
+  return blank ? { kind: 'vertical', content: newContent(d) } : { kind: 'flat' }
+}
+
+export const linesOf = (c: VerticalContent, v: Vertical): VLine[] => c.items.filter((l) => l.vertical === v)
+
+/** The totals the screen shows while the owner works: the customer page's own rule, which the
+ *  database's follows to the agora (totals.test.ts holds the two to the same vectors). */
+export const totalsOf = (c: VerticalContent): Totals =>
+  computeTotals({
+    verticals: VERTICALS.map((key) => ({ key, lines: linesOf(c, key) })),
+    discountPct: c.discountPct,
+    vatRate: c.tweaks.showVat ? c.vatRate : 0,
+    depositPct: c.depositPct,
+  })
+
+/** What the owner typed in a number field: digits with an optional decimal part. Spaces and ₪ are
+ *  dropped, and so is a comma that separates thousands (1,250.50); any other comma is not read —
+ *  "12,50" may have meant twelve and a half. Null when it is not a number, negative, or finer than
+ *  `places` decimals. */
+export function parseAmount(raw: string, places: number): number | null {
+  const typed = raw.replace(/[\s₪]/g, '')
+  const s = /^\d{1,3}(,\d{3})+(\.\d+)?$/.test(typed) ? typed.replace(/,/g, '') : typed
+  if (!new RegExp(`^\\d{1,9}(\\.\\d{1,${places}})?$`).test(s)) return null
+  return Number(s)
+}
+
+/** A percent as typed: 0–100 with at most two decimals; null when it is anything else. */
+export function parsePct(raw: string): number | null {
+  const n = parseAmount(raw, 2)
+  return n !== null && n <= 100 ? n : null
+}
+
+export interface LineDraft {
+  name: string
+  desc: string
+  qty: number
+  price: number
+}
+
+/** A line as its form holds it — the line to store, or which of its two numbers cannot be read. */
+export function lineDraft(f: { name: string; desc: string; qty: string; price: string }): LineDraft | { bad: { qty: boolean; price: boolean } } {
+  const qty = parseAmount(f.qty, 2)
+  const price = parseAmount(f.price, 2)
+  if (qty === null || price === null) return { bad: { qty: qty === null, price: price === null } }
+  return { name: f.name.trim(), desc: f.desc.trim(), qty, price }
+}
+
+export const newLineId = (): string => crypto.randomUUID()
+
+export function addLine(
+  c: VerticalContent,
+  vertical: Vertical,
+  draft: LineDraft,
+  catalogId?: string,
+  id = newLineId(),
+): VerticalContent {
+  if (c.items.length >= MAX_LINES) return c
+  const line: VLine = { id, vertical, ...draft, ...(catalogId ? { catalog_id: catalogId } : {}) }
+  // after the last line of its vertical, so the stored order reads as the cards do
+  const last = c.items.map((l) => l.vertical).lastIndexOf(vertical)
+  const items = last < 0 ? [...c.items, line] : [...c.items.slice(0, last + 1), line, ...c.items.slice(last + 1)]
+  return { ...c, items }
+}
+
+export const updateLine = (c: VerticalContent, id: string, draft: LineDraft): VerticalContent => ({
+  ...c,
+  items: c.items.map((l) => (l.id === id ? { ...l, ...draft } : l)),
+})
+
+export const removeLine = (c: VerticalContent, id: string): VerticalContent => ({
+  ...c,
+  items: c.items.filter((l) => l.id !== id),
+})
+
+export const setDiscount = (c: VerticalContent, n: number): VerticalContent => ({ ...c, discountPct: pct(n) })
+export const setDeposit = (c: VerticalContent, n: number): VerticalContent => ({ ...c, depositPct: pct(n) })
+export const setVat = (c: VerticalContent, on: boolean): VerticalContent => ({ ...c, tweaks: { showVat: on } })
+
+/** A saved item priced per person starts with the number of participants; anything else with 1.
+ *  Read from the item's wording — a starting quantity only, the owner changes it on the line. */
+// no lookbehind: an older Safari cannot parse one, and the whole module would fail to load
+const PER_PERSON = /(?:^|\P{L})(?:לאדם|למשתתף|לאיש|للشخص|لكل شخص|للفرد)(?!\p{L})/u
+export function draftFromCatalog(item: Pick<CatalogItem, 'name' | 'description' | 'price'>, guests: string): LineDraft {
+  const n = Number.parseInt(guests, 10)
+  const perPerson = PER_PERSON.test(`${item.name} ${item.description}`)
+  return { name: item.name, desc: item.description, qty: perPerson && n > 0 ? n : 1, price: item.price ?? 0 }
+}
+
+/** The hours column is free text ('09:00–16:00'); the editor writes it from two time fields. */
+export function splitHours(hours: string): { from: string; to: string } {
+  const m = /^\s*(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})\s*$/.exec(hours)
+  const hhmm = (s: string) => s.replace('.', ':').padStart(5, '0')
+  return m ? { from: hhmm(m[1]), to: hhmm(m[2]) } : { from: '', to: '' }
+}
+export const joinHours = (from: string, to: string): string => (from && to ? `${from}–${to}` : from || to)
+
+/** The event details the quote screen shows and edits, in their order. */
+export const FACT_KEYS = ['customer', 'contact', 'phone', 'email', 'type', 'date', 'hours', 'guests', 'lead'] as const
+export type FactKey = (typeof FACT_KEYS)[number]
+export type FactError = 'hoursSame' | 'hoursBoth' | 'guestsNumber' | 'customerEmpty'
+
+/** the column each detail is kept in */
+const FACT_COL = {
+  customer: 'customer_name',
+  contact: 'contact_person',
+  phone: 'phone',
+  email: 'email',
+  type: 'event_type',
+  date: 'event_date',
+  hours: 'hours',
+  guests: 'guests',
+  lead: 'lead_source_id',
+} as const satisfies Record<FactKey, keyof QuoteRow>
+
+/** What one event detail holds now, as its form starts: `b` is the end hour, for `hours` only. */
+export function factDraft(k: FactKey, row: QuoteRow): { a: string; b: string } {
+  if (k === 'hours') {
+    const h = splitHours(row.hours)
+    return { a: h.from, b: h.to }
+  }
+  return { a: row[FACT_COL[k]] ?? '', b: '' }
+}
+
+/** What saving one event detail writes to the quote's row, or why it cannot be saved. */
+export function factPatch(k: FactKey, a: string, b = ''): Partial<QuoteRow> | FactError {
+  const v = a.trim()
+  if (k === 'hours') {
+    if (!v !== !b) return 'hoursBoth'
+    // an end before the start is an event that runs past midnight; only the same hour is a mistake
+    if (v && b === v) return 'hoursSame'
+    return { hours: joinHours(v, b) }
+  }
+  if (k === 'customer' && !v) return 'customerEmpty'
+  // a whole number, so a line priced per person can start from it; empty = not known yet
+  if (k === 'guests' && v && !/^[1-9]\d{0,3}$/.test(v)) return 'guestsNumber'
+  // the two columns that are not text hold null when empty
+  return { [FACT_COL[k]]: k === 'date' || k === 'lead' ? v || null : v }
+}
