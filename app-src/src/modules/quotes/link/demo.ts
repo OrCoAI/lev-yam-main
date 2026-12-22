@@ -4,9 +4,11 @@
 // standing contract clauses in their earlier wording (the template now lives in the database,
 // seeded by 64_quotes_contract_template.sql; stage 5 brings this copy into line),
 // and there is no ID number and no signature image. The page saves and sends nothing.
-import { enter } from './store'
+// Production builds leave this file out (DEMO in load.ts); scripts/check-quote-build.mjs proves it
+// by refusing three of its strings — 'LY-DEMO', 'demo-contract', 'חברת הדגמה' — so keep them here.
+import { blankState, enter } from './store'
 import { VAT_RATE } from './totals'
-import type { ChangeRequest, FactKey, LinkState, Quote, SignedInfo, View } from './types'
+import { VERTICAL_NAMES, type ChangeRequest, type FactKey, type LinkState, type Quote, type SignedInfo, type View } from './types'
 import { isSignedView } from './view'
 
 export const DEMO_QUOTE: Quote = {
@@ -21,7 +23,7 @@ export const DEMO_QUOTE: Quote = {
   date: '2027-03-12',
   hoursFrom: '09:00',
   hoursTo: '16:00',
-  guests: 40,
+  guests: '40',
   changeNote: 'מספר המשתתפים עלה ל־40 והתווספה מנה צמחונית.',
   vat: VAT_RATE,
   discountPct: 10,
@@ -29,19 +31,19 @@ export const DEMO_QUOTE: Quote = {
   depositDue: '17.02.2027',
   verticals: [
     {
-      key: 'venue', he: 'מקום', ar: 'المكان', lines: [
+      key: 'venue', ...VERTICAL_NAMES.venue, lines: [
         { id: 'v1', name: 'המתחם ליום מלא', desc: 'שימוש במתחם כולו, כולל פינות הישיבה והגישה לחוף', qty: 1, price: 1000 },
         { id: 'v2', name: 'ציוד הגברה, מקרן ומסך', desc: '', qty: 1, price: 1000 },
       ],
     },
     {
-      key: 'food', he: 'אוכל', ar: 'الطعام', lines: [
+      key: 'food', ...VERTICAL_NAMES.food, lines: [
         { id: 'f1', name: 'קפה ומאפה של בוקר', desc: 'מחיר לאדם', qty: 40, price: 10 },
         { id: 'f2', name: 'ארוחת צהריים', desc: 'מחיר לאדם, כולל מנה צמחונית למי שיבקש', qty: 40, price: 40 },
       ],
     },
     {
-      key: 'content', he: 'תוכן', ar: 'المحتوى', lines: [
+      key: 'content', ...VERTICAL_NAMES.content, lines: [
         { id: 'c1', name: 'הנחיית יום גיבוש ופעילות', desc: 'שעתיים וחצי, בשתי קבוצות', qty: 1, price: 1000 },
       ],
     },
@@ -86,22 +88,12 @@ export function viewFromHash(hash: string): View | null {
 
 export const hashForView = (view: View): string => (view === 'quote' ? '#demo' : `#demo-${view}`)
 
-/** The demo as it opens, before any view is entered: an open quote with two threads on it. */
-const BASE: LinkState = {
-  view: 'quote',
-  sub: 'contract',
-  open: null,
-  approving: false,
+/** The demo as it opens, before any view is entered: an open quote with two threads on it. A
+ *  function, not a constant: a call at module level is one the bundler cannot drop, and this file
+ *  must leave a production build whole. */
+const base = (): LinkState => ({
+  ...blankState(DEMO_QUOTE, 'quote'),
   custName: 'דנה',
-  editing: null,
-  shown: [],
-  unfolded: [],
-  changed: false,
-  requests: {},
-  signed: null,
-  sigData: '',
-  sigStrokes: [],
-  sg: { name: '', id: '', read: false },
   threads: {
     v1: [
       { seq: 1, who: 'you', name: 'דנה', text: 'אפשר להיכנס כבר ב-08:30 כדי להתארגן?' },
@@ -112,8 +104,7 @@ const BASE: LinkState = {
       { seq: 4, who: 'us', text: 'עדכנו ל-40. יש מנה צמחונית לכל מי שיבקש, רק תגידו לנו כמה.', isNew: true },
     ],
   },
-  quote: DEMO_QUOTE,
-}
+})
 
 /** Entering a view of the demo. Its switcher can land on a signed state nobody signed, which then shows a made-up signer. */
 export function enterDemo(s: LinkState, view: View): LinkState {
@@ -121,14 +112,13 @@ export function enterDemo(s: LinkState, view: View): LinkState {
   return isSignedView(view) && !next.signed ? { ...next, signed: DEMO_SIGNED } : next
 }
 
-export const demoState = (view: View): LinkState => enterDemo(BASE, view)
+export const demoState = (view: View): LinkState => enterDemo(base(), view)
 
 /** The demo has no Lev Yam on the other side, so it plays their part: every pending change request is accepted. */
 export function acceptRequests(s: LinkState): LinkState {
   let quote = s.quote
   for (const [k, r] of Object.entries(s.requests) as [FactKey, ChangeRequest][]) {
     if (k === 'hours') quote = { ...quote, hoursFrom: r.a, hoursTo: r.b }
-    else if (k === 'guests') quote = { ...quote, guests: parseInt(r.a, 10) }
     else quote = { ...quote, [k]: r.a }
   }
   return { ...s, quote, requests: {}, changed: true }

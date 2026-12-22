@@ -72,7 +72,32 @@ export interface QuoteRow {
   prep_checklist: ChecklistItem[]
   /** quotes.lead_sources.id, picked at creation (62_quotes_catalog.sql) */
   lead_source_id: string | null
+  /** the last day the quote holds, set at its first publish (65_quotes_share.sql) */
+  valid_until: string | null
 }
+
+/** A published version (quotes.quote_versions, 65): what the customer's link shows. Never changes. */
+export interface QuoteVersionRow {
+  id: string
+  quote_id: string
+  version: number
+  change_note: string
+  published_at: string
+}
+
+/** The quote's private link (quotes.share_links, 65). Read with quotes.manage + quotes.view. */
+export interface ShareLinkRow {
+  quote_id: string
+  token: string
+  enabled: boolean
+  created_at: string
+  replaced_at: string | null
+  /** the last version the customer's page reported as shown, and when */
+  seen_version: number | null
+  seen_at: string | null
+}
+
+export type LinkAction = 'create' | 'enable' | 'disable' | 'replace'
 
 // the vertical keys are the customer page's, shared (owner code may import from link/, not back)
 export { VERTICALS } from './link/types'
@@ -121,6 +146,10 @@ export interface QuoteSettings {
   default_prep_checklist: string[]
   quote_defaults: Record<string, unknown>
   contract_template: Record<string, unknown>
+  /** every link at once: off, and a link answers like an unknown one (65_quotes_share.sql) */
+  sharing_enabled: boolean
+  /** how long a quote holds from its first publish */
+  validity_days: number
 }
 
 /** Confirmed event: approved/paid, explicitly confirmed on the quote, or its contract is

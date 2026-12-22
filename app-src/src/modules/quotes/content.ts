@@ -3,6 +3,7 @@
 // (types.ts QuoteContent) and is read-only; nothing here touches one.
 // Quantities and prices are stored as numbers: the database refuses anything else on a
 // vertical quote (quotes.strict_num, supabase/schema/62_quotes_catalog.sql).
+import { joinHours, splitHours } from './link/format'
 import { computeTotals, VAT_RATE } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './link/types'
@@ -234,13 +235,7 @@ export function draftFromCatalog(item: Pick<CatalogItem, 'name' | 'description' 
   return { name: item.name, desc: item.description, qty: perPerson && n > 0 ? n : 1, price: item.price ?? 0 }
 }
 
-/** The hours column is free text ('09:00–16:00'); the editor writes it from two time fields. */
-export function splitHours(hours: string): { from: string; to: string } {
-  const m = /^\s*(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})\s*$/.exec(hours)
-  const hhmm = (s: string) => s.replace('.', ':').padStart(5, '0')
-  return m ? { from: hhmm(m[1]), to: hhmm(m[2]) } : { from: '', to: '' }
-}
-export const joinHours = (from: string, to: string): string => (from && to ? `${from}–${to}` : from || to)
+export { joinHours, splitHours } from './link/format'
 
 /** The event details the quote screen shows and edits, in their order. */
 export const FACT_KEYS = ['customer', 'contact', 'phone', 'email', 'type', 'date', 'hours', 'guests', 'lead'] as const

@@ -208,6 +208,8 @@ function QuoteDefaultsTab() {
   const qt = useQT()
   const [defaults, setDefaults] = useState<QuoteDefaults | null>(null)
   const [deposit, setDeposit] = useState('')
+  const [sharingOn, setSharingOn] = useState(false)
+  const [days, setDays] = useState('')
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle')
 
   useEffect(() => {
@@ -216,6 +218,8 @@ function QuoteDefaultsTab() {
         const d = readDefaults(s.quote_defaults)
         setDefaults(d)
         setDeposit(String(d.depositPct))
+        setSharingOn(s.sharing_enabled === true)
+        setDays(String(s.validity_days))
       })
       .catch((e: Error) => alert(e.message))
   }, [])
@@ -224,6 +228,8 @@ function QuoteDefaultsTab() {
 
   const pct = parsePct(deposit)
   const badPct = pct === null
+  const nDays = /^\d{1,3}$/.test(days.trim()) ? Number(days.trim()) : 0
+  const badDays = nDays < 1 || nDays > 365
   const text = (key: 'terms' | 'cancellation') => (
     <textarea
       rows={5}
@@ -236,10 +242,10 @@ function QuoteDefaultsTab() {
     />
   )
   const save = async () => {
-    if (badPct) return
+    if (badPct || badDays) return
     setState('saving')
     try {
-      await saveQuoteDefaults({ ...defaults, depositPct: pct })
+      await saveQuoteDefaults({ ...defaults, depositPct: pct }, { sharing_enabled: sharingOn, validity_days: nDays })
       setState('saved')
     } catch (e) {
       setState('idle')
@@ -268,6 +274,36 @@ function QuoteDefaultsTab() {
           {qt.defBadPct}
         </p>
       )}
+      <label className="cfg-check">
+        <input
+          type="checkbox"
+          checked={sharingOn}
+          onChange={(e) => {
+            setSharingOn(e.target.checked)
+            setState('idle')
+          }}
+        />
+        {qt.shSettingsSharing}
+      </label>
+      <p className="muted cfg-help">{qt.shSettingsSharingHelp}</p>
+      <label className="modal-field cfg-def-pct">
+        {qt.shSettingsDays}
+        <input
+          value={days}
+          inputMode="numeric"
+          dir="ltr"
+          aria-invalid={badDays}
+          onChange={(e) => {
+            setDays(e.target.value)
+            setState('idle')
+          }}
+        />
+      </label>
+      {badDays && (
+        <p className="error cfg-help" role="alert">
+          {qt.shSettingsBadDays}
+        </p>
+      )}
       <label className="modal-field cfg-def-text">
         {qt.defTerms}
         {text('terms')}
@@ -277,7 +313,7 @@ function QuoteDefaultsTab() {
         {text('cancellation')}
       </label>
       <div className="modal-actions">
-        <button className="btn-primary" disabled={badPct || state === 'saving'} onClick={save}>
+        <button className="btn-primary" disabled={badPct || badDays || state === 'saving'} onClick={save}>
           {state === 'saving' ? qt.saving : qt.save}
         </button>
         <span className="muted cfg-help" role="status">

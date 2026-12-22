@@ -1,10 +1,13 @@
-// The customer's page of a shared quote. The URL fragment says which quote to open (load.ts);
-// a fragment that opens nothing shows the closed card, with no data on the page. Nothing is
-// saved or sent: every action changes the in-memory state below and nothing else.
+// The customer's page of a shared quote. The URL fragment says which quote to open (load.ts):
+// a real link's token is sent to the quote-link function once (net.ts) and the published version
+// it answers is shown, read-only — commenting, asking for a change and approving reach a real link
+// in later stages, and until then the page's one action is a WhatsApp message. A fragment that
+// opens nothing shows the closed card, with no data on the page. In the dev server `#demo*` opens
+// the made-up quote, whose actions change the in-memory state below and nothing else.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionCard } from './ActionCard'
 import { ApproveModal } from './ApproveModal'
-import { ClosedCard } from './ClosedCard'
+import { ClosedCard, type CardKind } from './ClosedCard'
 import { ContractDoc } from './ContractDoc'
 import { acceptRequests } from './demo'
 import { DemoStrip } from './DemoStrip'
@@ -16,7 +19,8 @@ import { Steps } from './Steps'
 import { Num, WA_DISPLAY } from './format'
 import { LangContext, translate } from './i18n'
 import { LOGO } from './icons'
-import { loadQuote, type Loaded } from './load'
+import { DEMO, loadDemo, tokenOf, type Loaded } from './load'
+import { fetchLink, reportSeen } from './net'
 import { guardPrints } from './print'
 import { LinkContext, enter, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue } from './store'
 import { computeTotals } from './totals'
@@ -38,14 +42,46 @@ const nextSeq = (threads: LinkState['threads']): number => Math.max(0, ...Object
 const clearNew = (s: LinkState, id: string): LinkState['threads'] =>
   s.threads[id] ? { ...s.threads, [id]: s.threads[id].map((m) => ({ ...m, isNew: false })) } : s.threads
 
-/** `sealed`: the page may not open any quote (it sits inside someone else's frame) and shows the closed card. */
+/** `sealed`: the page may not open any quote (it sits inside someone else's frame) and shows the
+ *  closed card — and never asks for one: the fetch below does not run. */
 export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
   const [lang, setLang] = useState<Lang>('he')
-  // null = the link opens nothing: the closed card, and no quote data on the page
-  const [loaded, setLoaded] = useState<Loaded | null>(() => (sealed ? null : loadQuote(window.location.hash)))
+  // the real link's token, read once; a framed page has none
+  const [token] = useState(() => (sealed ? null : tokenOf(window.location.hash)))
+  // null = the link opens nothing (yet): a card, and no quote data on the page
+  const [loaded, setLoaded] = useState<Loaded | null>(() => (sealed || token ? null : loadDemo(window.location.hash)))
+  const [card, setCard] = useState<CardKind>(token ? 'loading' : 'closed')
+  const [attempt, setAttempt] = useState(0)
   const s = loaded?.state ?? null
   const isDemo = loaded?.isDemo ?? false
-  const showDemo = useDemoHash(loaded, setLoaded, !sealed)
+  const hasQuote = s !== null
+  // the demo follows the fragment; a real link's page never does
+  const showDemo = useDemoHash(loaded, setLoaded, DEMO && !sealed && !token)
+
+  // A real link: one ask per attempt; the answer is shown as it came, or the matching card.
+  useEffect(() => {
+    if (!token) return
+    const stop = new AbortController()
+    void fetchLink(token, stop.signal).then((answer) => {
+      if (stop.signal.aborted) return
+      if (answer.kind === 'open') {
+        setLoaded(answer.loaded)
+        reportSeen(token, answer.loaded.state.quote.version)
+      } else {
+        setCard(answer.kind)
+      }
+    })
+    return () => stop.abort()
+  }, [token, attempt])
+
+  // Another fragment on a real link's page — typed, or followed from another link — is a new
+  // page: it reloads from scratch, so nothing of this quote stays on screen with another address.
+  useEffect(() => {
+    if (!token) return
+    const onHash = () => window.location.reload()
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [token])
   // the scroll the last action asked for; a new object each time, so the effect below runs once per ask
   const [scrollAsk, setScrollAsk] = useState<{ want: Scroll } | null>(null)
 
@@ -115,7 +151,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
     }
-  }, [])
+    // again once a real link's quote arrives: the main column and the side one exist only then
+  }, [hasQuote])
 
   // runs after the render that the same action caused, so the target is already on the page
   useEffect(() => {
@@ -153,7 +190,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
           const q = p.quote
           let a = rawA.trim()
           if (!a || (k === 'hours' && !hoursInOrder(a, b))) return p
-          if (k === 'guests') a = String(Math.max(1, Math.min(999, parseInt(a, 10) || q.guests)))
+          if (k === 'guests') a = String(Math.max(1, Math.min(999, parseInt(a, 10) || parseInt(q.guests, 10) || 1)))
           const same = k === 'hours' ? a === q.hoursFrom && b === q.hoursTo : a === factRaw(q, k)
           const requests = { ...p.requests }
           if (same) delete requests[k]
@@ -228,7 +265,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     }
   }, [update])
 
-  const demoAct = useMemo<DemoActions | null>(() => (isDemo ? { acceptRequests: () => update(acceptRequests) } : null), [isDemo, update])
+  const demoAct = useMemo<DemoActions | null>(() => (DEMO && isDemo ? { acceptRequests: () => update(acceptRequests) } : null), [isDemo, update])
+  const totals = loaded?.totals ?? null
 
   const ctx = useMemo<LinkContextValue | null>(() => {
     if (!s) return null
@@ -236,11 +274,14 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     return {
       s,
       q,
-      tot: computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct }),
+      // a real link shows the totals the database computed for the version; only the demo computes its own
+      tot: totals ?? computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct }),
       isDemo,
       demoAct,
-      canWrite: s.view === 'quote' || s.view === 'contract',
-      canEdit: s.view === 'quote',
+      // on a real link the page is read-only until comments, requests and approving reach it (stages 4–5)
+      canWrite: isDemo && (s.view === 'quote' || s.view === 'contract'),
+      canEdit: isDemo && s.view === 'quote',
+      canApprove: isDemo,
       isSigned: isSignedView(s.view),
       isContractDoc: hasContract(s.view) && s.sub === 'contract',
       label: (id) => {
@@ -249,7 +290,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       },
       act,
     }
-  }, [s, isDemo, demoAct, act, lang])
+  }, [s, isDemo, demoAct, act, lang, totals])
 
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key)
 
@@ -260,7 +301,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
         {ctx && <PrintDoc />}
         {/* one sticky block: on a demo page the strip stays in view with the header, so a screenshot of it is marked as a demo */}
         <div className="top-stick" ref={stick}>
-          {ctx?.isDemo && (
+          {DEMO && ctx?.isDemo && (
             <DemoStrip
               view={ctx.s.view}
               onGo={(view) => {
@@ -314,7 +355,13 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
         ) : (
           <main className="gutter">
             <div className="wrap">
-              <ClosedCard />
+              <ClosedCard
+                kind={card}
+                onRetry={() => {
+                  setCard('loading')
+                  setAttempt((n) => n + 1)
+                }}
+              />
             </div>
           </main>
         )}

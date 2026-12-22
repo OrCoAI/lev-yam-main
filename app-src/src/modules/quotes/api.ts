@@ -11,9 +11,12 @@ import type {
   ContractRow,
   ContractStatus,
   LeadSource,
+  LinkAction,
   QuoteRow,
   QuoteSettings,
   QuoteStatus,
+  QuoteVersionRow,
+  ShareLinkRow,
 } from './types'
 
 export interface AllData {
@@ -164,11 +167,63 @@ export const saveDefaultChecklist = (items: string[]) => updateSettings({ defaul
 export const saveContractTemplate = (template: Template) =>
   updateSettings({ contract_template: template as unknown as Record<string, unknown> })
 
-/** Writes the defaults a new quote starts with. The other keys of quote_defaults (the deposit's
- *  due days, read by the money plan) are kept: the row is read, merged and written back. */
-export async function saveQuoteDefaults(d: QuoteDefaults): Promise<void> {
+/** Writes the defaults a new quote starts with, and with them (in the same write) any other
+ *  settings column given — the sharing switch and the validity a first publish sets. The other
+ *  keys of quote_defaults (the deposit's due days, read by the money plan) are kept: the row is
+ *  read, merged and written back. */
+export async function saveQuoteDefaults(
+  d: QuoteDefaults,
+  more: Pick<Partial<QuoteSettings>, 'sharing_enabled' | 'validity_days'> = {},
+): Promise<void> {
   const current = (await getSettings()).quote_defaults
-  await updateSettings({ quote_defaults: { ...current, ...d } })
+  await updateSettings({ ...more, quote_defaults: { ...current, ...d } })
+}
+
+// ── sharing (65_quotes_share.sql) ────────────────────────────────────────────
+// Versions are read with quotes.view; the link (its token opens the customer's page) with
+// quotes.manage + quotes.view. Every write goes through one of the three functions, which check
+// both permissions themselves.
+
+export interface Sharing {
+  /** the version the customer sees, or none yet */
+  latest: QuoteVersionRow | null
+  link: ShareLinkRow | null
+}
+
+export async function getSharing(quoteId: string): Promise<Sharing> {
+  const [v, l] = await Promise.all([
+    quotes()
+      .from('quote_versions')
+      .select('id, quote_id, version, change_note, published_at')
+      .eq('quote_id', quoteId)
+      .order('version', { ascending: false })
+      .limit(1),
+    quotes().from('share_links').select('*').eq('quote_id', quoteId).maybeSingle(),
+  ])
+  if (v.error) throw new Error(v.error.message)
+  if (l.error) throw new Error(l.error.message)
+  return { latest: (v.data?.[0] as QuoteVersionRow | undefined) ?? null, link: (l.data as ShareLinkRow | null) ?? null }
+}
+
+/** The quote as it is stored now becomes the next version. `expect` is the version this screen
+ *  shows (0 for none): if another one was published meanwhile, the database refuses. */
+export async function publishVersion(quoteId: string, expect: number, note: string): Promise<QuoteVersionRow> {
+  const { data, error } = await quotes().rpc('publish_version', { p_quote: quoteId, p_expect: expect, p_note: note })
+  if (error) throw new Error(error.message)
+  return data as QuoteVersionRow
+}
+
+export async function setShareLink(quoteId: string, action: LinkAction): Promise<ShareLinkRow> {
+  const { data, error } = await quotes().rpc('set_share_link', { p_quote: quoteId, p_action: action })
+  if (error) throw new Error(error.message)
+  return data as ShareLinkRow
+}
+
+/** A new last day for the quote; an expired quote opens again. Returns the quote as stored. */
+export async function extendValidity(quoteId: string, until: string): Promise<QuoteRow> {
+  const { data, error } = await quotes().rpc('extend_validity', { p_quote: quoteId, p_until: until })
+  if (error) throw new Error(error.message)
+  return data as QuoteRow
 }
 
 export async function getOwnerSignature(): Promise<string> {

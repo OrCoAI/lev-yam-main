@@ -78,6 +78,9 @@ const db: Record<string, Row[]> = {
   // starts empty: a pin is something the owner does, not a seeded state
   day_pins: [],
   transfers: financeTransfersFixture.map((r) => ({ ...r })),
+  // sharing starts empty: publishing and the link are things the owner does
+  quote_versions: [],
+  share_links: [],
 }
 let seq = 100
 
@@ -354,6 +357,62 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       }
       db.contracts.push(row)
       return json(row)
+    }
+    // stand-ins for 65_quotes_share.sql's three doors: the happy path and a few refusals only —
+    // the rules themselves are checked on the local stack (rls_matrix.sql), never here
+    if (rpc[1] === 'publish_version') {
+      const body = (await req.json()) as { p_quote: string; p_expect: number; p_note: string }
+      const note = (body.p_note ?? '').trim()
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      const items = (quote.content as Row).items
+      if (!Array.isArray(items) || items.length === 0) return json({ message: 'אין שורות בהצעה' }, 400)
+      const last = db.quote_versions.filter((v) => v.quote_id === quote.id).reduce((m, v) => Math.max(m, Number(v.version)), 0)
+      if (body.p_expect !== last) return json({ message: 'גרסה חדשה יותר כבר פורסמה' }, 400)
+      const now = new Date()
+      const v: Row = {
+        id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
+        quote_id: quote.id, version: last + 1, change_note: note, published_at: now.toISOString(),
+      }
+      db.quote_versions.unshift(v)
+      if (quote.valid_until == null) {
+        const d = new Date(now)
+        d.setDate(d.getDate() + Number((db.settings[0] as Row).validity_days ?? 14))
+        quote.valid_until = d.toLocaleDateString('en-CA') // the local day, as the database's
+      }
+      quote.status = 'sent'
+      return json(v)
+    }
+    if (rpc[1] === 'set_share_link') {
+      const body = (await req.json()) as { p_quote: string; p_action: string }
+      const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      let link = db.share_links.find((l) => l.quote_id === body.p_quote)
+      if (body.p_action === 'create') {
+        if (!db.quote_versions.some((v) => v.quote_id === body.p_quote)) return json({ message: 'פרסמו גרסה לפני שיוצרים קישור' }, 400)
+        if (!link) {
+          link = { quote_id: body.p_quote, token: token(), enabled: true, created_at: new Date().toISOString(),
+            replaced_at: null, seen_version: null, seen_at: null }
+          db.share_links.push(link)
+        }
+        return json(link)
+      }
+      if (!link) return json({ message: 'אין קישור להצעה זו' }, 400)
+      if (body.p_action === 'enable') link.enabled = true
+      else if (body.p_action === 'disable') link.enabled = false
+      else if (body.p_action === 'replace')
+        Object.assign(link, { token: token(), enabled: true, replaced_at: new Date().toISOString(), seen_version: null, seen_at: null })
+      else return json({ message: 'פעולה לא מוכרת' }, 400)
+      return json(link)
+    }
+    if (rpc[1] === 'extend_validity') {
+      const body = (await req.json()) as { p_quote: string; p_until: string }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      quote.valid_until = body.p_until
+      if (quote.status === 'expired')
+        quote.status = db.quote_versions.some((v) => v.quote_id === quote.id) ? 'sent' : 'draft'
+      return json(quote)
     }
     if (rpc[1] === 'save_contract_text') {
       const body = (await req.json()) as { p_contract: string; p_clauses: unknown[]; p_facts: Row[] }

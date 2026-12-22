@@ -22,12 +22,19 @@ interface PayLine {
   n: number
 }
 
-/** The two payments of a quote: the deposit by its due date, the balance on the event day. */
+/** "includes VAT", or "VAT not included" on a quote that adds none. */
+export function useVatWord(): string {
+  const { t } = useT()
+  return t(useLink().q.vat ? 'inclVat' : 'noVat')
+}
+
+/** The two payments of a quote: the deposit by its due date (once signing set one), the balance on the event day. */
 export function usePayLines(): [deposit: PayLine, balance: PayLine] {
   const { t, tn } = useT()
   const { q, tot } = useLink()
+  const due = q.depositDue ? <> · {tn('until', { d: <Num>{q.depositDue}</Num> })}</> : null
   return [
-    { key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })} · {tn('until', { d: <Num>{q.depositDue}</Num> })}</>, n: tot.deposit },
+    { key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })}{due}</>, n: tot.deposit },
     { key: 'balance', label: `${t('balanceLab')} · ${t('onDay')}`, n: tot.balance },
   ]
 }
@@ -48,7 +55,8 @@ export function useDue(): Due {
   const { t, tn } = useT()
   const { s, q, tot } = useLink()
   const [deposit, balance] = usePayLines()
-  const total: PayLine = { key: 'total', label: `${t('contractTotal')} · ${t('inclVat')}`, n: tot.total }
+  const vatWord = useVatWord()
+  const total: PayLine = { key: 'total', label: `${t('contractTotal')} · ${vatWord}`, n: tot.total }
   if (s.view === 'deposit') {
     const d = <Num>{dmy(q.date)}</Num>
     return {
@@ -66,8 +74,8 @@ export function useDue(): Due {
   return {
     label: t('total'),
     amount: tot.total,
-    sub: <>{t('inclVat')} · {tn('exVat', { a: <Nis n={tot.net} /> })}</>,
-    dockLabel: t('dockTotal'),
+    sub: q.vat ? <>{vatWord} · {tn('exVat', { a: <Nis n={tot.net} /> })}</> : vatWord,
+    dockLabel: t('dockTotal', { vat: vatWord }),
     rows: [deposit, balance],
   }
 }

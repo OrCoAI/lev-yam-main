@@ -9,6 +9,7 @@
     "dev:quote": "vite --config vite.quote.config.ts",
     "build": "tsc && vite build && vite build --config vite.quote.config.ts && node ../scripts/check-quote-build.mjs",
     "preview": "vite preview",
+    "preview:quote": "vite preview --config vite.quote.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "TZ=Asia/Jerusalem vitest run",
     "lint": "oxlint --max-warnings=15"

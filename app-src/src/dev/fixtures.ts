@@ -44,6 +44,7 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   content: {},
   prep_checklist: [],
   lead_source_id: null,
+  valid_until: null,
   ...over,
 })
 
@@ -384,6 +385,8 @@ export const settingsFixture = {
     cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
   },
   contract_template: templateFixture,
+  sharing_enabled: true,
+  validity_days: 14,
 }
 
 export const ownerSecretsFixture = {

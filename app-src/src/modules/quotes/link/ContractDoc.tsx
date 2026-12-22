@@ -13,6 +13,7 @@ import { SignForm } from './SignForm'
 import { useLink } from './store'
 import { hasNew, Thread, ThreadButton } from './Thread'
 import type { Stroke } from './types'
+import { useVatWord } from './view'
 
 // Scribbles standing in for a signature in the demo: drawn paths, not anyone's signature.
 function Scribble({ d, stroke }: { d: string; stroke: string }) {
@@ -150,6 +151,7 @@ function Signatures() {
 
 export function ContractDoc() {
   const { t, tn } = useT()
+  const vatWord = useVatWord()
   const { s, q, tot, isSigned, act } = useLink()
   // Clauses start folded so the contract reads as a list of headings; a clause with an open
   // thread is always shown, whatever the reader folded. What is unfolded is kept in the page's
@@ -179,7 +181,7 @@ export function ContractDoc() {
           <div>
             <dt>{t('price')}</dt>
             <dd>
-              <Nis n={tot.total} /> <span className="soft small">{t('inclVat')}</span>
+              <Nis n={tot.total} /> <span className="soft small">{vatWord}</span>
             </dd>
           </div>
           <div>

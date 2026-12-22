@@ -115,10 +115,13 @@ jobs:
         working-directory: app-src
         run: npm test
 
+      # The customer quote page's build fails without a Supabase URL (its CSP names that one
+      # origin). A run without repo secrets (Dependabot's, a fork's) builds this check-only,
+      # never-deployed copy with a placeholder; deploy.yml has no fallback and fails instead.
       - name: Typecheck + build platform
         working-directory: app-src
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://ci-build.invalid' }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
         run: npm run build
 

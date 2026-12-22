@@ -1940,6 +1940,509 @@ reset role;
 rollback to savepoint quotes_reader;
 
 -- =====================================================================
+--  SHARING — published versions and the private link (65_quotes_share.sql).
+--  The link functions are the Edge Function's alone (service_role); the
+--  owner's three doors need quotes.manage and quotes.view. Every link call
+--  below passes a fresh address, so only the rate section meets a cap.
+-- =====================================================================
+reset role;
+savepoint quotes_share;
+-- the Israeli date, as quotes.local_today() reads it (a helper no client may call)
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.version_immutable()', 'quotes.local_today()', 'quotes.new_link_token()',
+                          'quotes.version_doc(quotes.quotes)', 'quotes.link_take(text,integer)',
+                          'quotes.jstr(jsonb)', 'quotes.share_closed(quotes.quotes)', 'quotes.version_doc_problem(jsonb)',
+                          'quotes.link_open(text,text,integer)'];
+  doors   text[] := array['quotes.publish_version(uuid,integer,text)', 'quotes.set_share_link(uuid,text)',
+                          'quotes.extend_validity(uuid,date)'];
+  links   text[] := array['quotes.link_view(text,text)', 'quotes.link_seen(text,text,integer)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a sharing helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an owner door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in ('publish_version', 'set_share_link', 'extend_validity', 'link_view', 'link_seen', 'link_open')
+    and p.oid::regprocedure::text <> all (doors || links || array['quotes.link_open(text,text,integer)']);
+  if bad is not null then
+    raise exception 'FAIL: a sharing function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(t || ':' || r || ':' || priv, ', ') into bad
+  from unnest(array['quotes.quote_versions', 'quotes.share_links', 'quotes.link_rate']) t,
+       unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where has_table_privilege(r, t, priv)
+    and not (r = 'authenticated' and priv = 'SELECT' and t in ('quotes.quote_versions', 'quotes.share_links'));
+  if bad is not null then
+    raise exception 'FAIL: a sharing table is writable, or link_rate readable, by a client role: %', bad;
+  end if;
+  select string_agg(c.relname, ', ') into bad from pg_class c
+  where c.oid in ('quotes.quote_versions'::regclass, 'quotes.share_links'::regclass, 'quotes.link_rate'::regclass)
+    and not c.relrowsecurity;
+  if bad is not null then
+    raise exception 'FAIL: RLS is off on %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes'
+             and tablename in ('quote_versions', 'share_links', 'link_rate') and cmd <> 'SELECT') then
+    raise exception 'FAIL: a sharing table has a client write policy';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'link_rate') then
+    raise exception 'FAIL: link_rate has a policy';
+  end if;
+  -- the Edge Function's role reaches the two link functions and nothing else of the module
+  -- has_*_privilege counts grants to PUBLIC and column grants too (the role bypasses RLS: any
+  -- privilege on a table would be a read of all of it)
+  select string_agg(c.oid::regclass::text, ', ') into bad
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'quotes' and (
+    (c.relkind in ('r', 'p', 'v', 'm', 'f')
+       and (has_table_privilege('service_role', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege('service_role', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
+    or (c.relkind = 'S' and has_sequence_privilege('service_role', c.oid, 'USAGE,SELECT,UPDATE')));
+  if bad is not null then
+    raise exception 'FAIL: service_role holds a privilege on a quotes table: %', bad;
+  end if;
+  if has_schema_privilege('service_role', 'quotes', 'CREATE') then
+    raise exception 'FAIL: service_role can create objects in the quotes schema';
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes' and has_function_privilege('service_role', p.oid, 'execute')
+    and p.oid not in ('quotes.link_view(text,text)'::regprocedure, 'quotes.link_seen(text,text,integer)'::regprocedure);
+  if bad is not null then
+    raise exception 'FAIL: service_role can run a quotes function besides the two link functions: %', bad;
+  end if;
+  raise notice 'ok: the sharing helpers and the link functions are closed to clients; the doors are open to a signed-in user; the tables are read-only to clients';
+end $$;
+
+-- a vertical quote with a phone and an e-mail, an old flat one, an empty one
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005a1', 'RLS-TEST-SH', 'rls-test share', 'rls contact',
+        '050-1111111', 'rls@share.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"l1","vertical":"venue","name":"rls venue","desc":"d","qty":1,"price":100},
+           {"id":"l2","vertical":"food","name":"rls food","desc":"","qty":"2","price":10}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30,"tweaks":{"showVat":true},"terms":"t","cancellation":"c"}'),
+       ('cccccccc-0000-0000-0000-0000000005a2', 'RLS-TEST-SH-FLAT', 'rls-test flat', '', '', '', '', null, '', '',
+        '{"items":[{"id":"a","desc":"x","qty":"1","price":"5"}]}'),
+       ('cccccccc-0000-0000-0000-0000000005a3', 'RLS-TEST-SH-EMPTY', 'rls-test empty', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[]}');
+update quotes.settings set sharing_enabled = false, validity_days = 14;
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read a published version',
+  $q$ select 1 from quotes.quote_versions $q$);
+select pg_temp.assert_denied('anon cannot call the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', '') $q$);
+select pg_temp.assert_denied('anon cannot publish',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot publish (no quotes.manage)',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot make a link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot extend a quote''s validity',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', current_date + 3) $q$, '(quotes.manage)');
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot call the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', '') $q$);
+select pg_temp.assert_denied('owner: ...nor say a version was seen',
+  $q$ select quotes.link_seen('AAAAAAAAAAAAAAAAAAAAAA', '', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor the helper behind both',
+  $q$ select quotes.link_open('AAAAAAAAAAAAAAAAAAAAAA', '', null) $q$);
+select pg_temp.assert_denied('owner: cannot write a version directly',
+  $q$ insert into quotes.quote_versions (quote_id, version, doc)
+      values ('cccccccc-0000-0000-0000-0000000005a1', 1, '{}') $q$);
+select pg_temp.assert_denied('owner: ...nor a link',
+  $q$ insert into quotes.share_links (quote_id, token)
+      values ('cccccccc-0000-0000-0000-0000000005a1', 'AAAAAAAAAAAAAAAAAAAAAA') $q$);
+select pg_temp.assert_denied('owner: ...nor read the rate counters',
+  $q$ select 1 from quotes.link_rate $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an old flat quote cannot be shared',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a2', 0) $q$, 'לפי תחומים');
+select pg_temp.assert_raises('publish: ...nor a quote with no lines',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אין שורות');
+select pg_temp.assert_raises('publish: a screen that expects a version that is not there is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 1) $q$, 'גרסה חדשה יותר');
+select pg_temp.assert_raises('publish: a note longer than 300 characters is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, repeat('x', 301)) $q$, '300');
+select pg_temp.assert_raises('link: none before a version is published',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, 'פרסמו גרסה');
+select pg_temp.assert_ok('manager: publishes the quote',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, '  first  ') $q$);
+select pg_temp.assert_rows('publish: version 1, the note trimmed, the quote sent and valid for 14 days',
+  $q$ select 1 from quotes.quote_versions v join quotes.quotes q on q.id = v.quote_id
+      where v.quote_id = 'cccccccc-0000-0000-0000-0000000005a1' and v.version = 1 and v.change_note = 'first'
+        and q.status = 'sent' and q.valid_until = pg_temp.il_today() + 14 $q$, 1);
+select pg_temp.assert_rows('publish: the version holds the details, the lines and the database''s totals — never the phone or the e-mail',
+  $q$ select 1 from quotes.quote_versions v join quotes.quotes q on q.id = v.quote_id
+      where v.quote_id = 'cccccccc-0000-0000-0000-0000000005a1'
+        and v.doc ->> 'customer' = 'rls-test share' and v.doc ->> 'hours' = '09:00–16:00'
+        and jsonb_array_length(v.doc -> 'lines') = 2 and v.doc #> '{lines,1,qty}' = '2'
+        and (v.doc #>> '{totals,total}')::numeric = q.final_price and q.final_price = 141.6
+        and not v.doc ? 'phone' and not v.doc ? 'email' and not v.doc ? 'notes'
+        and position('050-1111111' in v.doc::text) = 0 and position('rls@share.test' in v.doc::text) = 0 $q$, 1);
+select pg_temp.assert_denied('manager: cannot change a published version',
+  $q$ update quotes.quote_versions set doc = '{}' $q$);
+select pg_temp.assert_raises('link: an action the function does not know is refused',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'delete') $q$, 'פעולה לא מוכרת');
+select pg_temp.assert_raises('link: there is nothing to switch off before one was made',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'disable') $q$, 'אין קישור');
+do $$
+declare a text; b text;
+begin
+  select token into a from quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create');
+  select token into b from quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create');
+  if a !~ '^[A-Za-z0-9_-]{22}$' or a is distinct from b then
+    raise exception 'FAIL: link: a second create replaced the token (% / %)', a, b;
+  end if;
+  raise notice 'ok: link: made once, 22 URL-safe characters; a second create returns the same link';
+end $$;
+select pg_temp.assert_rows('manager: reads the link (quotes.manage + quotes.view)',
+  $q$ select 1 from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' $q$, 1);
+-- the working copy moves on; the customer keeps seeing version 1
+select pg_temp.assert_ok('manager: edits the quote after publishing',
+  $q$ update quotes.quotes set customer_name = 'rls-test share renamed'
+      where id = 'cccccccc-0000-0000-0000-0000000005a1' $q$);
+select pg_temp.assert_raises('publish: a stale screen cannot publish over version 1',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, 'גרסה חדשה יותר');
+
+reset role;
+select pg_temp.assert_raises('a published version is unchangeable even for the table''s owner',
+  $q$ update quotes.quote_versions set change_note = 'x' $q$, 'אינה משתנה');
+
+-- the link, as the Edge Function calls it. The counters start empty: a local stack keeps the
+-- last ten minutes of real calls, and this block counts what its own calls write.
+delete from quotes.link_rate;
+create function pg_temp.lv(qid uuid) returns jsonb language sql as $$
+  select quotes.link_view((select token from quotes.share_links where quote_id = qid), gen_random_uuid()::text)
+$$;
+select pg_temp.assert_rows('link: with sharing switched off, a real link answers like an unknown one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.assert_rows('link: ...and switched off, nothing is written (no rate counter)',
+  $q$ select 1 from quotes.link_rate $q$, 0);
+update quotes.settings set sharing_enabled = true;
+select pg_temp.assert_rows('link: opens version 1 — the published copy, not the working one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @>
+        '{"state":"open","version":1,"note":"first","doc":{"customer":"rls-test share"}}'
+      and pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') ->> 'validUntil' = (pg_temp.il_today() + 14)::text
+      and position('050-1111111' in pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1')::text) = 0 $q$, 1);
+select pg_temp.assert_rows('link: an unknown token, a malformed one and none at all answer not_found',
+  $q$ select 1 where quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', 'x1') = '{"error":"not_found"}'
+      and quotes.link_view('short', 'x2') = '{"error":"not_found"}'
+      and quotes.link_view(null, 'x3') = '{"error":"not_found"}'
+      and quotes.link_view((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1') || 'A', 'x4')
+          = '{"error":"not_found"}' $q$, 1);
+select pg_temp.assert_rows('link: "seen" of a version that is not the latest is stale; of the latest, recorded',
+  $q$ select 1 where quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x5', 2)
+          = '{"error":"stale"}'
+      and quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x6', null)
+          = '{"error":"not_found"}'
+      and quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x7', 1)
+          = '{"ok":true}' $q$, 1);
+select pg_temp.assert_rows('link: the version seen is on the link',
+  $q$ select 1 from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'
+      and seen_version = 1 and seen_at is not null $q$, 1);
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role calls the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', 'x9') $q$);
+select pg_temp.assert_denied('...and reads no table: the two functions are all it has',
+  $q$ select 1 from quotes.share_links $q$);
+select pg_temp.assert_denied('...nor calls the helper behind them',
+  $q$ select quotes.link_open('AAAAAAAAAAAAAAAAAAAAAA', '', null) $q$);
+reset role;
+
+-- switching off, and replacing
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: switches the link off',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'disable') $q$);
+reset role;
+select pg_temp.assert_rows('link: a switched-off link answers like an unknown one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: switches it on again',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'enable') $q$);
+reset role;
+create temp table rls_old_token as
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: replaces the link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'replace') $q$);
+select pg_temp.assert_ok('manager: publishes version 2',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 1, '') $q$);
+reset role;
+select pg_temp.assert_rows('link: the old address is dead, the new one opens version 2 with the new name, nothing marked seen',
+  $q$ select 1 from quotes.share_links l
+      where l.quote_id = 'cccccccc-0000-0000-0000-0000000005a1' and l.enabled and l.seen_version is null
+        and l.token <> (select token from rls_old_token)
+        and quotes.link_view((select token from rls_old_token), 'x8') = '{"error":"not_found"}'
+        and pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @>
+            '{"state":"open","version":2,"doc":{"customer":"rls-test share renamed"}}' $q$, 1);
+
+-- validity
+update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: past its valid-until date the quote still opens, read-only (expired)',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"expired","version":2}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an expired quote is extended first',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'תוקף ההצעה עבר');
+select pg_temp.assert_ok('manager: the lazy sweep runs',
+  $q$ select quotes.auto_expire() $q$);
+select pg_temp.assert_rows('validity: the sweep expires a published quote past its date',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1' and status = 'expired' $q$, 1);
+select pg_temp.assert_raises('validity: not to a day that has passed',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() - 1) $q$, 'בין היום לשנה');
+select pg_temp.assert_raises('validity: ...nor more than a year ahead',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 366) $q$, 'בין היום לשנה');
+select pg_temp.assert_ok('manager: extends the validity of the expired quote',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 7) $q$);
+select pg_temp.assert_rows('validity: extending reopens it — sent again, valid for a week',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1'
+      and status = 'sent' and valid_until = pg_temp.il_today() + 7 $q$, 1);
+select pg_temp.assert_ok('manager: extends a quote never published',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a3', pg_temp.il_today() + 7) $q$);
+reset role;
+select pg_temp.assert_rows('link: an extended quote is open again',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"open"}' $q$, 1);
+update quotes.quotes set sent_date = current_date - 30 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.auto_expire();
+reset role;
+select pg_temp.assert_rows('validity: a published quote follows its date, not the seven-day rule',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1' and status = 'sent' $q$, 1);
+
+-- what closes a link
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: an archived quote answers not_found',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+update quotes.quotes set archived = false, event_date = current_date - 31 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: ...and so does one whose event was more than 30 days ago',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+update quotes.quotes set event_date = pg_temp.il_today() - 30 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: ...while 30 days after the event it still opens',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"open"}' $q$, 1);
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: a declined quote answers not_found',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a declined quote is not published',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'שנדחתה');
+select pg_temp.assert_raises('validity: ...nor extended',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 3) $q$, 'שנדחתה');
+reset role;
+update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+
+-- rate limits: per caller 30 a minute, per link 60, nothing for everyone
+delete from quotes.link_rate;
+create function pg_temp.lv_from(qid uuid, ip text) returns jsonb language sql as $$
+  select quotes.link_view((select token from quotes.share_links where quote_id = qid), ip)
+$$;
+do $$
+declare
+  i integer;
+  r jsonb;
+  s1 constant uuid := 'cccccccc-0000-0000-0000-0000000005a1';
+begin
+  for i in 1..30 loop
+    r := pg_temp.lv_from(s1, 'rl-a');
+    if not r ? 'state' then
+      raise exception 'FAIL: rate: ask % from one address was refused: %', i, r;
+    end if;
+  end loop;
+  if pg_temp.lv_from(s1, 'rl-a') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a 31st ask from one address in a minute was answered';
+  end if;
+  if not pg_temp.lv_from(s1, 'rl-b') ? 'state' then
+    raise exception 'FAIL: rate: another address was refused with the first';
+  end if;
+  -- 31 asks of this link were answered so far; 29 more make 60, the cap
+  for i in 1..29 loop
+    r := pg_temp.lv_from(s1, 'rl-c' || i);
+    if not r ? 'state' then
+      raise exception 'FAIL: rate: ask % of the link (from a new address) was refused: %', i, r;
+    end if;
+  end loop;
+  if pg_temp.lv_from(s1, 'rl-d') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a 61st ask of one link in a minute was answered';
+  end if;
+  -- an address nobody has is counted exactly like a real one: 60, then refused
+  for i in 1..60 loop
+    r := quotes.link_view('ZZZZZZZZZZZZZZZZZZZZZZ', 'rl-u' || i);
+    if r <> '{"error":"not_found"}' then
+      raise exception 'FAIL: rate: ask % of an unknown address answered %', i, r;
+    end if;
+  end loop;
+  if quotes.link_view('ZZZZZZZZZZZZZZZZZZZZZZ', 'rl-u61') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: an unknown address is not counted like a known one (tells them apart)';
+  end if;
+  -- nothing counts for everyone: a flood of guesses never shuts a real link
+  if exists (select 1 from quotes.link_rate where bucket = 'all') then
+    raise exception 'FAIL: rate: an ask was counted for everyone';
+  end if;
+  raise notice 'ok: rate: 30 asks a minute from one caller, 60 for one address asked for, known or not; nothing for everyone';
+end $$;
+select pg_temp.assert_rows('rate: the address is kept as a hash only',
+  $q$ select 1 from quotes.link_rate where position('rl-' in bucket) > 0 $q$, 0);
+-- a switched-off link is counted exactly as an unknown one: 60 a minute, then refused
+delete from quotes.link_rate;
+insert into quotes.share_links (quote_id, token, enabled)
+values ('cccccccc-0000-0000-0000-0000000005a3', 'OFFOFFOFFOFFOFFOFFOFF0', false);
+do $$
+begin
+  for i in 1..60 loop
+    if quotes.link_view('OFFOFFOFFOFFOFFOFFOFF0', 'rl-o' || i) <> '{"error":"not_found"}' then
+      raise exception 'FAIL: rate: ask % of a switched-off link did not answer like an unknown one', i;
+    end if;
+  end loop;
+  if quotes.link_view('OFFOFFOFFOFFOFFOFFOFF0', 'rl-o61') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a switched-off link is not counted like an unknown one';
+  end if;
+  raise notice 'ok: rate: a switched-off link is counted and refused exactly as an unknown one';
+end $$;
+delete from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a3';
+-- a caller the function could not read (none sent) shares no count with the others like it:
+-- only the address asked for is counted
+delete from quotes.link_rate;
+do $$
+begin
+  for i in 1..40 loop
+    if not pg_temp.lv_from('cccccccc-0000-0000-0000-0000000005a1', null) ? 'state' then
+      raise exception 'FAIL: rate: ask % without a caller was refused', i;
+    end if;
+  end loop;
+  if exists (select 1 from quotes.link_rate where bucket like 'ip:%') then
+    raise exception 'FAIL: rate: an ask without a caller was counted as a caller';
+  end if;
+  raise notice 'ok: rate: asks without a readable caller share no count';
+end $$;
+delete from quotes.link_rate;
+-- 700 guesses this minute, each from its own caller: the real link still opens
+do $$ begin perform quotes.link_view(rpad('G' || g, 22, 'x'), 'rl-g' || g) from generate_series(1, 700) g; end $$;
+select pg_temp.assert_rows('rate: after a flood of guesses from many callers, a real link still opens',
+  $q$ select 1 where pg_temp.lv_from('cccccccc-0000-0000-0000-0000000005a1', 'rl-f') ? 'state' $q$, 1);
+delete from quotes.link_rate;
+
+-- a version the customer's page could not read is never published (link/read.ts's limits)
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"n1","vertical":"venue","name":"n","desc":"","qty":1,"price":-5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a line with a negative price is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'שאי אפשר לפרסם');
+reset role;
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"d1","vertical":"venue","name":"a","desc":"","qty":1,"price":5},
+    {"id":"d1","vertical":"food","name":"b","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: two lines with one id are refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'שאי אפשר לפרסם');
+reset role;
+update quotes.quotes set customer_name = repeat('x', 301), content = '{"layout":"verticals","items":[
+    {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a customer name past 300 characters is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'פרט ארוך מדי');
+reset role;
+update quotes.quotes set customer_name = 'rls-test empty', event_date = '12026-01-01'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an event date past the year 9999 is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אינו תאריך תקין');
+reset role;
+update quotes.quotes set event_date = null where id = 'cccccccc-0000-0000-0000-0000000005a3';
+update quotes.quotes set customer_name = 'rls-test empty', content = '{"layout":"verticals","items":[
+    {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":150,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a discount above 100% (a negative total) is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אינם תקינים');
+reset role;
+select pg_temp.assert_rows('publish: ...and nothing of the refused ones was kept',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005a3' $q$, 0);
+
+do $$
+begin
+  update quotes.quotes set valid_until = '12026-01-01' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+  raise exception 'FAIL: valid_until: a direct write of a day the page cannot read was stored';
+exception when check_violation then
+  raise notice 'ok: valid_until: a direct write of a day the page cannot read is refused';
+end $$;
+
+-- a quote answered before its validity ran out stays open on the link (as the sweep keeps it)
+update quotes.quotes set status = 'approved', valid_until = pg_temp.il_today() - 1
+where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: an approved quote past its validity still opens, not as expired',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') ->> 'state' = 'open' $q$, 1);
+update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() + 3
+where id = 'cccccccc-0000-0000-0000-0000000005a1';
+
+-- signing closes the quote to publishing and to a new validity
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005a1', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: after signing a change is a new quote',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'ההסכם נחתם');
+select pg_temp.assert_raises('validity: ...and there is no validity to extend',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 3) $q$, 'ההסכם נחתם');
+reset role;
+
+-- a role with quotes.manage but not quotes.view: the doors copy or return the whole quote
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-sharemanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-share-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-share-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-share-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot publish (it copies the whole quote)',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot touch the link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot extend the validity',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a3', pg_temp.il_today() + 3) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads no link and no version',
+  $q$ select 1 from quotes.share_links union all select 1 from quotes.quote_versions $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-share-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-share-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the versions',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' $q$, 2);
+select pg_temp.assert_rows('view without manage: ...but not the link (its token opens the customer''s page)',
+  $q$ select 1 from quotes.share_links $q$, 0);
+reset role;
+rollback to savepoint quotes_share;
+
+-- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)
 --  Runs LAST on purpose: it strips every other users.manage grant in-tx
 --  to stage a true "last admin" state, which would poison earlier sections.

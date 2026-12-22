@@ -3,7 +3,7 @@
 // them. The fragment of a real link names the quote, never its state, and the page never rewrites it.
 import { useCallback, useEffect, type Dispatch, type SetStateAction } from 'react'
 import { enterDemo, hashForView, viewFromHash } from './demo'
-import { loadQuote, type Loaded } from './load'
+import { loadDemo, type Loaded } from './load'
 import type { View } from './types'
 
 /** Returns the demo strip's "show this state". With `enabled` off the fragment is never read. */
@@ -28,7 +28,7 @@ export function useDemoHash(
       const v = viewFromHash(hash)
       setLoaded((prev) => {
         if (!v) return prev?.isDemo ? null : prev
-        return prev?.isDemo ? { ...prev, state: enterDemo(prev.state, v) } : loadQuote(hash)
+        return prev?.isDemo ? { ...prev, state: enterDemo(prev.state, v) } : loadDemo(hash)
       })
     }
     window.addEventListener('hashchange', onHash)

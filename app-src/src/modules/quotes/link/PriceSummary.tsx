@@ -4,10 +4,12 @@ import { Minus, Nis } from './format'
 import { useT } from './i18n'
 import { Wave } from './icons'
 import { useLink } from './store'
+import { useVatWord } from './view'
 
 export function PriceSummary() {
   const { t, lang } = useT()
   const { q, tot } = useLink()
+  const vatWord = useVatWord()
   return (
     <section className="sheet sum">
       <div className="sum-head">
@@ -42,15 +44,17 @@ export function PriceSummary() {
             <span className="val"><Nis n={tot.net} /></span>
           </div>
         )}
-        <div className="sum-row">
-          <span className="lab">{t('vat', { p: Math.round(q.vat * 100) })}</span>
-          <span className="val"><Nis n={tot.vat} /></span>
-        </div>
+        {q.vat > 0 && (
+          <div className="sum-row">
+            <span className="lab">{t('vat', { p: Math.round(q.vat * 1000) / 10 })}</span>
+            <span className="val"><Nis n={tot.vat} /></span>
+          </div>
+        )}
       </div>
       <div className="sum-total">
         <span className="lab">
           {t('total')}
-          <small>{t('inclVat')}</small>
+          <small>{vatWord}</small>
         </span>
         <span className="val"><Nis n={tot.total} /></span>
       </div>

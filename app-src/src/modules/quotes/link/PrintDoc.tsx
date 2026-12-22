@@ -11,7 +11,7 @@ import { IMG, LOGO, LOGO_PAPER, Wave } from './icons'
 import { PriceSummary } from './PriceSummary'
 import { useLink } from './store'
 import { Vertical } from './Vertical'
-import { hasContract, usePayLines } from './view'
+import { hasContract, usePayLines, useVatWord } from './view'
 
 /** The facts under a quote's title. The customer and the kind of event are the title itself, so they are not said twice. */
 const COVER_FACTS = FACT_KEYS.filter((k) => k !== 'customer' && k !== 'type')
@@ -181,14 +181,15 @@ function TotalCallout({ agreed }: { agreed: boolean }) {
   const { t, tn } = useT()
   const { s, q, tot } = useLink()
   const pay = usePayLines()
+  const vatWord = useVatWord()
   return (
     <div className="pd-total">
       <div>
         <div>
           <b>{t('total')}</b>
           <p>
-            {t('inclVat')}
-            {!agreed && <> · {tn(s.view === 'expired' ? 'nowExpiredT' : 'validLine', { d: <Num>{q.validUntil}</Num> })}</>}
+            {vatWord}
+            {!agreed && q.validUntil && <> · {tn(s.view === 'expired' ? 'nowExpiredT' : 'validLine', { d: <Num>{q.validUntil}</Num> })}</>}
           </p>
         </div>
         <strong>
@@ -240,6 +241,7 @@ function QuoteCover({ agreed }: { agreed: boolean }) {
 
 function KeyFacts() {
   const { t, tn } = useT()
+  const vatWord = useVatWord()
   const { q, tot } = useLink()
   return (
     <section>
@@ -256,7 +258,7 @@ function KeyFacts() {
           <Num>{q.guests}</Num>
         </Tile>
         <Tile label={t('price')}>
-          <Nis n={tot.total} /> <small>{t('inclVat')}</small>
+          <Nis n={tot.total} /> <small>{vatWord}</small>
         </Tile>
         <Tile label={t('pay')} wide>
           {tn('payVal', { p: q.depositPct, d: <Num>{q.depositDue}</Num> })}

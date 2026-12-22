@@ -1,5 +1,6 @@
 // The quote screen (/quotes/:id): one working column, phone-first — who the quote is for and
-// where it stands, then two tabs: עריכה (EditTab) and מסמך (the A4 sheet, printed to a PDF).
+// where it stands, then three tabs: עריכה (EditTab), מסמך (the A4 sheet, printed to a PDF) and,
+// for a holder of quotes.manage, שיתוף (ShareTab: publishing, the customer's link, validity).
 // Every change is saved at once; changes made while a write is on its way go out together in
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
@@ -18,6 +19,7 @@ import { useQT } from './i18n'
 import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
+import ShareTab from './ShareTab'
 import SaveLine from './SaveLine'
 import { STATUSES } from './types'
 import type { CatalogItem, ContractRow, LeadSource, QuoteRow, QuoteStatus } from './types'
@@ -30,6 +32,8 @@ import { useSaveQueue } from './useSaveQueue'
 interface Loaded {
   contract: ContractRow | null
   defaults: QuoteDefaults
+  sharingOn: boolean
+  validityDays: number
   leads: LeadSource[]
   catalog: CatalogItem[]
 }
@@ -49,7 +53,7 @@ function Editor({ id }: { id: string }) {
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const [tab, setTab] = useState<'edit' | 'doc'>('edit')
+  const [tab, setTab] = useState<'edit' | 'doc' | 'share'>('edit')
 
   useEffect(() => {
     let alive = true
@@ -57,7 +61,14 @@ function Editor({ id }: { id: string }) {
       .then(([quote, contract, settings, leads, catalog]) => {
         if (!alive) return
         setRow(quote)
-        setLoaded({ contract, defaults: readDefaults(settings.quote_defaults), leads, catalog })
+        setLoaded({
+          contract,
+          defaults: readDefaults(settings.quote_defaults),
+          sharingOn: settings.sharing_enabled === true,
+          validityDays: settings.validity_days,
+          leads,
+          catalog,
+        })
       })
       .catch(() => alive && setLoadError(true))
     return () => {
@@ -145,9 +156,9 @@ function Editor({ id }: { id: string }) {
       {body.kind === 'vertical' && totals ? (
         <>
           <div className="qe-tabs" role="tablist">
-            {(['edit', 'doc'] as const).map((k) => (
+            {(canManage ? (['edit', 'doc', 'share'] as const) : (['edit', 'doc'] as const)).map((k) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
-                {k === 'edit' ? qt.edit : qt.tabDoc}
+                {{ edit: qt.edit, doc: qt.tabDoc, share: qt.tabShare }[k]}
               </button>
             ))}
           </div>
@@ -166,6 +177,16 @@ function Editor({ id }: { id: string }) {
               />
               {notes}
             </>
+          ) : tab === 'share' && canManage ? (
+            <ShareTab
+              row={row}
+              hasLines={body.content.items.length > 0}
+              ready={!saving.pending && !saving.saveError?.kept}
+              locked={lockNote !== '' || row.archived || row.status === 'declined'}
+              sharingOn={loaded.sharingOn}
+              validityDays={loaded.validityDays}
+              onRow={setRow}
+            />
           ) : (
             paper(<QuoteSheet row={row} content={body.content} totals={totals} />)
           )}

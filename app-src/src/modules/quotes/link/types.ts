@@ -13,6 +13,13 @@ export type Sub = 'contract' | 'quote'
 export const VERTICALS = ['venue', 'food', 'content'] as const
 export type VerticalKey = (typeof VERTICALS)[number]
 
+/** The verticals' names, as the saved lists name them (62_quotes_catalog.sql). */
+export const VERTICAL_NAMES: Record<VerticalKey, { he: string; ar: string }> = {
+  venue: { he: 'מקום', ar: 'المكان' },
+  food: { he: 'אוכל', ar: 'الطعام' },
+  content: { he: 'תוכן', ar: 'المحتوى' },
+}
+
 export interface QuoteLine {
   id: string
   name: string
@@ -46,14 +53,17 @@ export interface Quote {
   /** ISO date, yyyy-mm-dd */
   date: string
   hoursFrom: string
+  /** '' when the stored hours are not two times: hoursFrom then holds them as written */
   hoursTo: string
-  guests: number
+  /** as the quote stores it: a number, or a range ('20–30') */
+  guests: string
   /** what changed in this version, in the document's language; shown on the open quote */
   changeNote?: string
   /** VAT rate as a fraction (0.18); 0 = no VAT */
   vat: number
   discountPct: number
   depositPct: number
+  /** dd.mm.yyyy; '' until the contract is signed (signing sets it, 40_events.sql) */
   depositDue: string
   verticals: QuoteVertical[]
   terms: string
