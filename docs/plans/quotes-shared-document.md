@@ -378,7 +378,7 @@ two phones and a PC browser — the owner logged in, the customer on the link.
   the page's `connect-src` is staging's Supabase origin, `noindex` is served, `/quote` is not in `robots.txt`,
   and the whole sharing walk (publish → open → seen → replace → off → extend) passed 13/13 from
   `staging.levyam.com`; sharing is left **on** on staging. **Still open:** IPv6 (no IPv6 route from the Mac —
-  `cf-connecting-ip` was IPv4); whether WhatsApp keeps the `#` (the owner's one tap); `audit-grants.mjs` gains the
+  `cf-connecting-ip` was IPv4); WhatsApp on Android (on the owner's iPhone, 2026-12-22, a link sent in WhatsApp kept its `#` and opened the quote); `audit-grants.mjs` gains the
   matrix's `service_role` check (it leaves `service_role` out today) — stage 9 at the latest.
 - **PRs 7–8** (stages 4–5) — on the customer page `canWrite` and `canApprove` are true only in the demo; each
   turns on for a real link with the function action that backs it. Until then approval is a WhatsApp message.
