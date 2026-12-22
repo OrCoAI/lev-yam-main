@@ -41,6 +41,13 @@ interface Clause {
   p: string
 }
 
+/** A line of the contract's "עיקרי ההסכם", as the contract holds it (in Hebrew, like the whole contract). */
+export interface KeyFact {
+  label: string
+  value: string
+  note: string
+}
+
 export interface Quote {
   number: string
   version: number
@@ -68,7 +75,9 @@ export interface Quote {
   verticals: QuoteVertical[]
   terms: string
   cancel: string
+  /** the contract's clauses and key facts: once both sides agreed (on a real link, the function sends them) */
   clauses: Clause[]
+  keyFacts: KeyFact[]
 }
 
 /** The six event details a customer can ask to change. */
@@ -78,6 +87,13 @@ export interface ChangeRequest {
   a: string
   /** second value, used by `hours` only */
   b: string
+}
+
+/** Who approved the version on screen, and whether the customer may approve it now. */
+export interface Agreement {
+  us: boolean
+  you: boolean
+  canApprove: boolean
 }
 
 export interface Message {
@@ -115,7 +131,7 @@ export type FoldKey = 'signed' | 'keyFacts' | 'clauses' | 'appendix' | 'talk'
 export interface LinkState {
   view: View
   sub: Sub
-  /** id of the open thread: a line, a clause or 'general' */
+  /** the open thread, by its anchor: 'line:<id>', 'clause:<id>' or 'general' */
   open: string | null
   approving: boolean
   custName: string
@@ -135,6 +151,8 @@ export interface LinkState {
   /** the same signature as strokes: what the pad edits and the signed view draws */
   sigStrokes: Stroke[]
   sg: SignDraft
+  /** the threads by their anchor ('line:<id>', 'clause:<id>', 'general') */
   threads: Record<string, Message[]>
+  agreement: Agreement
   quote: Quote
 }

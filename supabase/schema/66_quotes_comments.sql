@@ -126,10 +126,13 @@ as $$
   end
 $$;
 
--- An anchor the latest published version shows: the quote as a whole, or one
--- of its lines. (Contract clauses join with stage 5, when the link shows the contract.)
-create or replace function quotes.anchor_shown(p_doc jsonb, p_anchor text)
-returns boolean language sql immutable
+-- An anchor the customer's page shows of a quote whose version is p_doc: the quote
+-- as a whole, or one of its lines. 67 redefines it to add the clauses of the
+-- contract the page shows once both sides agreed (it takes the quote for that).
+-- (stage 4's first draft took the version alone; a re-applied file drops it)
+drop function if exists quotes.anchor_shown(jsonb, text);
+create or replace function quotes.anchor_shown(p_quote uuid, p_doc jsonb, p_anchor text)
+returns boolean language sql stable
 set search_path = pg_catalog
 as $$
   select p_anchor = 'general'
@@ -218,7 +221,7 @@ as $$
         from (select *, row_number() over (order by id) as n from quotes.comments where quote_id = p_quote) c
         group by c.anchor) t
       -- once per thread, not per message
-      where quotes.anchor_shown((select doc from v), t.anchor)), '[]'::jsonb),
+      where quotes.anchor_shown(p_quote, (select doc from v), t.anchor)), '[]'::jsonb),
     'requests', coalesce((
       select jsonb_agg(jsonb_build_object('field', r.field, 'a', r.value_a, 'b', r.value_b) order by r.id)
       from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'), '[]'::jsonb),
@@ -256,7 +259,7 @@ begin
     raise exception 'ההצעה עוד לא פורסמה ללקוח / لم يُنشر العرض للزبون بعد';
   end if;
   -- an anchor the customer can see, or a thread that already exists (its line may since have gone)
-  if p_anchor is null or not (quotes.anchor_shown(v.doc, p_anchor)
+  if p_anchor is null or not (quotes.anchor_shown(p_quote, v.doc, p_anchor)
        or exists (select 1 from quotes.comment_threads t where t.quote_id = p_quote and t.anchor = p_anchor)) then
     raise exception 'אין שיחה כזאת בהצעה / لا توجد محادثة كهذه في العرض';
   end if;
@@ -438,6 +441,18 @@ begin
 end
 $$;
 
+-- A name the customer typed on the link that cannot be stored: the error the
+-- page shows; null for a good one. (Their comments here, their approval in 67.)
+create or replace function quotes.link_name_problem(p_name text)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case when quotes.talk_text_problem(p_name, 80, true) is not null then
+    jsonb_build_object('error', 'invalid', 'why',
+      'השם חסר, ארוך מדי או מכיל תווים שאי אפשר לשמור / الاسم ناقص أو طويل جدًا أو فيه رموز لا يمكن حفظها')
+  end
+$$;
+
 create or replace function quotes.link_comment(p_token text, p_ip text, p_version integer,
                                                p_anchor text, p_body text, p_name text)
 returns jsonb language plpgsql volatile security definer
@@ -459,13 +474,13 @@ begin
   if err is not null then
     return err;
   end if;
-  if p_anchor is null or not quotes.anchor_shown(
+  if p_anchor is null or not quotes.anchor_shown(qid,
        (select doc from quotes.quote_versions where quote_id = qid and version = p_version), p_anchor) then
     return jsonb_build_object('error', 'invalid', 'why', 'אין שיחה כזאת בהצעה / لا توجد محادثة كهذه في العرض');
   end if;
-  if quotes.talk_text_problem(p_name, 80, true) is not null then
-    return jsonb_build_object('error', 'invalid', 'why',
-      'השם חסר, ארוך מדי או מכיל תווים שאי אפשר לשמור / الاسم ناقص أو طويل جدًا أو فيه رموز لا يمكن حفظها');
+  err := quotes.link_name_problem(p_name);
+  if err is not null then
+    return err;
   end if;
   problem := quotes.talk_text_problem(p_body, 2000, false);
   if problem is not null then
@@ -572,7 +587,8 @@ grant select on quotes.change_requests to authenticated;
 
 revoke all on function quotes.talk_trim(text) from public, anon, authenticated;
 revoke all on function quotes.talk_text_problem(text, integer, boolean) from public, anon, authenticated;
-revoke all on function quotes.anchor_shown(jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.link_name_problem(text) from public, anon, authenticated;
+revoke all on function quotes.anchor_shown(uuid, jsonb, text) from public, anon, authenticated;
 revoke all on function quotes.request_problem(text, text, text) from public, anon, authenticated;
 revoke all on function quotes.link_talk(uuid, integer, boolean) from public, anon, authenticated;
 revoke all on function quotes.link_write_gate(text, text, integer) from public, anon, authenticated;

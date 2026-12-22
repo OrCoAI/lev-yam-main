@@ -5,7 +5,7 @@
 import { memo, type ReactNode } from 'react'
 import { SigBoxes } from './ContractDoc'
 import { FACT_KEYS, factVal } from './Facts'
-import { dmy, hoursOf, Nis, Num, termsOf, WA_DISPLAY } from './format'
+import { FactText, Nis, Num, termsOf, WA_DISPLAY } from './format'
 import { useT } from './i18n'
 import { IMG, LOGO, LOGO_PAPER, Wave } from './icons'
 import { PriceSummary } from './PriceSummary'
@@ -240,29 +240,18 @@ function QuoteCover({ agreed }: { agreed: boolean }) {
 }
 
 function KeyFacts() {
-  const { t, tn } = useT()
-  const vatWord = useVatWord()
-  const { q, tot } = useLink()
+  const { t } = useT()
+  const { q } = useLink()
   return (
     <section>
       <Band title={t('keyFacts')} icons={[IMG.keyFacts]} />
       <dl className="pd-tiles">
-        <Tile label={t('type')}>{q.type}</Tile>
-        <Tile label={t('date')}>
-          <Num>{dmy(q.date)}</Num>
-        </Tile>
-        <Tile label={t('hours')}>
-          <Num>{hoursOf(q)}</Num>
-        </Tile>
-        <Tile label={t('guests')}>
-          <Num>{q.guests}</Num>
-        </Tile>
-        <Tile label={t('price')}>
-          <Nis n={tot.total} /> <small>{vatWord}</small>
-        </Tile>
-        <Tile label={t('pay')} wide>
-          {tn('payVal', { p: q.depositPct, d: <Num>{q.depositDue}</Num> })}
-        </Tile>
+        {q.keyFacts.map((f, i) => (
+          <Tile key={i} label={f.label} wide={f.value.length + f.note.length > 28}>
+            <FactText v={f.value} />
+            {f.note && <small> · {f.note}</small>}
+          </Tile>
+        ))}
       </dl>
     </section>
   )

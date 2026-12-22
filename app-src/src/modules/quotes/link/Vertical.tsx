@@ -3,7 +3,7 @@
 import { Each, Nis } from './format'
 import { useT } from './i18n'
 import { IMG } from './icons'
-import { useLink } from './store'
+import { lineAnchor, useLink } from './store'
 import { Thread, ThreadButton } from './Thread'
 import { lineTotal } from './totals'
 import type { QuoteLine, QuoteVertical } from './types'
@@ -12,8 +12,9 @@ function Line({ line, paper }: { line: QuoteLine; paper: boolean }) {
   const { t } = useT()
   const { s } = useLink()
   const each = line.qty > 1 ? <Each qty={line.qty} price={line.price} /> : null
+  const anchor = lineAnchor(line.id)
   return (
-    <div className="line" id={paper ? undefined : `ln-${line.id}`}>
+    <div className="line" id={paper ? undefined : `ln-${anchor}`}>
       <div className="line-top">
         <span className="line-name">{line.name}</span>
         <span className="line-total"><Nis n={lineTotal(line)} /></span>
@@ -25,8 +26,8 @@ function Line({ line, paper }: { line: QuoteLine; paper: boolean }) {
           {each}
         </div>
       )}
-      {!paper && <ThreadButton id={line.id} />}
-      {!paper && s.open === line.id && <Thread id={line.id} placeholder={t('write')} />}
+      {!paper && <ThreadButton id={anchor} />}
+      {!paper && s.open === anchor && <Thread id={anchor} placeholder={t('write')} />}
     </div>
   )
 }

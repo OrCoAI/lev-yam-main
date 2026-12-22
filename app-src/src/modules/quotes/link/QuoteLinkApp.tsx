@@ -1,9 +1,10 @@
 // The customer's page of a shared quote. The URL fragment says which quote to open (load.ts):
-// a real link's token is sent to the quote-link function once (net.ts) and the published version
-// it answers is shown, read-only — commenting, asking for a change and approving reach a real link
-// in later stages, and until then the page's one action is a WhatsApp message. A fragment that
-// opens nothing shows the closed card, with no data on the page. In the dev server `#demo*` opens
-// the made-up quote, whose actions change the in-memory state below and nothing else.
+// a real link's token is sent to the quote-link function (net.ts) and the published version it
+// answers is shown, with the conversation and the agreement; once both sides approved, the
+// contract. Every write — a message, a change request, the approval — goes to the function, and
+// the page shows what it answers, never what it sent. A fragment that opens nothing shows the
+// closed card, with no data on the page. In the dev server `#demo*` opens the made-up quote,
+// whose actions change the in-memory state below and nothing else.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActionCard } from './ActionCard'
 import { ApproveModal } from './ApproveModal'
@@ -20,9 +21,10 @@ import { Num, WA_DISPLAY } from './format'
 import { LangContext, translate } from './i18n'
 import { LOGO } from './icons'
 import { DEMO, loadDemo, tokenOf, type Loaded } from './load'
-import { fetchLink, reportSeen, sendTalk, type TalkWrite } from './net'
+import { fetchLink, reportSeen, sendWrite, type LinkWrite } from './net'
 import { guardPrints } from './print'
-import { LinkContext, enter, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
+import { withContract, type More } from './read'
+import { LinkContext, clauseAnchor, clauseOf, enter, lineAnchor, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
 import { computeTotals } from './totals'
 import type { FoldKey, Lang, LinkState, View } from './types'
 import { useDemoHash } from './useDemoHash'
@@ -47,6 +49,18 @@ const keepRead = (was: LinkState['threads'], now: LinkState['threads']): LinkSta
   const read = new Set(Object.values(was).flatMap((list) => list.filter((m) => !m.isNew).map((m) => m.seq)))
   // without a prototype, like the answer's own (read.ts)
   return Object.assign(Object.create(null) as LinkState['threads'], Object.fromEntries(Object.entries(now).map(([id, list]) => [id, list.map((m) => (m.isNew && read.has(m.seq) ? { ...m, isNew: false } : m))])))
+}
+
+/** A write's answer on the page: the conversation, and — when it sends them — the agreement and the
+ *  contract, which also decide the view (the contract opens once both sides agreed). */
+function applyMore(p: LinkState, more: More): LinkState {
+  const next: LinkState = { ...p, ...more.talk, threads: keepRead(p.threads, more.talk.threads), agreement: more.agreement ?? p.agreement }
+  if (more.contract === undefined) return next
+  const c = more.contract
+  const shown = { ...next, quote: withContract(next.quote, c) }
+  // a contract keeps a view that has one (the contract, or signed); its absence leaves the contract
+  const view = c ? (hasContract(next.view) ? next.view : 'contract') : next.view === 'contract' ? 'quote' : next.view
+  return view === next.view ? shown : enter(shown, view)
 }
 
 /** `sealed`: the page may not open any quote (it sits inside someone else's frame) and shows the
@@ -113,15 +127,15 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
   /** Change the open quote's state; a closed page has none. */
   const update = useCallback((fn: (prev: LinkState) => LinkState) => setLoaded((prev) => (prev ? { ...prev, state: fn(prev.state) } : prev)), [])
 
-  /** A real link's write: the page takes the conversation the answer carries, and nothing it
-   *  sent; a newer version or a closed quote loads the page afresh. */
+  /** A real link's write: the page takes what the answer carries, and nothing it sent; a newer
+   *  version or a closed quote loads the page afresh. */
   const write = useCallback(
-    async (body: TalkWrite, after: (p: LinkState) => Partial<LinkState>): Promise<WriteResult> => {
+    async (body: LinkWrite, after: (p: LinkState) => Partial<LinkState>): Promise<WriteResult> => {
       if (!token) return 'sendFailed'
-      const answer = await sendTalk(token, body)
+      const answer = await sendWrite(token, body)
       if (answer.kind === 'ok') {
         update((p) => {
-          const next = { ...p, ...answer.talk, threads: keepRead(p.threads, answer.talk.threads) }
+          const next = applyMore(p, answer.more)
           return { ...next, ...after(next) }
         })
         return null
@@ -264,22 +278,20 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       gotoThread: (id) => {
         setScrollAsk({ want: { ids: [`ln-${id}`, `th-${id}`], block: 'center', within: `th-${id}` } })
         update((p) => {
-          const sub = id !== 'general' && hasContract(p.view) ? (p.quote.clauses.some((c) => c.id === id) ? 'contract' : 'quote') : p.sub
+          const clause = clauseOf(id)
+          const sub = id !== 'general' && hasContract(p.view) ? (clause ? 'contract' : 'quote') : p.sub
           // a clause reached by a jump is unfolded like one the reader opened, so it stays open when its thread closes
-          const isClause = p.quote.clauses.some((c) => c.id === id)
-          const shown = isClause && !p.shown.includes(id) ? [...p.shown, id] : p.shown
+          const shown = clause && !p.shown.includes(clause) ? [...p.shown, clause] : p.shown
           // a folded section holding the thread unfolds too, or the jump would land on a heading
-          const sec: FoldKey | null = isClause ? 'clauses' : id === 'general' ? 'talk' : null
+          const sec: FoldKey | null = clause ? 'clauses' : id === 'general' ? 'talk' : null
           const unfolded = sec && !p.unfolded.includes(sec) ? [...p.unfolded, sec] : p.unfolded
           return { ...p, open: id, sub, shown, unfolded, threads: clearNew(p, id) }
         })
       },
       sendMessage: async (id, text, name) => {
         if (token && s) {
-          // a real link shows no contract yet, so a thread there is the quote's or a line's (stage 5: clauses)
-          const anchor = id === 'general' ? 'general' : `line:${id}`
           // a reply that was new stays marked as read once the customer has written in its thread
-          return write({ action: 'comment', version: s.quote.version, anchor, text, name }, (now) => ({
+          return write({ action: 'comment', version: s.quote.version, anchor: id, text, name }, (now) => ({
             custName: name,
             open: id,
             threads: clearNew(now, id),
@@ -295,9 +307,20 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       },
       openApprove: () => update((p) => ({ ...p, approving: true })),
       closeApprove: () => update((p) => ({ ...p, approving: false })),
-      approve: (name) => {
-        update((p) => ({ ...p, custName: name, sg: { ...p.sg, name } }))
+      approve: async (name) => {
+        if (token && s) {
+          // the view follows the answer: the contract opens only once the function says both agreed
+          const r = await write({ action: 'approve', version: s.quote.version, name }, (now) => ({
+            custName: name,
+            approving: false,
+            sg: now.sg.name ? now.sg : { ...now.sg, name },
+          }))
+          if (r === null) setScrollAsk({ want: 'top' })
+          return r
+        }
+        update((p) => ({ ...p, custName: name, sg: { ...p.sg, name }, agreement: { ...p.agreement, you: true, canApprove: false } }))
         go('contract')
+        return null
       },
       toSign: () => {
         setScrollAsk({ want: { ids: ['signCard'], block: 'start' } })
@@ -305,18 +328,19 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       },
       // a clause with an open thread is showing too, so folding it also closes its thread
       toggleClause: (id) =>
-        update((p) =>
-          p.shown.includes(id) || p.open === id
-            ? { ...p, shown: p.shown.filter((x) => x !== id), open: p.open === id ? null : p.open }
-            : { ...p, shown: [...p.shown, id] },
-        ),
+        update((p) => {
+          const a = clauseAnchor(id)
+          return p.shown.includes(id) || p.open === a
+            ? { ...p, shown: p.shown.filter((x) => x !== id), open: p.open === a ? null : p.open }
+            : { ...p, shown: [...p.shown, id] }
+        }),
       toggleSection: (k) =>
         update((p) => (p.unfolded.includes(k) ? { ...p, unfolded: p.unfolded.filter((x) => x !== k) } : { ...p, unfolded: [...p.unfolded, k] })),
       showClauses: (all) =>
         update((p) =>
           all
             ? { ...p, shown: p.quote.clauses.map((c) => c.id) }
-            : { ...p, shown: [], open: p.quote.clauses.some((c) => c.id === p.open) ? null : p.open },
+            : { ...p, shown: [], open: p.open && clauseOf(p.open) ? null : p.open },
         ),
       setSub: (sub) => {
         setScrollAsk({ want: 'top' })
@@ -351,15 +375,18 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       tot: totals ?? computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct }),
       isDemo,
       demoAct,
-      // a real link writes on an open quote; the contract's view joins with approving (stage 5)
-      canWrite: s.view === 'quote' || (isDemo && s.view === 'contract'),
+      // the customer writes on the open quote and on the contract waiting for a signature
+      canWrite: s.view === 'quote' || s.view === 'contract',
       canEdit: s.view === 'quote' && (isDemo || s.canRequest),
-      canApprove: isDemo,
+      canApprove: s.view === 'quote' && s.agreement.canApprove,
       isSigned: isSignedView(s.view),
+      canSign: isDemo,
       isContractDoc: hasContract(s.view) && s.sub === 'contract',
-      label: (id) => {
-        for (const v of q.verticals) for (const l of v.lines) if (l.id === id) return l.name
-        return q.clauses.find((c) => c.id === id)?.t ?? translate(lang, 'general')
+      label: (anchor) => {
+        const clause = clauseOf(anchor)
+        if (clause) return q.clauses.find((c) => c.id === clause)?.t ?? translate(lang, 'general')
+        for (const v of q.verticals) for (const l of v.lines) if (lineAnchor(l.id) === anchor) return l.name
+        return translate(lang, 'general')
       },
       act,
     }

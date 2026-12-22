@@ -1,9 +1,10 @@
-// What every part of the page reads and can do. QuoteLinkApp owns the state — in memory only,
-// nothing is saved or sent — and hands it down through this context.
+// What every part of the page reads and can do. QuoteLinkApp owns the state, in memory only — a
+// real link's writes go through the function and the page shows what it answers — and hands it
+// down through this context.
 import { createContext, useContext } from 'react'
 import { dmy, hoursOf } from './format'
 import type { Totals } from './totals'
-import type { FactKey, FoldKey, LinkState, Quote, SignDraft, Stroke, Sub, View } from './types'
+import type { Agreement, FactKey, FoldKey, LinkState, Quote, SignDraft, Stroke, Sub, View } from './types'
 
 /** How a write ended: null = it landed (the page now shows the answer); otherwise what to say —
  *  a dictionary key, or the database's own reason (Hebrew / Arabic, see `whyIn`). */
@@ -25,7 +26,7 @@ export interface LinkActions {
   sendMessage: (id: string, text: string, name: string) => Promise<WriteResult>
   openApprove: () => void
   closeApprove: () => void
-  approve: (name: string) => void
+  approve: (name: string) => Promise<WriteResult>
   toSign: () => void
   toggleClause: (id: string) => void
   toggleSection: (k: FoldKey) => void
@@ -54,14 +55,17 @@ export interface LinkContextValue {
   canWrite: boolean
   /** the customer can still ask to change an event detail: an open quote only */
   canEdit: boolean
-  /** the customer approves on the page; until approving reaches a real link (stage 5) it is a WhatsApp message */
+  /** the customer approves on the page now (the function says so); otherwise approving is a WhatsApp message */
   canApprove: boolean
   /** the contract was signed (deposit due, or deposit received) */
   isSigned: boolean
+  /** the page takes a signature: the demo only, until signing on the link is built (the plan's
+   *  stage 6) — a real link's contract is signed through WhatsApp until then */
+  canSign: boolean
   /** the document on screen is the contract, not the quote / its appendix */
   isContractDoc: boolean
-  /** the name of the line or clause a thread hangs on */
-  label: (id: string) => string
+  /** the name of the line or clause a thread hangs on, by its anchor */
+  label: (anchor: string) => string
   act: LinkActions
 }
 
@@ -73,11 +77,9 @@ export function useLink(): LinkContextValue {
   return v
 }
 
-/**
- * Entering a view: back to the contract side, nothing open, the clauses folded, the sign form
- * knowing the customer's name. A drawn signature lives only in the signed views: stepping back
- * to before the signing leaves an empty pad.
- */
+/** Before anyone approved, and nothing to approve yet. */
+export const NOBODY: Agreement = { us: false, you: false, canApprove: false }
+
 /** A quote as a page first opens it: nothing open, nothing asked, nobody named yet. */
 export function blankState(quote: Quote, view: View): LinkState {
   return {
@@ -97,10 +99,22 @@ export function blankState(quote: Quote, view: View): LinkState {
     sigStrokes: [],
     sg: { name: '', id: '', read: false },
     threads: {},
+    agreement: NOBODY,
     quote,
   }
 }
 
+/** A thread's anchor: what the database and the page call it (66_quotes_comments.sql). */
+export const lineAnchor = (id: string): string => `line:${id}`
+export const clauseAnchor = (id: string): string => `clause:${id}`
+/** a clause's id, for a 'clause:<id>' anchor; null for any other */
+export const clauseOf = (anchor: string): string | null => (anchor.startsWith('clause:') ? anchor.slice(7) : null)
+
+/**
+ * Entering a view: back to the contract side, nothing open, the clauses folded, the sign form
+ * knowing the customer's name. A drawn signature lives only in the signed views: stepping back
+ * to before the signing leaves an empty pad.
+ */
 export function enter(s: LinkState, view: View): LinkState {
   const keepsSignature = view === 'signed' || view === 'deposit'
   return {

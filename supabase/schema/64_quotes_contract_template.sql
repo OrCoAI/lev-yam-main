@@ -266,6 +266,15 @@ as $$
     'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct)
 $$;
 
+-- What a contract takes from its quote: the quote as it is stored. 67 redefines
+-- this — a published quote's contract takes the version both sides approved.
+create or replace function quotes.contract_basis(q quotes.quotes)
+returns quotes.quotes language sql stable
+set search_path = pg_catalog
+as $$
+  select q
+$$;
+
 -- ---------------------------------------------------------------------
 --  4) Generating, and the owner's edit of one contract. Both are definer
 --     functions that check the caller's permission themselves and take
@@ -280,21 +289,20 @@ $$;
 --               have edited them); refresh only what the quote fills — its
 --               lines and the appendix.
 -- A contract that was already sent returns to draft either way: what was sent
--- is no longer what it says. Building reads the whole quote, so it needs
--- quotes.view as well: the appendix is the quote's details and prices.
-drop function if exists quotes.generate_contract(uuid, boolean);
-create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
-returns quotes.contracts language plpgsql security definer
+-- is no longer what it says. The building itself checks no permission: the
+-- owner's door below does, and so does whatever else calls it (67: the moment
+-- both sides agreed).
+create or replace function quotes.build_contract(p_quote uuid, p_mode text)
+returns quotes.contracts language plpgsql
 set search_path = pg_catalog, quotes
 as $$
 declare
   q     quotes.quotes;
+  b     quotes.quotes;
   c     quotes.contracts;
   t     jsonb;
   made  jsonb;
 begin
-  perform core.require('quotes.contracts');
-  perform core.require('quotes.view');
   if p_mode is null or p_mode not in ('create', 'rebuild', 'refresh') then
     raise exception 'אופן בנייה לא מוכר / طريقة إنشاء غير معروفة: %', p_mode;
   end if;
@@ -312,17 +320,18 @@ begin
   if p_mode <> 'create' and c.id is null then
     raise exception 'להצעה הזו אין הסכם עדיין / لا توجد لهذا العرض اتفاقية بعد';
   end if;
+  b := quotes.contract_basis(q);
 
   if p_mode = 'refresh' then
     if c.content ->> 'v' is distinct from '2' then
       raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
     end if;
     made := c.content || jsonb_build_object(
-      'customer', q.customer_name,
-      'facts', quotes.contract_quote_facts(q) || coalesce(
+      'customer', b.customer_name,
+      'facts', quotes.contract_quote_facts(b) || coalesce(
         (select jsonb_agg(f order by ord) from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)
          where f ->> 'src' = 'template'), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'appendix', quotes.contract_appendix(b));
   else
     select s.contract_template into t from quotes.settings s where s.id;
     if t is null or t = '{}'::jsonb then
@@ -330,13 +339,13 @@ begin
     end if;
     made := jsonb_build_object(
       'v', 2,
-      'company', t -> 'company', 'customer', q.customer_name,
+      'company', t -> 'company', 'customer', b.customer_name,
       'signer', t -> 'signer', 'declaration', t -> 'declaration',
       'clauses', t -> 'clauses',
-      'facts', quotes.contract_quote_facts(q) || coalesce(
+      'facts', quotes.contract_quote_facts(b) || coalesce(
         (select jsonb_agg(f || '{"src": "template"}'::jsonb order by ord)
          from jsonb_array_elements(t -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'appendix', quotes.contract_appendix(b));
   end if;
 
   if c.id is null then
@@ -348,6 +357,20 @@ begin
     returning * into c;
   end if;
   return c;
+end
+$$;
+
+-- The owner's door. Building reads the whole quote, so it needs quotes.view as
+-- well: the appendix is the quote's details and prices.
+drop function if exists quotes.generate_contract(uuid, boolean);
+create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  return quotes.build_contract(p_quote, p_mode);
 end
 $$;
 
@@ -418,6 +441,8 @@ revoke all on function quotes.assert_contract_template(jsonb) from public, anon,
 revoke all on function quotes.check_contract_template() from public, anon, authenticated;
 revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 
 revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.generate_contract(uuid, text) to authenticated;

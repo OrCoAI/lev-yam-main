@@ -2029,7 +2029,9 @@ begin
     and p.oid not in ('quotes.link_view(text,text)'::regprocedure, 'quotes.link_seen(text,text,integer)'::regprocedure,
                       -- the conversation's two (66_quotes_comments.sql)
                       'quotes.link_comment(text,text,integer,text,text,text)'::regprocedure,
-                      'quotes.link_request(text,text,integer,text,text,text)'::regprocedure);
+                      'quotes.link_request(text,text,integer,text,text,text)'::regprocedure,
+                      -- the agreement's (67_quotes_agreement.sql)
+                      'quotes.link_approve(text,text,integer,text)'::regprocedure);
   if bad is not null then
     raise exception 'FAIL: service_role can run a quotes function besides the link functions: %', bad;
   end if;
@@ -2396,11 +2398,17 @@ exception when check_violation then
   raise notice 'ok: valid_until: a direct write of a day the page cannot read is refused';
 end $$;
 
--- a quote answered before its validity ran out stays open on the link (as the sweep keeps it)
+-- a quote answered before its validity ran out stays open on the link (as the sweep keeps it);
+-- a published quote is approved by both sides' approvals (67), written here directly
+insert into quotes.approvals (quote_id, version, side, method, name, note)
+select 'cccccccc-0000-0000-0000-0000000005a1', max(version), s, m, n, x
+from quotes.quote_versions, (values ('owner', 'owner', null, null), ('customer', 'owner_manual', null, 'rls')) a(s, m, n, x)
+where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' group by s, m, n, x;
 update quotes.quotes set status = 'approved', valid_until = pg_temp.il_today() - 1
 where id = 'cccccccc-0000-0000-0000-0000000005a1';
 select pg_temp.assert_rows('link: an approved quote past its validity still opens, not as expired',
   $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') ->> 'state' = 'open' $q$, 1);
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
 update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() + 3
 where id = 'cccccccc-0000-0000-0000-0000000005a1';
 
@@ -2457,7 +2465,7 @@ create function pg_temp.il_today() returns date language sql stable as $$
 $$;
 do $$
 declare
-  helpers text[] := array['quotes.talk_trim(text)', 'quotes.link_turn(uuid,text,integer)', 'quotes.talk_text_problem(text,integer,boolean)', 'quotes.anchor_shown(jsonb,text)',
+  helpers text[] := array['quotes.talk_trim(text)', 'quotes.link_turn(uuid,text,integer)', 'quotes.talk_text_problem(text,integer,boolean)', 'quotes.anchor_shown(uuid,jsonb,text)', 'quotes.link_name_problem(text)',
                           'quotes.request_problem(text,text,text)', 'quotes.link_talk(uuid,integer,boolean)',
                           'quotes.link_write_gate(text,text,integer)'];
   doors   text[] := array['quotes.post_reply(uuid,text,text)', 'quotes.set_thread_resolved(uuid,text,boolean)',
@@ -2489,8 +2497,8 @@ begin
   select string_agg(p.oid::regprocedure::text, ', ') into bad
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'quotes'
-    and p.proname in ('post_reply', 'set_thread_resolved', 'decide_request', 'link_comment', 'link_request',
-                      'link_write_gate', 'link_turn', 'link_talk', 'talk_trim', 'talk_text_problem', 'anchor_shown', 'request_problem')
+    -- every name the lists hold: a function added to them is checked for overloads too
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
     and p.oid::regprocedure::text <> all (doors || links || helpers);
   if bad is not null then
     raise exception 'FAIL: a conversation function has an overload the matrix does not check: %', bad;
@@ -2831,12 +2839,16 @@ select pg_temp.assert_ok('reply: Lev Yam can still answer a thread whose line ha
   $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', 'x') $q$);
 reset role;
 
--- what closes the conversation
+-- what closes the conversation (both approvals written directly: a published quote is approved by them, 67)
+insert into quotes.approvals (quote_id, version, side, method, note)
+values ('cccccccc-0000-0000-0000-0000000005b1', 2, 'owner', 'owner', null),
+       ('cccccccc-0000-0000-0000-0000000005b1', 2, 'customer', 'owner_manual', 'rls');
 update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005b1';
 select pg_temp.assert_rows('approved: the customer may still write, but asks for no change',
   $q$ select 1 where pg_temp.talk() @> '{"canRequest":false}'
       and pg_temp.lr(2, 'guests', '60') = '{"error":"closed"}'
       and pg_temp.lc(2, 'general', 'x', 'y') -> 'talk' @> '{"canRequest":false}' $q$, 1);
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
 update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() - 1
 where id = 'cccccccc-0000-0000-0000-0000000005b1';
 select pg_temp.assert_rows('expired: no message and no request',
@@ -2980,6 +2992,414 @@ select pg_temp.assert_raises('view without manage: cannot answer',
   $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.manage)');
 reset role;
 rollback to savepoint quotes_talk;
+
+-- =====================================================================
+--  AGREEMENT — both sides approve a published version, the contract is
+--  built from it (67_quotes_agreement.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_agree;
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.approval_immutable()', 'quotes.version_published()', 'quotes.is_agreed(uuid)',
+                          'quotes.latest_version(uuid)', 'quotes.approve_refusal(quotes.quotes,integer)',
+                          'quotes.contract_basis(quotes.quotes)', 'quotes.approve_problem(quotes.quotes,integer)',
+                          'quotes.agree_if_both(uuid)', 'quotes.check_agreed_status()', 'quotes.link_contract(uuid)',
+                          'quotes.anchor_shown(uuid,jsonb,text)', 'quotes.link_agreement(uuid,integer,boolean)',
+                          'quotes.link_more(uuid,integer,boolean)', 'quotes.build_contract(uuid,text)'];
+  doors   text[] := array['quotes.approve_version(uuid,integer,text)', 'quotes.approve_blocker(uuid)'];
+  links   text[] := array['quotes.link_approve(text,text,integer,text)', 'quotes.link_view(text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an agreement helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run an agreement helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an agreement door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    -- every name the lists hold: a function added to them is checked for overloads too
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: an agreement function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(r || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, 'quotes.approvals', priv) or (priv in ('INSERT', 'UPDATE', 'REFERENCES')
+                                                              and has_any_column_privilege(r, 'quotes.approvals', priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: the approvals are writable by a client role: %', bad;
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'quotes.approvals'::regclass) then
+    raise exception 'FAIL: RLS is off on quotes.approvals';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'approvals' and cmd <> 'SELECT') then
+    raise exception 'FAIL: the approvals have a client write policy';
+  end if;
+  raise notice 'ok: the agreement''s helpers and link function are closed to clients; its doors are open to a signed-in user; the approvals are read-only to clients';
+end $$;
+
+-- a published vertical quote with a phone and an e-mail, and one never published
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005c1', 'RLS-TEST-AG', 'rls-test agree', 'rls contact',
+        '050-3333333', 'rls@agree.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"g1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000005c2', 'RLS-TEST-AG-OLD', 'rls-test unpublished', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[{"id":"h1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 0, '');
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005c1', 'create');
+reset role;
+
+create function pg_temp.tk() returns text language sql as $$
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005c1'
+$$;
+create function pg_temp.lv() returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.tk(), gen_random_uuid()::text)
+$$;
+create function pg_temp.la(ver integer, nm text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_approve(pg_temp.tk(), gen_random_uuid()::text, ver, nm)
+$$;
+create function pg_temp.lc(ver integer, anchor text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_comment(pg_temp.tk(), gen_random_uuid()::text, ver, anchor, 'on a clause', 'דנה')
+$$;
+create function pg_temp.ok(side text) returns bigint language sql as $$
+  select count(*) from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and side = $1
+$$;
+
+-- publishing keeps the copy a contract takes; the link never shows it
+select pg_temp.assert_rows('publish: the version keeps the quote as it stood, phone and e-mail included, for its contract',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and version = 1
+      and appendix ->> 'phone' = '050-3333333' and appendix ->> 'email' = 'rls@agree.test'
+      and appendix -> 'content' -> 'items' -> 0 ->> 'id' = 'g1' $q$, 1);
+select pg_temp.assert_rows('link: before anyone approved, nobody did, the customer may, and there is no contract',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":false,"you":false,"canApprove":true}'
+      and pg_temp.lv() -> 'contract' = 'null' $q$, 1);
+select pg_temp.assert_rows('link: the version''s copy (phone, e-mail) is nowhere in the answer',
+  $q$ select 1 where position('050-3333333' in pg_temp.lv()::text) = 0 and position('rls@agree.test' in pg_temp.lv()::text) = 0 $q$, 1);
+
+-- who may do what
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the approvals', $q$ select 1 from quotes.approvals $q$);
+select pg_temp.assert_denied('anon cannot approve',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot approve (no quotes.manage)',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: ...nor ask what stands in the way (no quotes.view)',
+  $q$ select quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') $q$, '(quotes.view)');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot approve as the customer',
+  $q$ select quotes.link_approve('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'x') $q$);
+select pg_temp.assert_denied('owner: cannot write an approval directly',
+  $q$ insert into quotes.approvals (quote_id, version, side, method) values ('cccccccc-0000-0000-0000-0000000005c1', 1, 'owner', 'owner') $q$);
+select pg_temp.assert_raises('owner: a published quote is not approved by the status select',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_ok('owner: ...while a quote never published still is',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c2' $q$);
+select pg_temp.assert_raises('owner: a published quote''s contract waits for both approvals',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1') $q$, 'כששני הצדדים אישרו');
+reset role;
+
+-- Lev Yam approves only the version the customer sees
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('blocker: nothing stands in the way after publishing',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') is null $q$, 1);
+select pg_temp.assert_rows('blocker: none before the first version either (nothing to approve)',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c2') is null $q$, 1);
+update quotes.quotes set notes = 'internal', phone = '050-4444444' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('blocker: ...nor after a change the customer does not see (notes, phone)',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') is null $q$, 1);
+update quotes.quotes set content = jsonb_set(content, '{items}', content -> 'items' || '[{"id":"g2","vertical":"food","name":"rls food","desc":"","qty":2,"price":10}]')
+where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('blocker: a new line is unpublished, and says so',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like '%שינויים שהלקוח עוד לא רואה%' $q$, 1);
+select pg_temp.assert_raises('approve: refused while the quote holds what the customer does not see',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, 'שינויים שהלקוח עוד לא רואה');
+select pg_temp.assert_raises('approve: ...and so is recording the customer''s',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1, 'by phone') $q$, 'שינויים שהלקוח עוד לא רואה');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 1, '');
+select pg_temp.assert_raises('approve: a version that is no longer the latest is refused',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, 'גרסה חדשה יותר');
+select pg_temp.assert_ok('approve: Lev Yam approves version 2',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 2) $q$);
+select pg_temp.assert_ok('approve: ...twice is once',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 2) $q$);
+reset role;
+select pg_temp.assert_rows('approve: one approval, Lev Yam''s, by the user who gave it; the quote still waits',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.version = 2 and a.side = 'owner' and a.method = 'owner'
+        and a.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and q.status = 'sent'
+        and (select count(*) from quotes.approvals where quote_id = q.id) = 1 $q$, 1);
+select pg_temp.assert_rows('link: the customer sees that Lev Yam approved, and may approve too',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":true,"you":false,"canApprove":true}' $q$, 1);
+
+-- the customer approves on the link
+select pg_temp.assert_rows('link approve: a version that is not on the link is stale',
+  $q$ select 1 where pg_temp.la(1, 'דנה') = '{"error":"stale"}' and pg_temp.la(null, 'דנה') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('link approve: a name is required, on one line, with nothing hidden in it',
+  $q$ select 1 where pg_temp.la(2, '  ') ->> 'why' like 'השם חסר%'
+      and pg_temp.la(2, null) ->> 'error' = 'invalid'
+      and pg_temp.la(2, 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.la(2, 'דנה' || chr(8238)) ->> 'error' = 'invalid'
+      and pg_temp.la(2, repeat('x', 81)) ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('link approve: nothing was stored for those',
+  $q$ select 1 where pg_temp.ok('customer') = 0 $q$, 1);
+select pg_temp.assert_rows('link approve: both sides approved — the answer carries the agreement and the contract',
+  $q$ select 1 where pg_temp.la(2, ' דנה לוי ') @> '{"agreement":{"us":true,"you":true,"canApprove":false}}'
+      and jsonb_array_length(pg_temp.lv() -> 'contract' -> 'clauses') = 18 $q$, 1);
+select pg_temp.assert_rows('agreed: the customer''s approval holds the name, trimmed; the quote is approved',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.side = 'customer' and a.method = 'link'
+        and a.name = 'דנה לוי' and a.by_user is null and q.status = 'approved' $q$, 1);
+select pg_temp.assert_rows('agreed: the contract is built, its appendix the version (its phone, not the one changed since)',
+  $q$ select 1 from quotes.contracts c
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and c.status = 'draft' and c.content ->> 'v' = '2'
+        and c.content -> 'appendix' = (select appendix from quotes.quote_versions
+                                       where quote_id = c.quote_id and version = 2)
+        and c.content -> 'appendix' ->> 'phone' = '050-4444444'
+        and c.content -> 'facts' @> '[{"key":"phone","value":"050-4444444"}]' $q$, 1);
+select pg_temp.assert_rows('link: the contract shows its lines without the phone and the e-mail, and no empty line',
+  $q$ select 1 where pg_temp.lv() -> 'contract' -> 'facts' @> '[{"label":"שם הלקוח","value":"rls-test agree"}]'
+      and position('050-4444444' in pg_temp.lv()::text) = 0 and position('rls@agree.test' in pg_temp.lv()::text) = 0
+      and not exists (select 1 from jsonb_array_elements(pg_temp.lv() -> 'contract' -> 'facts') f where f ->> 'value' = '')
+      and pg_temp.lv() -> 'contract' -> 'clauses' -> 0 ?& array['id', 'title', 'text'] $q$, 1);
+select pg_temp.assert_rows('link approve: again is the same answer, and no second approval',
+  $q$ select 1 where pg_temp.la(2, 'someone') -> 'agreement' ->> 'you' = 'true' and pg_temp.ok('customer') = 1 $q$, 1);
+select pg_temp.assert_rows('comment: a clause of the contract the link shows takes a message; one it does not is refused',
+  $q$ select 1 where pg_temp.lc(2, 'clause:k1') -> 'talk' -> 'threads' @> '[{"anchor":"clause:k1"}]'
+      and pg_temp.lc(2, 'clause:nope') ->> 'error' = 'invalid' $q$, 1);
+do $$
+begin
+  update quotes.approvals set note = 'x' where quote_id = 'cccccccc-0000-0000-0000-0000000005c1';
+  raise exception 'FAIL: an approval was changed';
+exception when raise_exception then
+  if sqlerrm not like 'אישור שניתן%' then raise; end if;
+  raise notice 'ok: an approval given is never changed';
+end $$;
+
+-- the agreement holds the status
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('agreed: back to sent by the status select is refused',
+  $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שינוי הוא גרסה חדשה');
+select pg_temp.assert_ok('agreed: ...declined is not',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+select pg_temp.assert_ok('agreed: ...and back to approved, the agreement standing',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+-- the contract keeps the agreed version, whatever the working copy says since
+update quotes.quotes set customer_name = 'rls-test renamed' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_ok('contract: refreshing it after the quote changed',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'refresh') $q$);
+reset role;
+select pg_temp.assert_rows('contract: ...takes the agreed version again, not the working copy',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1'
+      and content ->> 'customer' = 'rls-test agree' and content -> 'appendix' ->> 'customer_name' = 'rls-test agree' $q$, 1);
+
+-- a new version voids the approvals and the unsigned contract
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 2, 'renamed');
+reset role;
+select pg_temp.assert_rows('publish: the quote waits for an answer again, its unsigned contract gone',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000005c1' and q.status = 'sent'
+      and not exists (select 1 from quotes.contracts c where c.quote_id = q.id)
+      and not quotes.is_agreed(q.id) $q$, 1);
+select pg_temp.assert_rows('publish: ...the approvals of version 2 stay as history, and the link shows none on 3',
+  $q$ select 1 where pg_temp.ok('owner') = 1 and pg_temp.ok('customer') = 1
+      and pg_temp.lv() -> 'agreement' = '{"us":false,"you":false,"canApprove":true}'
+      and pg_temp.lv() -> 'contract' = 'null' $q$, 1);
+select pg_temp.assert_rows('publish: a clause thread is off the page with the contract',
+  $q$ select 1 where not pg_temp.lv() -> 'talk' -> 'threads' @> '[{"anchor":"clause:k1"}]'
+      and pg_temp.lc(3, 'clause:k1') ->> 'error' = 'invalid' $q$, 1);
+
+-- the customer approved by phone: Lev Yam records it, with a note; either order
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('manual: the note is one line',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, 'a' || chr(10) || 'b') $q$, 'איך הלקוח אישר');
+select pg_temp.assert_raises('manual: ...of at most 140',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, repeat('x', 141)) $q$, 'איך הלקוח אישר');
+select pg_temp.assert_raises('manual: ...and not empty',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, '  ') $q$, 'איך הלקוח אישר');
+select pg_temp.assert_ok('manual: the customer''s approval, recorded',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, '  אישרה בשיחת טלפון ') $q$);
+reset role;
+select pg_temp.assert_rows('manual: stored as the customer''s, by Lev Yam, with the note trimmed; nothing agreed yet',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.version = 3 and a.side = 'customer'
+        and a.method = 'owner_manual' and a.note = 'אישרה בשיחת טלפון' and a.name is null
+        and a.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and q.status = 'sent' $q$, 1);
+select pg_temp.assert_rows('link: an approval recorded for the customer counts as theirs; approving again changes nothing',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":false,"you":true,"canApprove":false}'
+      and pg_temp.la(3, 'דנה') -> 'contract' = 'null'
+      and (select count(*) from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and version = 3) = 1 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manual: Lev Yam approves second',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3) $q$);
+reset role;
+select pg_temp.assert_rows('manual: ...the quote is agreed, its contract built from version 3',
+  $q$ select 1 from quotes.quotes q join quotes.contracts c on c.quote_id = q.id
+      where q.id = 'cccccccc-0000-0000-0000-0000000005c1' and q.status = 'approved'
+        and c.content -> 'appendix' = (select appendix from quotes.quote_versions where quote_id = q.id and version = 3)
+        and c.content ->> 'customer' = 'rls-test renamed' $q$, 1);
+
+-- what an approval needs: a quote waiting for an answer, in its validity, a template, a kept copy
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 3, '');
+reset role;
+update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: not past the validity',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 4) $q$, 'ועוד בתוקף');
+select pg_temp.assert_rows('blocker: ...which the share tab is told',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like '%ועוד בתוקף%' $q$, 1);
+reset role;
+select pg_temp.assert_rows('link approve: an expired quote is closed, and offers no approval',
+  $q$ select 1 where pg_temp.la(4, 'דנה') = '{"error":"closed"}' and pg_temp.lv() -> 'agreement' ->> 'canApprove' = 'false' $q$, 1);
+update quotes.quotes set valid_until = pg_temp.il_today() + 3 where id = 'cccccccc-0000-0000-0000-0000000005c1';
+create temp table agree_template as select contract_template from quotes.settings where id;
+update quotes.settings set contract_template = '{}';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: not while the contract template is empty',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 4) $q$, 'תבנית ההסכם ריקה');
+select pg_temp.assert_rows('blocker: ...and the share tab is told why',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like 'תבנית ההסכם ריקה%' $q$, 1);
+reset role;
+select pg_temp.assert_rows('link: ...nor does the customer get to approve; asking says so in their words',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' ->> 'canApprove' = 'false'
+      and pg_temp.la(4, 'דנה') ->> 'why' like 'אי אפשר לאשר%' and pg_temp.ok('customer') = 2 $q$, 1);
+update quotes.settings set contract_template = (select contract_template from agree_template);
+alter table quotes.quote_versions disable trigger quotes_versions_published;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 4, '');
+select pg_temp.assert_raises('approve: a version published before 67 kept no copy — publish again',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 5) $q$, 'פרסמו גרסה חדשה');
+reset role;
+alter table quotes.quote_versions enable trigger quotes_versions_published;
+
+-- the customer first on the link, then Lev Yam
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 5, '');
+reset role;
+select pg_temp.assert_rows('link first: the customer approves, the quote still waits for Lev Yam',
+  $q$ select 1 where pg_temp.la(6, 'דנה') @> '{"agreement":{"us":false,"you":true,"canApprove":false},"contract":null}'
+      and (select status from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005c1') = 'sent' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('link first: ...Lev Yam approves',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$);
+reset role;
+select pg_temp.assert_rows('link first: ...and the link shows the contract',
+  $q$ select 1 where pg_temp.lv() @> '{"state":"open","agreement":{"us":true,"you":true}}'
+      and pg_temp.lv() -> 'contract' ? 'clauses' $q$, 1);
+
+-- an agreed quote does not go back to waiting by way of another status (the gate's reviews)
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('agreed: may be declined',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+select pg_temp.assert_raises('agreed: ...but not sent again from there without a new version',
+  $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_raises('agreed: ...nor marked expired',
+  $q$ update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_ok('agreed: ...and approved again from declined',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+reset role;
+
+-- signed: nothing more is approved
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000005c3', 'RLS-TEST-AG-S', 'rls-test signed', current_date + 20,
+        '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c3', 0, '');
+reset role;
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005c3', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('signed: no approval',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c3', 1) $q$, 'ההסכם כבר נחתם');
+reset role;
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role approves as the customer',
+  $q$ select quotes.link_approve('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, 'x') $q$);
+select pg_temp.assert_denied('...and reads no approval', $q$ select 1 from quotes.approvals $q$);
+select pg_temp.assert_denied('...nor approves as Lev Yam',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$);
+reset role;
+
+-- quotes.manage without quotes.view, and the other way round
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-agreemanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-agree-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-agree-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot approve (it returns the whole quote)',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads no approval',
+  $q$ select 1 from quotes.approvals $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-agree-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the approvals',
+  $q$ select 1 from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 6);
+select pg_temp.assert_raises('view without manage: cannot approve',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$, '(quotes.manage)');
+reset role;
+-- manage and view without quotes.contracts: the agreement still builds the contract, and a new
+-- version still deletes one not signed — the contract is the agreement's, not this user's edit
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage + view, no contracts: builds no contract by hand',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'rebuild') $q$, '(quotes.contracts)');
+select pg_temp.assert_ok('manage + view, no contracts: publishes a new version',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 6, '') $q$);
+reset role;
+select pg_temp.assert_rows('...which deleted the unsigned contract',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 0);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('manage + view, no contracts: records the customer''s approval',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7, 'rls phone') $q$);
+select pg_temp.assert_ok('manage + view, no contracts: ...and approves',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7) $q$);
+reset role;
+select pg_temp.assert_rows('...and the agreement built the contract',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 1);
+rollback to savepoint quotes_agree;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

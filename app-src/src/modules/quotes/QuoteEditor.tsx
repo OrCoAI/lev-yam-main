@@ -272,6 +272,8 @@ function Editor({ id }: { id: string }) {
               sharingOn={loaded.sharingOn}
               validityDays={loaded.validityDays}
               onRow={setRow}
+              contract={loaded.contract}
+              onContract={(contract) => setLoaded((l) => l && { ...l, contract })}
             />
           ) : (
             paper(<QuoteSheet row={row} content={body.content} totals={totals} />)

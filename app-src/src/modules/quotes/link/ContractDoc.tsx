@@ -3,17 +3,16 @@
 // other sections fold to their headings (Fold). The PDF is not this view: PrintDoc lays the same
 // contract out for paper.
 import type { ReactNode } from 'react'
-import { dmy, hoursOf, Nis, Num } from './format'
+import { FactText, Num } from './format'
 import { useT } from './i18n'
 import { Extra } from './Extra'
 import { Fold } from './Fold'
 import { ChevIcon, EyeIcon, IMG, SectionTitle } from './icons'
 import { PdfButton } from './PdfButton'
 import { SignForm } from './SignForm'
-import { useLink } from './store'
+import { clauseAnchor, useLink } from './store'
 import { hasNew, Thread, ThreadButton } from './Thread'
 import type { Stroke } from './types'
-import { useVatWord } from './view'
 
 // Scribbles standing in for a signature in the demo: drawn paths, not anyone's signature.
 function Scribble({ d, stroke }: { d: string; stroke: string }) {
@@ -150,9 +149,8 @@ function Signatures() {
 }
 
 export function ContractDoc() {
-  const { t, tn } = useT()
-  const vatWord = useVatWord()
-  const { s, q, tot, isSigned, act } = useLink()
+  const { t } = useT()
+  const { s, q, isSigned, canSign, act } = useLink()
   // Clauses start folded so the contract reads as a list of headings; a clause with an open
   // thread is always shown, whatever the reader folded. What is unfolded is kept in the page's
   // state, so it is still there after a look at the appendix.
@@ -161,33 +159,17 @@ export function ContractDoc() {
     <>
       {isSigned && <Signatures />}
       <Fold k="keyFacts" icon={IMG.keyFacts} title={t('keyFacts')}>
+        {/* the contract's own lines, in its language: the database built them from the agreed version */}
         <dl className="kv">
-          <div>
-            <dt>{t('type')}</dt>
-            <dd>{q.type}</dd>
-          </div>
-          <div>
-            <dt>{t('date')}</dt>
-            <dd>
-              <Num>{dmy(q.date)}</Num> · <Num>{hoursOf(q)}</Num>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('guests')}</dt>
-            <dd>
-              <Num>{q.guests}</Num>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('price')}</dt>
-            <dd>
-              <Nis n={tot.total} /> <span className="soft small">{vatWord}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('pay')}</dt>
-            <dd>{tn('payVal', { p: q.depositPct, d: <Num>{q.depositDue}</Num> })}</dd>
-          </div>
+          {q.keyFacts.map((f, i) => (
+            <div key={i}>
+              <dt>{f.label}</dt>
+              <dd>
+                <FactText v={f.value} />
+                {f.note && <span className="soft small"> · {f.note}</span>}
+              </dd>
+            </div>
+          ))}
         </dl>
       </Fold>
       <div id="extra">
@@ -205,10 +187,11 @@ export function ContractDoc() {
       >
         {!isSigned && <p className="hint clause-hint">{t('clauseHint')}</p>}
         {q.clauses.map((c, i) => {
-          const isOpen = s.shown.includes(c.id) || s.open === c.id
-          const notes = s.threads[c.id] ?? []
+          const anchor = clauseAnchor(c.id)
+          const isOpen = s.shown.includes(c.id) || s.open === anchor
+          const notes = s.threads[anchor] ?? []
           return (
-            <div key={c.id} className={isOpen ? 'clause on' : 'clause'} id={`ln-${c.id}`}>
+            <div key={c.id} className={isOpen ? 'clause on' : 'clause'} id={`ln-${anchor}`}>
               <button className="clause-h" type="button" aria-expanded={isOpen} aria-controls={`cl-${c.id}`} onClick={() => act.toggleClause(c.id)}>
                 <span className="clause-n">
                   <Num>{i + 1}</Num>
@@ -219,8 +202,8 @@ export function ContractDoc() {
               </button>
               <div className="clause-b" id={`cl-${c.id}`} hidden={!isOpen}>
                 <p>{c.p}</p>
-                <ThreadButton id={c.id} />
-                {s.open === c.id && <Thread id={c.id} placeholder={t('write')} />}
+                <ThreadButton id={anchor} />
+                {s.open === anchor && <Thread id={anchor} placeholder={t('write')} />}
               </div>
             </div>
           )
@@ -236,7 +219,7 @@ export function ContractDoc() {
           <AgreedQuote />
         </section>
       )}
-      {!isSigned && <SignForm />}
+      {!isSigned && canSign && <SignForm />}
     </>
   )
 }

@@ -8,11 +8,13 @@
 //   comment → { version, anchor, text, name }: a message   (quotes.link_comment)
 //   request → { version, field, a, b }: ask to change an event detail; `a`
 //             null takes the request back                  (quotes.link_request)
+//   approve → { version, name }: the customer approves the version on their
+//             screen                                       (quotes.link_approve)
 // There is no login: the token, carried in the link's fragment, is the key.
 // Every rule — the link on or off, sharing as a whole, validity, the rate
-// limits — is the database's (65_quotes_share.sql); this function checks the
+// limits, the agreement — is the database's (65–67); this function checks the
 // request's shape, passes the token and a keyed hash of the caller, and maps the
-// answer to a status. In the quotes schema the service role reaches those two
+// answer to a status. In the quotes schema the service role reaches those five
 // functions and nothing else (rls_matrix.sql checks it); the key it holds is
 // the platform's, so this file calls nothing but them.
 //
@@ -48,7 +50,7 @@ const TOKEN = /^[A-Za-z0-9_-]{22}$/
 // a message of 2000 characters, each up to four bytes in UTF-8, with its name and the envelope
 const MAX_BODY = 12 * 1024
 const STATUS: Record<string, number> = { not_found: 404, stale: 409, closed: 409, invalid: 422, rate_limited: 429 }
-const ACTIONS = new Set(['view', 'seen', 'comment', 'request'])
+const ACTIONS = new Set(['view', 'seen', 'comment', 'request', 'approve'])
 
 /** a whole number from 1 to a million, or null */
 const versionOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1_000_000 ? v : null)
@@ -210,6 +212,10 @@ Deno.serve(async (req) => {
       const name = str(body.name, 160)
       if (anchor === null || text === null || name === null) return reply({ error: 'bad_request' }, 400, origin)
       res = await db.rpc('link_comment', { p_token: token, p_ip: ip, p_version: v, p_anchor: anchor, p_body: text, p_name: name })
+    } else if (body.action === 'approve') {
+      const name = str(body.name, 160)
+      if (name === null) return reply({ error: 'bad_request' }, 400, origin)
+      res = await db.rpc('link_approve', { p_token: token, p_ip: ip, p_version: v, p_name: name })
     } else {
       const field = str(body.field, 20)
       const a = body.a === null ? null : str(body.a, 160)

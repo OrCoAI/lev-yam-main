@@ -6,6 +6,7 @@ import { newContent, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
 import type { Clause, Fact, Template } from './contract'
 import type {
+  ApprovalRow,
   CatalogItem,
   ChangeRequestRow,
   ChecklistItem,
@@ -191,10 +192,14 @@ export interface Sharing {
   /** the version the customer sees, or none yet */
   latest: QuoteVersionRow | null
   link: ShareLinkRow | null
+  /** the approvals of that version (67_quotes_agreement.sql): an older version's no longer count */
+  approvals: ApprovalRow[]
+  /** why that version cannot be approved now, in the database's words (quotes.approve_blocker); null when it can */
+  blocker: string | null
 }
 
 export async function getSharing(quoteId: string): Promise<Sharing> {
-  const [v, l] = await Promise.all([
+  const [v, l, a, u] = await Promise.all([
     quotes()
       .from('quote_versions')
       .select('id, quote_id, version, change_note, published_at')
@@ -202,10 +207,26 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
       .order('version', { ascending: false })
       .limit(1),
     quotes().from('share_links').select('*').eq('quote_id', quoteId).maybeSingle(),
+    quotes().from('approvals').select('version, side, method, name, note, created_at').eq('quote_id', quoteId),
+    quotes().rpc('approve_blocker', { p_quote: quoteId }),
   ])
-  if (v.error) throw new Error(v.error.message)
-  if (l.error) throw new Error(l.error.message)
-  return { latest: (v.data?.[0] as QuoteVersionRow | undefined) ?? null, link: (l.data as ShareLinkRow | null) ?? null }
+  for (const res of [v, l, a, u]) if (res.error) throw new Error(res.error.message)
+  const latest = (v.data?.[0] as QuoteVersionRow | undefined) ?? null
+  return {
+    latest,
+    link: (l.data as ShareLinkRow | null) ?? null,
+    approvals: ((a.data ?? []) as ApprovalRow[]).filter((r) => r.version === latest?.version),
+    blocker: typeof u.data === 'string' ? u.data : null,
+  }
+}
+
+/** No note: Lev Yam approves the version. A note: the customer approved it outside the link and
+ *  Lev Yam records how. When both sides have, the database makes the quote 'approved' and builds
+ *  its contract in the same call. Returns the quote as stored. */
+export async function approveVersion(quoteId: string, version: number, note: string | null): Promise<QuoteRow> {
+  const { data, error } = await quotes().rpc('approve_version', { p_quote: quoteId, p_version: version, p_note: note })
+  if (error) throw new Error(error.message)
+  return data as QuoteRow
 }
 
 /** The quote as it is stored now becomes the next version. `expect` is the version this screen

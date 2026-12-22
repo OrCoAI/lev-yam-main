@@ -2,16 +2,24 @@
 // Publishing copies the quote as it is stored into the next version — the customer's link shows
 // that copy, never the working one. The link is made once, can be switched off and on, and can be
 // replaced (the old address stops at once). Validity is extended here, also after it passed.
+// Both sides approve the version the customer sees, in either order (67_quotes_agreement.sql):
+// Lev Yam here, the customer on the link — or by phone, which Lev Yam records here with how. Once
+// both have, the database marks the quote approved and builds its contract from that version.
 // Every action is one database function, which checks the permissions and the rules itself; the
 // buttons only wait for each other and for the screen's own saves.
 import { useEffect, useState } from 'react'
-import { extendValidity, getQuote, getSharing, publishVersion, setShareLink, type Sharing } from './api'
+import { Link } from 'react-router-dom'
+import { approveVersion, extendValidity, getContractByQuote, getQuote, getSharing, publishVersion, setShareLink, type Sharing } from './api'
 import { dbDate, formatDate, parseDbDate } from './format'
+import { useI18n } from '../../lib/i18n'
 import { useQT } from './i18n'
-import type { LinkAction, QuoteRow } from './types'
+import { whyIn } from './link/store'
+import type { ContractRow, LinkAction, QuoteRow } from './types'
 import { useToday } from './useToday'
 
 const NOTE_MAX = 300
+/** how the customer approved outside the link, as Lev Yam records it (quotes.approvals.note) */
+const HOW_MAX = 140
 
 // the customer's page: its own dev server locally, the same site as /app on a tier
 const LINK_BASE = import.meta.env.DEV ? 'http://localhost:5174/quote/' : `${window.location.origin}/quote/`
@@ -47,10 +55,14 @@ interface Props {
   validityDays: number
   /** the quote as the database now stores it (publishing sends it; extending moves its date) */
   onRow: (row: QuoteRow) => void
+  /** the quote's contract, if any: the agreement builds it, a new version deletes one not signed */
+  contract: ContractRow | null
+  onContract: (c: ContractRow | null) => void
 }
 
-export default function ShareTab({ row, hasLines, ready, locked, sharingOn, validityDays, onRow }: Props) {
+export default function ShareTab({ row, hasLines, ready, locked, sharingOn, validityDays, onRow, contract, onContract }: Props) {
   const qt = useQT()
+  const { lang } = useI18n()
   // the database's day is Israel's (quotes.local_today), whatever the device's zone
   const today = useToday().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })
   const [sharing, setSharing] = useState<Sharing | null>(null)
@@ -59,6 +71,8 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
   const [note, setNote] = useState('')
   const [until, setUntil] = useState(row.valid_until ?? '')
   const [copied, setCopied] = useState(false)
+  // the form that records the customer's approval by phone: closed (null) or what is typed in it
+  const [how, setHow] = useState<string | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -72,8 +86,16 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
 
   if (!sharing) return <div className="qe-card muted">{error || qt.loading}</div>
 
-  /** One action at a time. A refusal is shown as the database said it, and the tab reads again
-   *  what is stored, so it never shows a state that is not there. */
+  /** What the tab shows, read again as stored: the sharing, the quote, its contract. */
+  const reload = () =>
+    Promise.all([
+      getSharing(row.id).then(setSharing, () => undefined),
+      getQuote(row.id).then(onRow, () => undefined),
+      getContractByQuote(row.id).then(onContract, () => undefined),
+    ])
+
+  /** One action at a time, then the tab reads again what is stored — also after a refusal, which
+   *  is shown as the database said it (an action may have landed before it failed). */
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
     setError('')
@@ -81,39 +103,49 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
       await fn()
     } catch (e) {
       setError((e as Error).message)
-      // an action may have landed before the failure (a publish, then its reload): read both again
-      await Promise.all([getSharing(row.id).then(setSharing, () => undefined), getQuote(row.id).then(onRow, () => undefined)])
-    } finally {
-      setBusy(false)
     }
+    await reload()
+    setBusy(false)
   }
 
-  const { latest, link } = sharing
+  const { latest, link, approvals, blocker } = sharing
   const next = (latest?.version ?? 0) + 1
-  const publish = () =>
-    run(async () => {
-      const v = await publishVersion(row.id, latest?.version ?? 0, note)
-      setSharing((s) => s && { ...s, latest: v })
+  const ours = approvals.find((a) => a.side === 'owner')
+  const theirs = approvals.find((a) => a.side === 'customer')
+  const unsigned = contract && contract.status !== 'signed'
+  const publish = () => {
+    // what the new version undoes, said before it is done
+    if ((approvals.length > 0 || unsigned) && !confirm(qt.apPublishConfirm)) return
+    return run(async () => {
+      await publishVersion(row.id, latest?.version ?? 0, note)
       setNote('')
-      const fresh = await getQuote(row.id)
-      onRow(fresh)
-      setUntil(fresh.valid_until ?? '')
+      setHow(null)
+      // publishing sets the validity on the first version
+      setUntil((await getQuote(row.id)).valid_until ?? '')
+    })
+  }
+  const approve = (byPhone: string | null) =>
+    run(async () => {
+      if (!latest) return
+      await approveVersion(row.id, latest.version, byPhone)
+      setHow(null)
     })
   const linkDo = (action: LinkAction) =>
     run(async () => {
-      const l = await setShareLink(row.id, action)
-      setSharing((s) => s && { ...s, link: l })
+      await setShareLink(row.id, action)
       setCopied(false)
     })
   const extend = () =>
     run(async () => {
-      onRow(await extendValidity(row.id, until))
+      await extendValidity(row.id, until)
     })
 
   const url = link ? `${LINK_BASE}#${link.token}` : ''
   const waHref = `https://wa.me/${waPhone(row.phone)}?text=${encodeURIComponent(qt.shWaText(row.contact_person.trim(), url))}`
   const yearOn = yearAfter(today)
   const idle = ready && !busy
+  // the database says what stands in the way (quotes.approve_blocker); the buttons wait for it and for the screen's saves
+  const canApprove = idle && !locked && blocker === null
   const validLine = row.valid_until
     ? (row.valid_until < today ? qt.shValidPast : qt.shValidUntil)(formatDate(row.valid_until))
     : qt.shValidUnset(validityDays)
@@ -147,6 +179,76 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
           </>
         )}
       </section>
+
+      {latest && (
+        <section className="qe-card qe-stack">
+          <h2 className="qe-h">{qt.apTitle(latest.version)}</h2>
+          {blocker && !(ours && theirs) && <p className="qe-note">{whyIn(lang, blocker)}</p>}
+          <div className="qe-ap-row">
+            <span className="qe-ap-who">{qt.apUs}</span>
+            {ours ? (
+              <span className="qe-ap-ok">{qt.apUsDone(when(ours.created_at))}</span>
+            ) : (
+              <button type="button" className="btn-primary qe-sm" disabled={!canApprove} onClick={() => approve(null)}>
+                {qt.apUsBtn}
+              </button>
+            )}
+          </div>
+          <div className="qe-ap-row">
+            <span className="qe-ap-who">{qt.apThem}</span>
+            {theirs ? (
+              <span className="qe-ap-ok">
+                {theirs.method === 'link' ? qt.apThemLink(theirs.name ?? '', when(theirs.created_at)) : qt.apThemPhone(when(theirs.created_at))}
+              </span>
+            ) : (
+              <span className="qe-hint">{qt.apWaiting}</span>
+            )}
+          </div>
+          {theirs?.note && <p className="qe-hint">{qt.apHowShown(theirs.note)}</p>}
+          {!theirs &&
+            (how === null ? (
+              <div className="qe-row">
+                <button type="button" className="btn-ghost qe-sm" disabled={!canApprove} onClick={() => setHow('')}>
+                  {qt.apPhoneBtn}
+                </button>
+              </div>
+            ) : (
+              <form
+                className="qe-stack"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  if (how.trim()) approve(how.trim())
+                }}
+              >
+                <label className="qe-field">
+                  {qt.apHowLabel}
+                  <input required maxLength={HOW_MAX} value={how} onChange={(e) => setHow(e.target.value)} placeholder={qt.apHowExample} />
+                </label>
+                <div className="qe-row">
+                  <button type="submit" className="btn-primary qe-sm" disabled={!canApprove || !how.trim()}>
+                    {qt.apHowSave}
+                  </button>
+                  <button type="button" className="btn-ghost qe-sm" disabled={busy} onClick={() => setHow(null)}>
+                    {qt.apHowCancel}
+                  </button>
+                </div>
+              </form>
+            ))}
+          {!ours || !theirs ? <p className="qe-hint">{qt.apHint}</p> : null}
+        </section>
+      )}
+
+      {contract && ours && theirs && (
+        <section className="qe-card qe-stack">
+          <h2 className="qe-h">{qt.apContractTitle}</h2>
+          <p className="qe-hint">{contract.status === 'signed' ? qt.apContractSigned : qt.apContractBuilt(latest?.version ?? 0)}</p>
+          <div className="qe-row">
+            <Link className="btn-ghost qe-sm" to={`/quotes/${row.id}/contract`}>
+              {qt.apContractOpen}
+            </Link>
+          </div>
+        </section>
+      )}
 
       <section className="qe-card qe-stack">
         <h2 className="qe-h">{qt.shLinkTitle}</h2>

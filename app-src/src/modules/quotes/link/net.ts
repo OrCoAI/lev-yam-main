@@ -4,7 +4,7 @@
 // No cookie, no referrer, no cache, no redirect; the token travels in the body, never in a URL,
 // and is never written into an error.
 import type { Loaded } from './load'
-import { readLink, readTalk, type Talk } from './read'
+import { readLink, readMore, type More } from './read'
 
 const ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL ?? ''}/functions/v1/quote-link`
 
@@ -60,30 +60,32 @@ export function reportSeen(token: string, version: number): void {
   call({ action: 'seen', token, version }).catch(() => undefined)
 }
 
-/** What a write answers: the conversation as it now stands, or why it did not land —
+/** What a write answers: the conversation as it now stands (and, for an approval, the agreement
+ *  and the contract), or why it did not land —
  *  stale: a newer version exists (the page loads it) · closed: the quote takes no more of it ·
  *  invalid: what was sent cannot be stored, with the database's bilingual reason ·
  *  busy: too many asks or writes this minute ·
  *  failed: no answer that could be read (offline, too many asks, a fault) — worth trying again */
 export type WriteAnswer =
-  | { kind: 'ok'; talk: Talk }
+  | { kind: 'ok'; more: More }
   | { kind: 'stale' }
   | { kind: 'closed' }
   | { kind: 'invalid'; why: string }
   | { kind: 'busy' }
   | { kind: 'failed' }
 
-export type TalkWrite =
+export type LinkWrite =
   | { action: 'comment'; version: number; anchor: string; text: string; name: string }
   | { action: 'request'; version: number; field: string; a: string | null; b: string }
+  | { action: 'approve'; version: number; name: string }
 
-/** A message or a change request. The page shows what the answer says, never what it sent. */
-export async function sendTalk(token: string, write: TalkWrite): Promise<WriteAnswer> {
+/** A message, a change request or the approval. The page shows what the answer says, never what it sent. */
+export async function sendWrite(token: string, write: LinkWrite): Promise<WriteAnswer> {
   try {
     const { status, ok, body } = await call({ ...write, token })
     if (ok) {
-      const talk = readTalk(body?.talk ?? null)
-      return talk ? { kind: 'ok', talk } : { kind: 'failed' }
+      const more = readMore(body)
+      return more ? { kind: 'ok', more } : { kind: 'failed' }
     }
     const err = body?.error
     if (err === 'stale') return { kind: 'stale' }

@@ -85,6 +85,17 @@ export interface QuoteVersionRow {
   published_at: string
 }
 
+/** One side's approval of one published version (quotes.approvals, 67). Read with quotes.view. */
+export interface ApprovalRow {
+  version: number
+  side: 'owner' | 'customer'
+  /** 'link': the customer on the page, with the name they typed; 'owner_manual': Lev Yam recorded it, saying how */
+  method: 'link' | 'owner' | 'owner_manual'
+  name: string | null
+  note: string | null
+  created_at: string
+}
+
 /** The quote's private link (quotes.share_links, 65). Read with quotes.manage + quotes.view. */
 export interface ShareLinkRow {
   quote_id: string

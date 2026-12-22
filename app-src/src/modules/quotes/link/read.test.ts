@@ -1,8 +1,9 @@
 // readLink: the function's answer is read strictly — any field out of shape and the page opens nothing.
 import { describe, expect, it } from 'vitest'
-import { readLink, readTalk } from './read'
+import { readLink, readMore } from './read'
 
-/** an answer as quotes.link_view gives it (65_quotes_share.sql, its conversation 66_quotes_comments.sql); every number is made up */
+/** an answer as quotes.link_view gives it (65_quotes_share.sql, its conversation 66_quotes_comments.sql, its agreement
+ *  67_quotes_agreement.sql); every number is made up */
 const answer = () => ({
   state: 'open',
   version: 2,
@@ -44,6 +45,20 @@ const answer = () => ({
     changed: false,
     canRequest: true,
   },
+  agreement: { us: true, you: false, canApprove: true },
+  contract: null as null | { clauses: Record<string, unknown>[]; facts: Record<string, unknown>[] },
+})
+
+/** the contract the link carries once both sides agreed */
+const contract = () => ({
+  clauses: [
+    { id: 'k1', title: 'מטרת ההסכם', text: 'הסכם זה מסדיר…' },
+    { id: 'k2', title: 'תשלום', text: 'כמפורט בעיקרי ההסכם.' },
+  ] as Record<string, unknown>[],
+  facts: [
+    { label: 'שם הלקוח', value: 'לקוח בדיקה', note: '' },
+    { label: 'זמן חסד לפינוי', value: '30 דקות', note: '' },
+  ] as Record<string, unknown>[],
 })
 
 type Answer = ReturnType<typeof answer>
@@ -116,10 +131,10 @@ describe('readLink', () => {
     expect(readLink(a)).toBeNull()
   })
 
-  it('reads the conversation: threads under their line or general, requests by detail', () => {
+  it('reads the conversation: threads under their full anchor, requests by detail', () => {
     const s = readLink(answer())!.state
-    expect(Object.keys(s.threads).sort()).toEqual(['f1', 'general'])
-    expect(s.threads.f1.map((m) => [m.who, m.name, m.isNew])).toEqual([['you', 'דנה', false], ['us', undefined, true]])
+    expect(Object.keys(s.threads).sort()).toEqual(['general', 'line:f1'])
+    expect(s.threads['line:f1'].map((m) => [m.who, m.name, m.isNew])).toEqual([['you', 'דנה', false], ['us', undefined, true]])
     expect(s.requests).toEqual({ guests: { a: '45', b: '' } })
     expect([s.changed, s.canRequest]).toEqual([false, true])
   })
@@ -143,9 +158,51 @@ describe('readLink', () => {
     expect(readLink(a)).toBeNull()
   })
 
-  it('reads a write\'s answer on its own, and refuses one out of shape', () => {
-    expect(readTalk(answer().talk)?.requests.guests).toEqual({ a: '45', b: '' })
-    expect(readTalk({ threads: [], requests: [], changed: false })).toBeNull()
+  it('reads the agreement, and opens on the quote until there is a contract', () => {
+    const s = readLink(answer())!.state
+    expect(s.agreement).toEqual({ us: true, you: false, canApprove: true })
+    expect([s.view, s.quote.clauses, s.quote.keyFacts]).toEqual(['quote', [], []])
+  })
+
+  it('once both agreed it opens on the contract, its clauses and key facts as sent', () => {
+    const a = answer()
+    a.agreement = { us: true, you: true, canApprove: false }
+    a.contract = contract()
+    a.talk.threads.push({ anchor: 'clause:k2', msgs: [{ seq: 6, who: 'you', name: 'דנה', text: 'מתי?', isNew: false }] })
+    const s = readLink(a)!.state
+    expect(s.view).toBe('contract')
+    expect(s.quote.clauses.map((c) => [c.id, c.t])).toEqual([['k1', 'מטרת ההסכם'], ['k2', 'תשלום']])
+    expect(s.quote.keyFacts[1]).toEqual({ label: 'זמן חסד לפינוי', value: '30 דקות', note: '' })
+    expect(Object.keys(s.threads)).toContain('clause:k2')
+  })
+
+  const brokenMore: [string, (a: Answer) => void][] = [
+    ['no agreement', (a) => { delete (a as Record<string, unknown>).agreement }],
+    ['an agreement flag not a boolean', (a) => { (a.agreement as Record<string, unknown>).you = 1 }],
+    ['no contract key at all', (a) => { delete (a as Record<string, unknown>).contract }],
+    ['a contract with no clauses', (a) => { a.contract = { ...contract(), clauses: [] } }],
+    ['two clauses with one id', (a) => { const c = contract(); c.clauses[1].id = 'k1'; a.contract = c }],
+    ['a clause id out of shape', (a) => { const c = contract(); c.clauses[0].id = 'K 1'; a.contract = c }],
+    ['a clause too long', (a) => { const c = contract(); c.clauses[0].text = 'x'.repeat(8001); a.contract = c }],
+    ['a fact with no note', (a) => { const c = contract(); delete c.facts[0].note; a.contract = c }],
+    ['facts not a list', (a) => { a.contract = { ...contract(), facts: {} as Record<string, unknown>[] } }],
+  ]
+  it.each(brokenMore)('opens nothing for %s', (_name, spoil) => {
+    const a = answer()
+    spoil(a)
+    expect(readLink(a)).toBeNull()
+  })
+
+  it('reads a write\'s answer on its own, with what it says of the agreement and the contract, and refuses one out of shape', () => {
+    const talk = answer().talk
+    expect(readMore({ talk })?.talk.requests.guests).toEqual({ a: '45', b: '' })
+    expect(readMore({ talk })).not.toHaveProperty('contract')
+    const more = readMore({ talk, agreement: { us: true, you: true, canApprove: false }, contract: contract() })
+    expect(more?.agreement).toEqual({ us: true, you: true, canApprove: false })
+    expect(more?.contract?.clauses).toHaveLength(2)
+    expect(readMore({ talk, contract: null })?.contract).toBeNull()
+    expect(readMore({ talk: { threads: [], requests: [], changed: false } })).toBeNull()
+    expect(readMore({ talk, agreement: {} })).toBeNull()
   })
 
   it('opens nothing for an answer that is not an object', () => {
