@@ -27,10 +27,16 @@ export const cors = (origin: string | null, allowedOrigins: Set<string>) => ({
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 })
 
-export const json = (body: unknown, status: number, origin: string | null, allowedOrigins: Set<string>) =>
+export const json = (
+  body: unknown,
+  status: number,
+  origin: string | null,
+  allowedOrigins: Set<string>,
+  extraHeaders: Record<string, string> = {},
+) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { 'Content-Type': 'application/json', ...cors(origin, allowedOrigins) },
+    headers: { 'Content-Type': 'application/json', ...extraHeaders, ...cors(origin, allowedOrigins) },
   })
 
 /** Identify the caller from their bearer token — throws the 401 Response directly. */

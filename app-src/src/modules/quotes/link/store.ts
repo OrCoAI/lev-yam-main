@@ -44,6 +44,8 @@ export interface LinkContextValue {
   canWrite: boolean
   /** the customer can still ask to change an event detail: an open quote only */
   canEdit: boolean
+  /** the customer approves on the page; until approving reaches a real link (stage 5) it is a WhatsApp message */
+  canApprove: boolean
   /** the contract was signed (deposit due, or deposit received) */
   isSigned: boolean
   /** the document on screen is the contract, not the quote / its appendix */
@@ -66,6 +68,28 @@ export function useLink(): LinkContextValue {
  * knowing the customer's name. A drawn signature lives only in the signed views: stepping back
  * to before the signing leaves an empty pad.
  */
+/** A quote as a page first opens it: nothing open, nothing asked, nobody named yet. */
+export function blankState(quote: Quote, view: View): LinkState {
+  return {
+    view,
+    sub: 'contract',
+    open: null,
+    approving: false,
+    custName: '',
+    editing: null,
+    shown: [],
+    unfolded: [],
+    changed: false,
+    requests: {},
+    signed: null,
+    sigData: '',
+    sigStrokes: [],
+    sg: { name: '', id: '', read: false },
+    threads: {},
+    quote,
+  }
+}
+
 export function enter(s: LinkState, view: View): LinkState {
   const keepsSignature = view === 'signed' || view === 'deposit'
   return {
@@ -95,7 +119,6 @@ export const FACT_INPUT: Record<FactKey, 'text' | 'date' | 'time' | 'number'> = 
 /** The stored value of an event detail, as the change-request form edits it. */
 export function factRaw(q: Quote, k: FactKey): string {
   if (k === 'hours') return q.hoursFrom
-  if (k === 'guests') return String(q.guests)
   return q[k]
 }
 

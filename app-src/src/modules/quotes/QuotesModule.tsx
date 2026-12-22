@@ -6,6 +6,7 @@ import {
   autoExpire,
   deleteQuote,
   generateContract,
+  getContractByQuote,
   loadAll,
   setQuoteArchived,
   setQuoteNotes,
@@ -18,12 +19,12 @@ import { dbDate, eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
 import NewQuoteModal from './NewQuoteModal'
 import SettingsModal from './SettingsModal'
+import { showsVat } from './totals'
 import { useToday } from './useToday'
 import type { ChecklistItem, ContractRow, QuoteRow, QuoteStatus } from './types'
-import { isConfirmed, isWaitingPayment } from './types'
+import { isConfirmed, isWaitingPayment, STATUSES } from './types'
 import './quotes.css'
 
-const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
 type ViewMode = 'live' | 'happy' | 'archive' | 'all'
 /** 'waiting_payment' is a derived filter (confirmed + event date passed + not paid),
  *  not a real quotes.status value — see isWaitingPayment. */
@@ -40,6 +41,14 @@ const IcGear = () => (
   <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="10" cy="10" r="2.6" />
     <path d="M10 3.2v2M10 14.8v2M3.2 10h2M14.8 10h2M5.2 5.2l1.4 1.4M13.4 13.4l1.4 1.4M14.8 5.2l-1.4 1.4M6.6 13.4l-1.4 1.4" />
+  </svg>
+)
+const IcList = () => (
+  <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7.5 5h9M7.5 10h9M7.5 15h9" />
+    <circle cx="3.8" cy="5" r="0.9" fill="currentColor" />
+    <circle cx="3.8" cy="10" r="0.9" fill="currentColor" />
+    <circle cx="3.8" cy="15" r="0.9" fill="currentColor" />
   </svg>
 )
 const IcDoc = () => (
@@ -384,6 +393,10 @@ export default function QuotesModule() {
             <IcCal />
             <span>{qt.calendarBtn}</span>
           </button>
+          <Link className="q-btn" to="/quotes/lists" title={qt.listsBtn} aria-label={qt.listsBtn}>
+            <IcList />
+            <span>{qt.listsBtn}</span>
+          </Link>
           {canSettings && (
             <button className="q-btn q-btn-icon" title={qt.settingsTitle} onClick={() => setShowSettings(true)}>
               <IcGear />
@@ -494,11 +507,9 @@ export default function QuotesModule() {
                 const custBits = [q.contact_person, q.guests && `${q.guests} ${qt.guestsSuffix}`].filter(Boolean)
                 const showStrike =
                   (q.discount_pct ?? 0) > 0 && subtotal > 0 && q.final_price != null && subtotal !== q.final_price
-                // same tweaks read as contractDataFromQuote — a quote saved with
-                // the VAT toggle off must not claim its total includes VAT
-                const withVat =
-                  (q.content as { tweaks?: { showVat?: boolean } } | null)?.tweaks?.showVat !== false
-                const showVat = q.final_price != null && q.final_price > 0 && withVat
+                // the VAT switch as the totals rule and the contract read it — a quote saved with
+                // it off must not claim its total includes VAT
+                const showVat = q.final_price != null && q.final_price > 0 && showsVat(q.content)
                 const done = q.prep_checklist.filter((it) => it.done).length
                 const clTotal = q.prep_checklist.length
                 const waiting = waitingIds.has(q.id)
@@ -568,7 +579,11 @@ export default function QuotesModule() {
                           onGenerate={(quoteId) =>
                             generateContract(quoteId)
                               .then(() => navigate(`/quotes/${quoteId}/contract`))
-                              .catch((e: Error) => alert(e.message))
+                              .catch(async (e: Error) => {
+                                alert(e.message)
+                                // refused because it was made already (another tab): open the one there is
+                                if (await getContractByQuote(quoteId).catch(() => null)) navigate(`/quotes/${quoteId}/contract`)
+                              })
                           }
                         />
                         {confirmed && (

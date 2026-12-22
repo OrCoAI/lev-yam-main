@@ -13,17 +13,22 @@ import { currentStep, useDue, usePayLines } from './view'
 /** What the card's WhatsApp button has already typed, per step: the one thing the customer comes to ask. */
 const WA_CTA: Record<'signed' | 'deposit' | 'expired', DictKey> = { signed: 'waPay', deposit: 'waBalance', expired: 'waExtend' }
 
-/** The page's single action. Payment happens outside the page, so after signing it is WhatsApp. */
+/** The page's single action. Payment happens outside the page, so after signing it is WhatsApp —
+ *  and so is approving, on a real link, until approving on the page is built (the plan's stage 5). */
 export function Cta({ wide = false }: { wide?: boolean }) {
   const { t } = useT()
-  const { s, q, act } = useLink()
+  const { s, q, canApprove, act } = useLink()
   const cls = `btn cta${wide ? ' wide' : ''}`
   if (s.view === 'quote') {
-    return (
+    return canApprove ? (
       <button className={cls} type="button" onClick={act.openApprove}>
         {t('approveCta')}
         <FwdIcon />
       </button>
+    ) : (
+      <WaLink className={cls} text={t('waApprove', { n: q.number, v: q.version })}>
+        {t('approveWa')}
+      </WaLink>
     )
   }
   if (s.view === 'contract') {
@@ -75,10 +80,11 @@ const NOW: Record<View, readonly [title: DictKey, body: DictKey]> = {
 
 export function ActionCard() {
   const { t, tn } = useT()
-  const { s, q, canWrite, label, act } = useLink()
+  const { s, q, canWrite, canApprove, label, act } = useLink()
   const due = useDue()
   const v = s.view
-  const [title, body] = NOW[v]
+  const [title, quoteBody] = NOW[v]
+  const body = v === 'quote' && !canApprove ? 'nowQuoteBWa' : quoteBody
 
   const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
   const pending = Object.keys(s.requests) as FactKey[]
@@ -89,7 +95,7 @@ export function ActionCard() {
         <span className="eyebrow">{t('stepOf', { n: currentStep(v) + 1 })}</span>
         <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
         <p>{t(body)}</p>
-        {v === 'quote' && <p className="small soft valid">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
+        {v === 'quote' && q.validUntil && <p className="small soft valid">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
         {fresh.map((id) => (
           <button key={id} className="notice" type="button" onClick={() => act.gotoThread(id)}>
             <span className="dot" />
@@ -120,26 +126,30 @@ export function ActionCard() {
         <div className="desk-cta">
           <Cta wide />
         </div>
-        <ul className="oks">
-          {v === 'contract' ? (
-            <Ok>{t('bothOk')}</Ok>
-          ) : v === 'signed' ? (
-            <Ok>{t('bothSigned')}</Ok>
-          ) : v === 'deposit' ? (
-            <>
+        {/* Before the quote is approved the ticks say who approved it — Lev Yam first, as the demo
+            plays it. Publishing is not an approval: on a real link they wait for stage 5's. */}
+        {(canApprove || (v !== 'quote' && v !== 'expired')) && (
+          <ul className="oks">
+            {v === 'contract' ? (
+              <Ok>{t('bothOk')}</Ok>
+            ) : v === 'signed' ? (
               <Ok>{t('bothSigned')}</Ok>
-              <Ok>{t('depositOk')}</Ok>
-            </>
-          ) : (
-            <>
-              <Ok>{t('usOk')}</Ok>
-              <li>
-                <i />
-                {t('yourOk')}
-              </li>
-            </>
-          )}
-        </ul>
+            ) : v === 'deposit' ? (
+              <>
+                <Ok>{t('bothSigned')}</Ok>
+                <Ok>{t('depositOk')}</Ok>
+              </>
+            ) : (
+              <>
+                <Ok>{t('usOk')}</Ok>
+                <li>
+                  <i />
+                  {t('yourOk')}
+                </li>
+              </>
+            )}
+          </ul>
+        )}
       </div>
     </section>
   )

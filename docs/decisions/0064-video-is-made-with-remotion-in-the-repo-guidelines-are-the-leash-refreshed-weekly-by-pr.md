@@ -2,6 +2,13 @@
 
 - **Date:** 2026-10-06
 - **Status:** accepted — **amended by [0080](0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) (2026-12-10): the refresh keeps one rolling PR**
+- **Amended 2026-12-21** (owner, the credentials session): **the owner's merge stays.**
+  - Auto-merging the refresh PR was considered and declined. The research agent reads public pages, so a page
+    could steer its edit to this instruction file, and the merge is the only human look.
+  - Instead, the PR is to open with a three-line summary (what changed, why, what to check). The agent writes it
+    at the top of its Changelog entry, and the publish job, which has no agent, lifts it to the top of the PR
+    body as plain text, with links, mentions, HTML and code stripped, labelled as the agent's words beside the job's own count of the lines the diff adds and removes. If the three lines are missing, the PR says so
+    and still opens. Built 2026-12-21 in `video-guidelines-refresh.yml`.
 - **Decided by:** owner (kickoff alignment, 2026-10-06) + Claude Code
 - **Source:** the owner's request "We are going to start using Remotion inside our project" with a
   research document (2026-10-06); the eight alignment answers recorded in

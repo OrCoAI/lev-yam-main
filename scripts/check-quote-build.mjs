@@ -11,10 +11,13 @@
  * is a property of the bundle — so they are asserted on the files that will be served:
  *
  *   - index.html carries exactly one Content-Security-Policy meta, with exactly the expected
- *     policy, placed before the first <script> or <link>;
+ *     policy, placed before the first <script> or <link>. Its connect-src is one origin, the
+ *     tier's Supabase project; where the build's environment names it (CI, staging and
+ *     production builds), it must be exactly that origin;
  *   - it loads exactly one script and one stylesheet, and says noindex;
- *   - no built script contains a way to talk to a network, to keep something in the browser,
- *     the staff app's client, or an analytics tag.
+ *   - the built script makes one network call, to the quote-link function, and holds no other
+ *     way to talk to a network, to keep something in the browser, the staff app's client, an
+ *     analytics tag, or the made-up demo quote (a built page has no demo).
  *
  * Exits 1 with one line per failure.
  */
@@ -25,20 +28,27 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-// The twin of `CSP` in app-src/vite.quote.config.ts — change both together. Kept as a second
-// copy on purpose: a check that imported the config's constant would agree with any edit to it.
-const EXPECTED_CSP =
+// The twin of `csp` in app-src/vite.quote.config.ts — change both together. Kept as a second
+// copy on purpose: a check that imported the config's function would agree with any edit to it.
+const expectedCsp = (origin) =>
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-  "font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+  `font-src 'self'; connect-src ${origin}; base-uri 'none'; form-action 'none'`
 
-// What the page's scripts must not contain. The page makes no network call and stores nothing;
-// when the link PR gives it one fetch to one function, that token leaves this list in the same PR.
+// one origin: https on a public host, or plain http on this machine (the local stack)
+const ORIGIN = /^(https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/
+const envOrigin = process.env.VITE_SUPABASE_URL ? new URL(process.env.VITE_SUPABASE_URL).origin : null
+
+// What the page's scripts must not contain. It stores nothing and makes one call — `fetch(` is
+// counted below, not listed — and the staff app's Supabase client never reaches it.
 const FORBIDDEN_IN_JS = [
-  'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'EventSource',
+  'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'EventSource',
   'localStorage', 'sessionStorage',
-  'supabase',
+  '@supabase', 'createClient', 'GoTrueClient', 'PostgrestClient', 'RealtimeClient',
   'gtag', 'dataLayer', 'fbq', 'dtrum',
+  // the demo (link/demo.ts) is the dev server's alone
+  'LY-DEMO', 'demo-contract', 'חברת הדגמה',
 ]
+const FUNCTION_PATH = '/functions/v1/quote-link'
 
 const dir = process.argv[2] ? resolve(process.argv[2]) : join(ROOT, 'app-src', 'dist-quote')
 const shown = relative(process.cwd(), dir) || '.'
@@ -83,8 +93,12 @@ if (html !== null) {
   if (csp.length !== 1) {
     fail(`index.html has ${csp.length} Content-Security-Policy meta tags, expected exactly one`)
   } else {
-    if (csp[0].attrs.get('content') !== EXPECTED_CSP) {
-      fail(`the Content-Security-Policy is not the expected one\n      found:    ${csp[0].attrs.get('content')}\n      expected: ${EXPECTED_CSP}`)
+    const found = csp[0].attrs.get('content') ?? ''
+    const origin = /connect-src (\S+);/.exec(found)?.[1] ?? ''
+    if (!ORIGIN.test(origin)) fail(`the policy's connect-src is not one origin: ${JSON.stringify(origin)}`)
+    else if (envOrigin && origin !== envOrigin) fail(`the policy's connect-src is ${origin}, but this build's VITE_SUPABASE_URL is ${envOrigin}`)
+    if (found !== expectedCsp(origin)) {
+      fail(`the Content-Security-Policy is not the expected one\n      found:    ${found}\n      expected: ${expectedCsp(origin)}`)
     }
     const firstLoad = Math.min(...[...tags('script'), ...tags('link')].map((t) => t.at), Infinity)
     if (csp[0].at > firstLoad) fail('the Content-Security-Policy meta comes after a <script> or <link>: it must be in force before anything loads')
@@ -105,12 +119,18 @@ if (html !== null) {
 
   const scriptsBuilt = filesUnder(dir).filter((f) => /\.(m?js|cjs)$/.test(f))
   if (scriptsBuilt.length === 0) fail(`no built script under ${shown}`)
+  let fetches = 0
+  let endpoint = false
   for (const file of scriptsBuilt) {
     const code = readFileSync(file, 'utf8')
     for (const token of FORBIDDEN_IN_JS) {
       if (code.includes(token)) fail(`${relative(dir, file)} contains "${token}"`)
     }
+    fetches += code.split('fetch(').length - 1
+    endpoint ||= code.includes(FUNCTION_PATH)
   }
+  if (fetches !== 1) fail(`the built scripts call fetch( ${fetches} times, expected exactly once (net.ts)`)
+  if (!endpoint) fail(`the built scripts do not name ${FUNCTION_PATH}`)
 }
 
 if (failures.length) {
@@ -118,4 +138,4 @@ if (failures.length) {
   for (const f of failures) console.error(`  - ${f}`)
   process.exit(1)
 }
-console.log(`check-quote-build: ${shown} ok — one CSP meta with the expected policy, one script, one stylesheet, noindex, no network or storage in the bundle`)
+console.log(`check-quote-build: ${shown} ok — one CSP meta with the expected policy${envOrigin ? ' (connect-src = VITE_SUPABASE_URL)' : ''}, one script, one stylesheet, noindex, one call to the quote-link function, no storage, no demo`)

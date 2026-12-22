@@ -6928,6 +6928,1474 @@ update core.modules set label = 'יוזמות'
 where key = 'events' and label = 'מה קורה';
 
 -- =====================================================================
+-- schema/62_quotes_catalog.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: saved lists, lead sources, totals in the DB
+--  (the shared quote, PR 2). Run AFTER 30_quotes.sql and 40_events.sql.
+--  Idempotent; safe to re-run. One management-API call per tier.
+--  Plan: docs/plans/quotes-shared-document.md.
+--
+--    * quotes.catalog_items — what Lev Yam offers in each vertical
+--      (venue / food / content): a name, a line of detail, a usual price.
+--      A new quote picks from here (PR 3). Removing an item archives it
+--      (active = false); nothing is ever deleted, so a quote line that
+--      names a catalog id keeps meaning something.
+--    * quotes.lead_sources — where a customer came from; picked on every new
+--      quote (quotes.quotes.lead_source_id). Archived, never deleted, for the
+--      same reason. Seeded once with the list the owner approved on the mock.
+--    * quotes.compute_totals(content) — the money math of a quote, in
+--      Postgres (invariant 4). A BEFORE trigger writes its result into
+--      subtotal / discount_pct / final_price / vat_rate / deposit_pct
+--      whenever the content or any of those columns is written, so a client
+--      cannot store a total its own lines do not add up to. The owner's
+--      screens show a mirror (app-src/src/modules/quotes/totals.ts) that is
+--      held to the vectors in supabase/tests/rls_matrix.sql.
+--
+--  Two layouts, one rule set:
+--    * content.layout = 'verticals' (new quotes, from PR 3): every amount is
+--      rounded half up to the agora where it is born — a line, the
+--      discount, the VAT, the deposit — the rule the customer page's
+--      totals.ts already follows. final_price is the total to the agora.
+--    * anything else (every quote before PR 3): exactly what the old quote
+--      page computed — exact sums, final_price rounded half up to the whole
+--      shekel. Re-saving an old quote keeps its number except where the old
+--      page's floating point erred: a total on exactly half a shekel (now
+--      rounded up) and a percent typed with three or more decimals (now
+--      read to the hundredth). Saving content identical to what is stored
+--      changes nothing, even on a row whose stored total predates this file.
+--    A vertical quote's quantities, prices and rates must be numbers (or
+--    plain numeric strings), its quantities and prices with at most two
+--    decimals; anything else is refused. An old quote's
+--    numbers are parsed the way the old page parsed them (quotes.num): drop
+--    everything but digits, '.', '-', then read the leading number; nothing
+--    readable is 0. VAT applies when tweaks.showVat (default on). A
+--    vertical quote's discount is its discountPct (none when the key is
+--    missing); an old quote's applies only while tweaks.showDiscount is on
+--    (default off) and is 10 when the key is missing. A missing vatRate is
+--    0.18, a missing depositPct 30.
+--    Content with no items array is not a quote body yet: its totals are
+--    NULL. A body holds at most 500 lines.
+--    The rates are read at the precision their columns store (percents to
+--    hundredths, VAT to thousandths), so the stored row and the events
+--    spine's deposit always agree with what was computed.
+--
+--  Rows written before this file keep their stored totals until their
+--  content is next saved; a status change never recomputes anything.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Saved lists, per vertical
+-- ---------------------------------------------------------------------
+create table if not exists quotes.catalog_items (
+  id          uuid primary key default gen_random_uuid(),
+  vertical    text not null check (vertical in ('venue', 'food', 'content')),
+  name        text not null check (btrim(name) <> '' and char_length(name) <= 120),
+  description text not null default '' check (char_length(description) <= 500),
+  price       numeric(12,2) check (price is null or price >= 0),
+  sort        integer not null default 0,
+  active      boolean not null default true,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------
+--  2) Lead sources + the quote's pick
+-- ---------------------------------------------------------------------
+create table if not exists quotes.lead_sources (
+  id         uuid primary key default gen_random_uuid(),
+  label      text not null check (btrim(label) <> '' and char_length(label) <= 60),
+  sort       integer not null default 0,
+  active     boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+-- two live sources never share a label; an archived one may be added again
+create unique index if not exists quotes_lead_sources_label_live_idx
+  on quotes.lead_sources (lower(btrim(label))) where active;
+
+alter table quotes.quotes
+  add column if not exists lead_source_id uuid references quotes.lead_sources(id);
+create index if not exists quotes_quotes_lead_source_idx on quotes.quotes (lead_source_id);
+
+-- The list approved on the owner's mock (2026-12-17). Seeded only into an
+-- empty table, so a re-run never brings back a source the owner archived.
+insert into quotes.lead_sources (label, sort)
+select v.label, v.sort
+from (values ('אתר', 10), ('אינסטגרם', 20), ('פייסבוק', 30), ('גוגל', 40),
+             ('המלצה', 50), ('לקוח חוזר', 60), ('אחר', 70)) as v(label, sort)
+where not exists (select 1 from quotes.lead_sources);
+
+drop trigger if exists quotes_catalog_items_touch on quotes.catalog_items;
+create trigger quotes_catalog_items_touch
+  before update on quotes.catalog_items
+  for each row execute function quotes.touch();
+
+drop trigger if exists quotes_lead_sources_touch on quotes.lead_sources;
+create trigger quotes_lead_sources_touch
+  before update on quotes.lead_sources
+  for each row execute function quotes.touch();
+
+-- ---------------------------------------------------------------------
+--  3) The money math
+-- ---------------------------------------------------------------------
+-- A jsonb value read as a number the way the old quote page read one:
+-- JS parseFloat(String(v).replace(/[^\d.-]/g, '')), NaN → 0. Strings and
+-- numbers only; anything else (null, a boolean, a missing key) is 0.
+-- A JSON number is read as the exact value it holds. A string may carry a
+-- note beside its number (old quotes do) up to 200 characters; no real
+-- amount needs twelve whole digits or twenty decimals. A value past that is
+-- refused, so one write cannot buy seconds of arithmetic.
+create or replace function quotes.num(v jsonb)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog
+as $$
+declare
+  s text;
+  n numeric;
+begin
+  case jsonb_typeof(v)
+    when 'number' then
+      n := v::numeric;
+    when 'string' then
+      s := v #>> '{}';
+      if length(s) > 200 then
+        raise exception 'מספר ארוך מדי בהצעה / رقم طويل جدًا في العرض';
+      end if;
+      n := coalesce(
+        substring(regexp_replace(s, '[^0-9.-]', '', 'g')
+                  from '^-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)')::numeric,
+        0);
+    else
+      return 0;
+  end case;
+  if abs(n) >= 1e12 or scale(n) > 20 then
+    raise exception 'מספר ארוך מדי בהצעה / رقم طويل جدًا في العرض';
+  end if;
+  return n;
+end
+$$;
+
+-- A number of a vertical quote — a quantity, a price, a rate: a JSON number,
+-- or a string that is nothing but a plain decimal number. Anything else is
+-- refused — the new editor writes numbers, and a value that silently counted
+-- as 0 would be a wrong total (quotes.num's leniency is for the old page's
+-- free text only).
+create or replace function quotes.strict_num(v jsonb)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog
+as $$
+begin
+  if jsonb_typeof(v) = 'number'
+     or (jsonb_typeof(v) = 'string' and (v #>> '{}') ~ '^-?[0-9]+(\.[0-9]+)?$') then
+    return quotes.num(v);
+  end if;
+  raise exception 'בהצעה יש כמות, מחיר או אחוז שאינם מספר / في العرض كمية أو سعر أو نسبة ليست رقمًا';
+end
+$$;
+
+-- A number of a vertical quote at the precision the editor writes and the
+-- columns store: strict, with at most `places` decimals (a quantity, a price
+-- and a percent two, the VAT rate three). A finer value would be rounded here
+-- but read differently by a browser (a JSON number keeps about fifteen
+-- digits), so the stored total and the one on the screen could part.
+create or replace function quotes.strict_amount(v jsonb, places integer)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog
+as $$
+declare
+  n numeric := quotes.strict_num(v);
+begin
+  if places is null or n <> round(n, places) then
+    raise exception 'בהצעה יש מספר עם יותר מדי ספרות אחרי הנקודה / في العرض رقم بخانات عشرية أكثر من المسموح';
+  end if;
+  return n;
+end
+$$;
+
+-- A jsonb value read as JS truthiness; `dflt` when the key is absent.
+create or replace function quotes.truthy(v jsonb, dflt boolean)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select case
+    when v is null then dflt
+    else case jsonb_typeof(v)
+      when 'boolean' then v = 'true'::jsonb
+      when 'number'  then (v::text)::numeric <> 0
+      when 'string'  then v #>> '{}' <> ''
+      when 'null'    then false
+      else true
+    end
+  end
+$$;
+
+-- Half up (JS Math.round) to `places` decimals — the one rounding rule.
+create or replace function quotes.round_half_up(x numeric, places integer)
+returns numeric language sql immutable
+set search_path = pg_catalog
+as $$
+  select trim_scale(floor(x * power(10::numeric, places) + 0.5) / power(10::numeric, places))
+$$;
+
+-- The totals of a quote body, or NULL when it has no items array yet.
+-- Amounts are in shekels; the layout rules are in the header above.
+create or replace function quotes.compute_totals(content jsonb)
+returns jsonb language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  items      jsonb := content -> 'items';
+  verticals  boolean;
+  show_vat   boolean;
+  disc_pct   numeric;
+  vat_rate   numeric;
+  dep_pct    numeric;
+  by_vert    jsonb;
+  subtotal   numeric;
+  discount   numeric;
+  net        numeric;
+  vat        numeric;
+  total      numeric;
+  deposit    numeric;
+begin
+  if jsonb_typeof(content) is distinct from 'object' or jsonb_typeof(items) is distinct from 'array' then
+    return null;
+  end if;
+  if jsonb_array_length(items) > 500 then
+    raise exception 'בהצעה יותר מ-500 שורות / في العرض أكثر من 500 سطر';
+  end if;
+
+  verticals := content ->> 'layout' is not distinct from 'verticals';
+  -- a vertical quote's VAT switch is true, false or absent, which is what the
+  -- editor writes: any other value could be read one way here and another by
+  -- a browser (a number too small for a double is 0 there, and not here)
+  if verticals and content -> 'tweaks' -> 'showVat' is not null
+     and jsonb_typeof(content -> 'tweaks' -> 'showVat') <> 'boolean' then
+    raise exception 'בהצעה סימון המע״מ אינו ערך של כן או לא / في العرض خيار الضريبة ليس قيمة نعم أو لا';
+  end if;
+  show_vat  := quotes.truthy(content -> 'tweaks' -> 'showVat', true);
+  -- the rates at the precision their columns store (discount_pct and
+  -- deposit_pct numeric(5,2), vat_rate numeric(4,3)), so what is computed here
+  -- is what the events spine plans from the stored row
+  if verticals then
+    -- no discount switch: discountPct is the discount. The rates are read
+    -- strictly, as the quantities and prices are: a rate finer than its
+    -- column is refused, never rounded (round_half_up only trims the scale).
+    disc_pct := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'discountPct', '0'), 2), 2);
+    vat_rate := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'vatRate', '0.18'), 3), 3);
+    dep_pct  := quotes.round_half_up(quotes.strict_amount(coalesce(content -> 'depositPct', '30'), 2), 2);
+  else
+    disc_pct := case when quotes.truthy(content -> 'tweaks' -> 'showDiscount', false)
+                  then quotes.round_half_up(quotes.num(coalesce(content -> 'discountPct', '"10"')), 2)
+                  else 0 end;
+    vat_rate := quotes.round_half_up(quotes.num(coalesce(content -> 'vatRate', '0.18')), 3);
+    dep_pct  := quotes.round_half_up(quotes.num(coalesce(content -> 'depositPct', '"30"')), 2);
+  end if;
+
+  if verticals then
+    -- in agorot, every step rounded half up where it is born; a line whose
+    -- vertical is not a string counts under ''. Quantities and prices are
+    -- read strictly, to two decimals (quotes.strict_amount).
+    select coalesce(sum(s), 0), coalesce(jsonb_object_agg(k, s * 0.01), '{}'::jsonb)
+      into subtotal, by_vert
+    from (
+      select k, sum(line) as s
+      from (
+        select case when jsonb_typeof(e -> 'vertical') = 'string' then e ->> 'vertical' else '' end as k,
+               quotes.round_half_up(
+                 quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as line
+        from jsonb_array_elements(items) as e
+      ) as lines
+      group by k
+    ) as per_vertical;
+    discount := quotes.round_half_up(subtotal * disc_pct * 0.01, 0);
+    net      := subtotal - discount;
+    vat      := case when show_vat then quotes.round_half_up(net * vat_rate, 0) else 0 end;
+    total    := net + vat;
+    deposit  := quotes.round_half_up(total * dep_pct * 0.01, 0);
+    subtotal := subtotal * 0.01;
+    discount := discount * 0.01;
+    net      := net * 0.01;
+    vat      := vat * 0.01;
+    total    := total * 0.01;
+    deposit  := deposit * 0.01;
+  else
+    -- the old page's math: exact sums, the total to the whole shekel
+    select coalesce(sum(quotes.num(e -> 'qty') * quotes.num(e -> 'price')), 0)
+      into subtotal from jsonb_array_elements(items) as e;
+    discount := subtotal * disc_pct * 0.01;
+    net      := subtotal - discount;
+    vat      := case when show_vat then net * vat_rate else 0 end;
+    total    := quotes.round_half_up(net + vat, 0);
+    -- the deposit as the events spine plans it (40_events.sql): to the agora
+    deposit  := quotes.round_half_up(total * dep_pct * 0.01, 2);
+    subtotal := quotes.round_half_up(subtotal, 2);
+    discount := quotes.round_half_up(discount, 2);
+    net      := quotes.round_half_up(net, 2);
+    vat      := quotes.round_half_up(vat, 2);
+    by_vert  := null;
+  end if;
+
+  return jsonb_build_object(
+    'layout',      case when verticals then 'verticals' else 'flat' end,
+    'subtotal',    subtotal,
+    'discountPct', disc_pct,
+    'discount',    discount,
+    'net',         net,
+    'vatRate',     vat_rate,
+    'vat',         vat,
+    'total',       total,
+    'depositPct',  dep_pct,
+    'deposit',     deposit,
+    'balance',     total - deposit,
+    'byVertical',  by_vert);
+end;
+$$;
+
+-- Writes the totals onto the row. Recomputes when the content or any total
+-- column is written; a write that touches neither (a status flip, a note)
+-- leaves the stored totals alone. Without an items array the totals cannot
+-- be derived: a fresh row, or new content without lines, has NULL totals;
+-- a write of a total alone over such content keeps what was stored.
+-- SECURITY DEFINER so the money math needs no grant to any client role: it
+-- reads nothing but NEW and OLD, and no client can call it directly.
+create or replace function quotes.apply_totals()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  t jsonb;
+begin
+  -- `update of` fires whenever one of these columns is in the SET list; a
+  -- write that names one but changes nothing still leaves the totals alone
+  if tg_op = 'UPDATE'
+     and (new.content, new.subtotal, new.discount_pct, new.final_price, new.vat_rate, new.deposit_pct)
+         is not distinct from
+         (old.content, old.subtotal, old.discount_pct, old.final_price, old.vat_rate, old.deposit_pct) then
+    return new;
+  end if;
+
+  t := quotes.compute_totals(new.content);
+  if t is null then
+    if tg_op = 'INSERT' or new.content is distinct from old.content then
+      new.subtotal := null; new.discount_pct := null; new.final_price := null;
+      new.vat_rate := null; new.deposit_pct := null;
+    else
+      new.subtotal := old.subtotal; new.discount_pct := old.discount_pct;
+      new.final_price := old.final_price; new.vat_rate := old.vat_rate;
+      new.deposit_pct := old.deposit_pct;
+    end if;
+    return new;
+  end if;
+
+  new.subtotal     := (t ->> 'subtotal')::numeric;
+  new.discount_pct := (t ->> 'discountPct')::numeric;
+  new.final_price  := (t ->> 'total')::numeric;
+  new.vat_rate     := (t ->> 'vatRate')::numeric;
+  new.deposit_pct  := (t ->> 'depositPct')::numeric;
+  return new;
+end;
+$$;
+
+drop trigger if exists quotes_quotes_totals on quotes.quotes;
+create trigger quotes_quotes_totals
+  before insert or update of content, subtotal, discount_pct, final_price, vat_rate, deposit_pct
+  on quotes.quotes
+  for each row execute function quotes.apply_totals();
+
+-- ---------------------------------------------------------------------
+--  4) Row-Level Security — read with quotes.view, write with quotes.settings
+-- ---------------------------------------------------------------------
+alter table quotes.catalog_items enable row level security;
+alter table quotes.lead_sources  enable row level security;
+
+drop policy if exists "quotes_catalog_select" on quotes.catalog_items;
+drop policy if exists "quotes_catalog_insert" on quotes.catalog_items;
+drop policy if exists "quotes_catalog_update" on quotes.catalog_items;
+create policy "quotes_catalog_select" on quotes.catalog_items for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+create policy "quotes_catalog_insert" on quotes.catalog_items for insert to authenticated
+  with check ((select core.has_permission('quotes.settings')));
+create policy "quotes_catalog_update" on quotes.catalog_items for update to authenticated
+  using ((select core.has_permission('quotes.settings')))
+  with check ((select core.has_permission('quotes.settings')));
+
+drop policy if exists "quotes_leads_select" on quotes.lead_sources;
+drop policy if exists "quotes_leads_insert" on quotes.lead_sources;
+drop policy if exists "quotes_leads_update" on quotes.lead_sources;
+create policy "quotes_leads_select" on quotes.lead_sources for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+create policy "quotes_leads_insert" on quotes.lead_sources for insert to authenticated
+  with check ((select core.has_permission('quotes.settings')));
+create policy "quotes_leads_update" on quotes.lead_sources for update to authenticated
+  using ((select core.has_permission('quotes.settings')))
+  with check ((select core.has_permission('quotes.settings')));
+
+-- ---------------------------------------------------------------------
+--  5) Grants — no delete: removing is archiving. Functions are born revoked
+--     (revoke-before-grant, 30_quotes.sql) and stay revoked: only the
+--     definer trigger runs the money math. A write to quotes.quotes still
+--     reaches it — a BEFORE trigger runs ahead of the row policy's check —
+--     so its cost is capped inside it (500 lines, the length limits of
+--     quotes.num), not by who may call.
+-- ---------------------------------------------------------------------
+grant select, insert, update on quotes.catalog_items to authenticated;
+grant select, insert, update on quotes.lead_sources  to authenticated;
+
+revoke all on function quotes.num(jsonb) from public, anon, authenticated;
+revoke all on function quotes.strict_num(jsonb) from public, anon, authenticated;
+revoke all on function quotes.strict_amount(jsonb, integer) from public, anon, authenticated;
+revoke all on function quotes.truthy(jsonb, boolean) from public, anon, authenticated;
+revoke all on function quotes.round_half_up(numeric, integer) from public, anon, authenticated;
+revoke all on function quotes.compute_totals(jsonb) from public, anon, authenticated;
+revoke all on function quotes.apply_totals() from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+--  6) What a new quote starts with — quotes.settings.quote_defaults
+--     The deposit percent, the VAT rate and the two texts every quote
+--     carries move out of the client code (defaults.ts) into the settings
+--     row, where the owner edits them. Only missing keys are written: a
+--     value already set on a tier is kept.
+-- ---------------------------------------------------------------------
+update quotes.settings
+set quote_defaults = jsonb_build_object(
+      'depositPct', 30,
+      'vatRate', 0.18,
+      'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
+      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
+    ) || quote_defaults
+where id;
+
+-- =====================================================================
+-- schema/64_quotes_contract_template.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: the contract is built in the database
+--  (shared-quote plan, stage 2; ADR 0084 decision 4)
+--  Run AFTER 62_quotes_catalog.sql (it reads quotes.truthy). Idempotent.
+--
+--  Until now a contract was a row the browser inserted, from clauses
+--  hard-coded in the client. From this file on:
+--    * quotes.settings.contract_template holds the template the owner
+--      edits in the module's settings: the company's name, the clauses,
+--      the lines of "עיקרי ההסכם" the owner sets (fees, terms), who signs
+--      for Lev Yam, and the customer's declaration. A write that is not
+--      that shape is refused (a trigger), never stored and patched later.
+--    * quotes.generate_contract(quote, mode) builds the contract from the
+--      template and the quote, and keeps a copy of the quote as it stood —
+--      נספח א׳, the appendix. 'create' makes it, and only if the quote has
+--      none; on an unsigned contract 'rebuild' builds it again from the
+--      template and 'refresh' keeps its text and refreshes only what comes
+--      from the quote.
+--    * quotes.save_contract_text(contract, clauses, facts) is the owner's
+--      edit of one contract: its clauses, and the lines the template set.
+--      What came from the quote is not editable — the quote is.
+--    * The owner's signature is no longer copied into a contract when it
+--      is generated (ADR 0084 decision 7): it joins at signing.
+--
+--  contracts.content, version 2 (a contract generated before this file has
+--  no "v" and keeps the shape and the wording it was written in):
+--    { "v": 2, "company", "customer", "signer", "declaration",
+--      "clauses":  [{ "id", "title", "text" }],
+--      "facts":    [{ "key", "label", "value", "note", "src": "quote" | "template" }],
+--      "appendix": { the quote's document columns and its content } }
+--
+--  Direct writes to quotes.contracts by a 'quotes.contracts' holder still
+--  work (the status select, and a client that predates this file): the
+--  lockdown (73) is where contracts become writable through functions only.
+--  No prices here: the fee lines are seeded empty and typed per tier.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) The shape of a template and of a contract's text. Each check raises;
+--     none repairs. Limits are generous: the longest clause today is under
+--     a thousand characters.
+-- ---------------------------------------------------------------------
+create or replace function quotes.is_text(v jsonb, lo integer, hi integer)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select coalesce(jsonb_typeof(v) = 'string' and char_length(btrim(v #>> '{}')) >= lo
+                  and char_length(v #>> '{}') <= hi, false)
+$$;
+
+-- The keys of the lines the quote fills (contract_quote_facts, in its order):
+-- a template line may not take one. The one list; the owner screens' copy
+-- (contract.ts) is held to it by the template vectors in rls_matrix.sql.
+create or replace function quotes.contract_quote_keys()
+returns text[] language sql immutable
+set search_path = pg_catalog
+as $$
+  select array['customer', 'phone', 'email', 'eventDate', 'hours', 'eventType', 'guests', 'price', 'paymentTerms']
+$$;
+
+-- A line's value and note, in a template and in a contract's edit alike.
+create or replace function quotes.fact_text_ok(f jsonb)
+returns boolean language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.is_text(f -> 'value', 0, 300) and quotes.is_text(f -> 'note', 0, 300)
+$$;
+
+create or replace function quotes.assert_clauses(clauses jsonb)
+returns void language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c jsonb;
+begin
+  if jsonb_typeof(clauses) is distinct from 'array'
+     or jsonb_array_length(clauses) not between 1 and 60 then
+    raise exception 'בהסכם בין סעיף אחד ל-60 סעיפים / في الاتفاقية بين بند واحد و60 بندًا';
+  end if;
+  for c in select e from jsonb_array_elements(clauses) e loop
+    if jsonb_typeof(c) is distinct from 'object' or (c - 'id' - 'title' - 'text') <> '{}'::jsonb
+       or jsonb_typeof(c -> 'id') is distinct from 'string' or (c ->> 'id') !~ '^[a-z0-9_-]{1,40}$'
+       or not quotes.is_text(c -> 'title', 1, 200) or not quotes.is_text(c -> 'text', 1, 8000) then
+      raise exception 'סעיף בהסכם צריך כותרת (עד 200 תווים) וטקסט (עד 8,000 תווים) / كل بند يحتاج عنوانًا (حتى 200 حرف) ونصًّا (حتى 8,000 حرف)';
+    end if;
+  end loop;
+  if (select count(distinct e ->> 'id') from jsonb_array_elements(clauses) e) <> jsonb_array_length(clauses) then
+    raise exception 'שני סעיפים בהסכם נושאים אותו מזהה / بندان في الاتفاقية يحملان المعرّف نفسه';
+  end if;
+end
+$$;
+
+-- The lines of "עיקרי ההסכם" a template sets. The keys the quote fills are
+-- reserved: a template line may not pose as one of them.
+create or replace function quotes.assert_template_facts(facts jsonb)
+returns void language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  f jsonb;
+begin
+  if jsonb_typeof(facts) is distinct from 'array' or jsonb_array_length(facts) > 30 then
+    raise exception 'בעיקרי ההסכם עד 30 שורות / في أهم بنود الاتفاقية حتى 30 سطرًا';
+  end if;
+  for f in select e from jsonb_array_elements(facts) e loop
+    if jsonb_typeof(f) is distinct from 'object' or (f - 'key' - 'label' - 'value' - 'note') <> '{}'::jsonb
+       or jsonb_typeof(f -> 'key') is distinct from 'string' or (f ->> 'key') !~ '^[A-Za-z][A-Za-z0-9_]{0,39}$'
+       or (f ->> 'key') = any (quotes.contract_quote_keys())
+       or not quotes.is_text(f -> 'label', 1, 120) or not quotes.fact_text_ok(f) then
+      raise exception 'שורה בעיקרי ההסכם צריכה שם (עד 120 תווים), וערך והערה של עד 300 תווים / كل سطر يحتاج اسمًا (حتى 120 حرفًا) وقيمة وملاحظة حتى 300 حرف';
+    end if;
+  end loop;
+  if (select count(distinct e ->> 'key') from jsonb_array_elements(facts) e) <> jsonb_array_length(facts) then
+    raise exception 'שתי שורות בעיקרי ההסכם נושאות אותו מזהה / سطران يحملان المعرّف نفسه';
+  end if;
+end
+$$;
+
+-- '{}' is a template nobody filled yet: it is stored, and generating from it is refused.
+create or replace function quotes.assert_contract_template(t jsonb)
+returns void language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if t = '{}'::jsonb then
+    return;
+  end if;
+  if jsonb_typeof(t) is distinct from 'object'
+     or (t - 'company' - 'clauses' - 'facts' - 'signer' - 'declaration') <> '{}'::jsonb
+     or not quotes.is_text(t -> 'company', 1, 200) or not quotes.is_text(t -> 'signer', 0, 120)
+     or not quotes.is_text(t -> 'declaration', 1, 2000) then
+    raise exception 'תבנית ההסכם צריכה שם חברה (עד 200 תווים), שם חותם (עד 120) והצהרת לקוח (עד 2,000) / قالب الاتفاقية يحتاج اسم الشركة (حتى 200 حرف) واسم الموقّع (حتى 120) وتصريح الزبون (حتى 2,000)';
+  end if;
+  perform quotes.assert_clauses(t -> 'clauses');
+  perform quotes.assert_template_facts(t -> 'facts');
+end
+$$;
+
+-- SECURITY DEFINER for one reason: the checks above are not executable by a
+-- client role, and a trigger function calls what it calls as the writer. It
+-- reads NEW and raises; it writes nothing.
+create or replace function quotes.check_contract_template()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if tg_op = 'INSERT' or new.contract_template is distinct from old.contract_template then
+    perform quotes.assert_contract_template(new.contract_template);
+  end if;
+  return new;
+end
+$$;
+
+drop trigger if exists quotes_settings_template_check on quotes.settings;
+create trigger quotes_settings_template_check
+  before insert or update on quotes.settings
+  for each row execute function quotes.check_contract_template();
+
+-- ---------------------------------------------------------------------
+--  2) The template every tier starts with: the standing clauses, in the
+--     customer page's words — "לב ים" and "הלקוח" (defined in the contract's
+--     opening line), "עיקרי ההסכם" for what used to be the details table
+--     (owner, 2026-12-17). Written only into a template nobody filled: one
+--     the owner edited on a tier is kept. The fee lines are empty on purpose.
+-- ---------------------------------------------------------------------
+update quotes.settings
+set contract_template = jsonb_build_object(
+    'company', 'גיסר אל פז בע״מ',
+    'signer', 'אור כהן',
+    'declaration', 'אני מאשר/ת כי קראתי את ההסכם, הבנתי את תנאיו, אני מסכים/ה להם ומתחייב/ת לפעול לפיהם. ידוע לי כי הפרה של תנאי מהותי עשויה להביא להפסקת האירוע לאלתר וללא החזר כספי.',
+    'clauses', jsonb_build_array(
+      jsonb_build_object('id', 'k1', 'title', 'מטרת ההסכם והגדרות',
+        'text', 'הסכם זה מסדיר את תנאי שכירות המתחם ושימוש בו לצורך אירוע חד-פעמי של הלקוח, כמפורט בעיקרי ההסכם. הלקוח מתחייב להשתמש במתחם באופן סביר, אחראי, ובכפוף להוראות הסכם זה והדין, ולוודא התנהלות מכבדת, שקטה ובטוחה של האירוע לכל אורכו.'),
+      jsonb_build_object('id', 'k2', 'title', 'תקופת השכירות ומהות השימוש',
+        'text', 'השכרת המתחם הינה לתקופה המפורטת בעיקרי ההסכם, ולמטרת האירוע כפי שמופיעה בעיקרי ההסכם. הלקוח מתחייב להימנע מכל שימוש החורג ממטרת האירוע או שאינו תואם את אופיו של המתחם.'),
+      jsonb_build_object('id', 'k3', 'title', 'תמורה, תשלום ואיחור בפינוי',
+        'text', 'תמורת השכירות עבור האירוע ותנאי התשלום מפורטים בעיקרי ההסכם. לא ייחשב המתחם כמוזמן/מאושר סופית אלא לאחר קבלת אישור מלב ים על ביצוע התשלום. איחור בפינוי המתחם מעבר לזמן החסד הקבוע בעיקרי ההסכם יחייב את הלקוח בתוספת תשלום בהתאם לעיקרי ההסכם, וזאת בנוסף לכל סעד אחר העומד ללב ים.'),
+      jsonb_build_object('id', 'k4', 'title', 'מספר משתתפים',
+        'text', 'השכירות הינה עבור מספר המשתתפים כפי שמופיע בעיקרי ההסכם, ועד לתקרה הקבועה בהסכם זה. הלקוח מתחייב שלא לחרוג ממספר המשתתפים המאושר. כל חריגה ממספר המשתתפים המאושר מחייבת אישור מראש ובכתב של לב ים, ולב ים רשאית להתנות זאת בתשלום נוסף ו/או בהוספת אבטחה/פיקוח/סידורי תפעול.'),
+      jsonb_build_object('id', 'k5', 'title', 'כיבוד קהילת הדייגים והסביבה',
+        'text', 'הלקוח מצהיר כי ידוע לו שהמתחם ממוקם בסמוך ובתוך מרחב של קהילת דייגים פעילה, לרבות ציוד עבודה, סירות, רשתות ומרחבי פעילות. הלקוח מתחייב לנהוג בכבוד ובאחריות כלפי הדייגים, סביבתם ורכושם, ולהבטיח שהתנהגות אורחיו תהיה מכבדת ושקטה ככל הנדרש. אין לגעת, להזיז, לעשות שימוש, או להיכנס לשטחי עבודה/אחסון של דייגים או כל גורם מקומי, אלא אם ניתנה לכך הסכמה מפורשת מלב ים. הלקוח מתחייב כי השימוש יתבצע אך ורק בגבולות המתחם, ולא תתבצע כניסה/עלייה על סירות, רשתות, מזחים ו/או אזורי עבודה וציוד, אלא באישור מפורש מראש ובכתב של לב ים. כל התנהגות פוגענית, אלימה, מסכנת, או מפריעה באופן חריג – תיחשב הפרה יסודית, ותאפשר ללב ים להפסיק את האירוע באופן מיידי, ללא החזר כספי.'),
+      jsonb_build_object('id', 'k6', 'title', 'חניה וגישה למתחם',
+        'text', 'החניה תתבצע אך ורק בחניון הציבורי הגדול בכניסה לכפר הדייגים. חל איסור על חניה בשטחי עבודה של דייגים, חסימת צירים, חסימת דרך מעבר, או הפרעה לתנועה המקומית. הלקוח יישא באחריות לכל קנס, גרירה, נזק או מחלוקת שתיגרם עקב חניה אסורה של מוזמניו. הלקוח מתחייב לוודא שמוזמניו שומרים על נתיבי מעבר פנויים, אינם מתקרבים לאזורי עבודה, ואינם מסכנים את פעילות הדייגים והקהילה.'),
+      jsonb_build_object('id', 'k7', 'title', 'בטיחות, רחצה בים ואחריות',
+        'text', 'הלקוח מאשר כי ידוע לו שאין במתחם ו/או בסביבתו שירותי הצלה, וכי מדובר באזור טבעי העלול להיות מסוכן. הלקוח מתחייב כי במהלך האירוע לא תתאפשר רחצה בים, כניסה למים, או פעילות ימית מכל סוג על ידי מוזמניו. מבלי לגרוע מן האמור, הלקוח נושא באחריות מלאה ובלעדית לשלום אורחיו, לרבות קטינים, וידאג להשגחה מותאמת בהתאם לאופי האירוע והרכב המשתתפים. הלקוח פוטר את לב ים מכל אחריות לכל נזק גוף ו/או רכוש, לרבות פציעה, החלקה, טביעה, חתכים, כוויות, וכל אירוע בטיחותי, ככל שאינו נובע מרשלנות חמורה או מעשה מכוון של לב ים.'),
+      jsonb_build_object('id', 'k8', 'title', 'איסור אלכוהול',
+        'text', 'חל איסור מוחלט על הכנסת אלכוהול למתחם, הגשת אלכוהול, או צריכת אלכוהול במתחם ו/או בסביבתו הקרובה במהלך האירוע. הלקוח מתחייב להבהיר תנאי זה למוזמנים מראש ולפקח על יישומו בפועל. הפרת סעיף זה תיחשב הפרה יסודית המזכה את לב ים בהפסקת האירוע באופן מיידי, ללא החזר כספי.'),
+      jsonb_build_object('id', 'k9', 'title', 'איסור הכנסת ציוד מסוכן',
+        'text', 'חל איסור מוחלט על הכנסת והפעלת ציוד ו/או חומרים מסוכנים במתחם ו/או בסביבתו, לרבות (אך לא רק): נרגילות, זיקוקים, נפצים, גזיות, מנגלים, גרילים, מדורות, בלוני גז, אש פתוחה, חומרים דליקים וכל ציוד העלול לסכן אדם או רכוש. חל איסור להביא למתחם בעלי חיים ו/או להפעיל רחפנים, אלא אם ניתן לכך אישור מראש ובכתב של לב ים. הפרת סעיף זה תיחשב הפרה יסודית ותאפשר ללב ים להפסיק את האירוע באופן מיידי וללא החזר כספי.'),
+      jsonb_build_object('id', 'k10', 'title', 'רעש, מוזיקה והתנהלות באירוע',
+        'text', 'השימוש במוזיקה ו/או ציוד הגברה יתבצע בעוצמה סבירה ובהתאם לחוק, לרבות חוקי עזר עירוניים והנחיות לב ים. הלקוח מתחייב שלא להביא ו/או להפעיל במתחם, ללא אישור מראש ובכתב של לב ים, ציוד הגברה בעוצמה חריגה, רמקולים מקצועיים ו/או שירותי DJ/הפקה מקצועיים. מבלי לגרוע מהוראות הסכם זה, לב ים רשאית בכל עת, לפי שיקול דעתה ובמידת הצורך, להורות על הפסקת מוזיקה/הנמכת עוצמה/ניתוק ציוד ו/או כל פעולה סבירה אחרת לצורך שמירה על הסדר והבטיחות, והדבר לא ייחשב כהפרת התחייבויותיה. אי-ציות לדרישת לב ים בעניין רעש ייחשב הפרה יסודית.'),
+      jsonb_build_object('id', 'k11', 'title', 'ניקיון, סדר ופינוי פסולת',
+        'text', 'הלקוח מתחייב להשיב את המתחם בסיום האירוע כשהוא נקי, מסודר וללא פסולת, לרבות שיירי אוכל, בקבוקים, כלים, בדלי סיגריות וכיוצ״ב. במקרה של אי-פינוי פסולת או השארת לכלוך חריג – יחויב הלקוח בדמי ניקיון חריג בסכום הקבוע בעיקרי ההסכם, וזאת בנוסף לכל חיוב בגין נזק אם נגרם. לב ים רשאית לקזז חיובים אלה מהפיקדון (ככל שנגבה) ו/או לחייב את אמצעי התשלום של הלקוח בהתאם להסכמה שניתנה בעת ההזמנה.'),
+      jsonb_build_object('id', 'k12', 'title', 'פיקדון ונזקים',
+        'text', 'הלקוח אחראי לכל נזק שייגרם במהלך האירוע, לרבות לציוד, לתשתיות, לריהוט, לצמחייה ולכל רכוש המצוי במתחם או בסביבתו הקרובה. פיקדון (ככל שנגבה) ותנאי החזרתו מפורטים בעיקרי ההסכם. ככל שיתגלו נזקים, לב ים תהיה רשאית לקזז את עלות התיקון מהפיקדון, ואם עלות התיקון גבוהה מסכום הפיקדון – הלקוח ישלים את ההפרש בתוך 7 ימים ממסירת דרישה.'),
+      jsonb_build_object('id', 'k13', 'title', 'ספקים חיצוניים',
+        'text', 'ככל שהלקוח מבקש להכניס למתחם ספקים חיצוניים (לרבות קייטרינג, צילום, מפעילים, שירותי הגברה/תאורה וכיו״ב) – הדבר יתאפשר רק בתיאום מראש ובכתב עם לב ים. הלקוח יישא באחריות מלאה להתנהלותם של הספקים ולכל נזק שייגרם על ידם.'),
+      jsonb_build_object('id', 'k14', 'title', 'שיפוי בגין נזק לצדדים שלישיים',
+        'text', 'הלקוח מתחייב לשפות ולפצות את לב ים, מיד עם דרישתה הראשונה, בגין כל נזק, הפסד, הוצאה, דרישה או תביעה של צד שלישי (לרבות אורחים, ספקים, דייגים או כל גורם אחר), אשר נובעים ממעשה או מחדל של הלקוח ו/או מי מאורחיו ו/או מי מטעמו במהלך האירוע. הלקוח מצהיר ומתחייב כי הוא אחראי באופן מלא לכל פעולה ו/או מחדל של אורחיו ו/או ספקיו ו/או מי מטעמו, והם ייחשבו לעניין הסכם זה כאילו נעשו על ידו. אין באמור כדי לגרוע מכל זכות אחרת העומדת ללב ים לפי הסכם זה ו/או לפי דין.'),
+      jsonb_build_object('id', 'k15', 'title', 'צילום ותיעוד האירוע',
+        'text', 'הלקוח מאשר כי לב ים ו/או מי מטעמה רשאית לצלם ולתעד במהלך האירוע (צילום סטילס ו/או וידאו), לרבות את המתחם, האווירה, והמשתתפים, והכול בהתאם לדין. הלקוח נותן ללב ים אישור בלתי חוזר לעשות שימוש בצילומים לצרכי פרסום, שיווק וקידום עסקי של לב ים, לרבות באתר אינטרנט, רשתות חברתיות, חומרי פרסום והצגת תיק עבודות, ללא תמורה ללקוח. ככל שהלקוח מבקש שלא ייעשה שימוש בצילומים הכוללים צילום תקריב של אורחים מזוהים, עליו להודיע ללב ים בכתב מראש, ולב ים תפעל במידת האפשר לכבד בקשה זו.'),
+      jsonb_build_object('id', 'k16', 'title', 'ביטול ודחייה',
+        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה. במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
+      jsonb_build_object('id', 'k17', 'title', 'הפסקת האירוע',
+        'text', 'לב ים רשאית להפסיק את האירוע באופן מיידי במקרה של הפרה יסודית, לרבות (אך לא רק): אלכוהול, אלימות/ריב, פגיעה בדייגים/ברכוש, חריגה משמעותית ממספר המשתתפים, רעש חריג, אי-ציות להנחיות בטיחות. לב ים רשאית להתנות את המשך קיום האירוע בכך שהאירוע מתנהל באופן סביר, שקט ובטוח, ובהתאם להנחיותיה בזמן אמת. במקרה של הפסקת האירוע, הלקוח לא יהיה זכאי להחזר כספי, ולב ים תהיה רשאית לדרוש פינוי מיידי של המתחם.'),
+      jsonb_build_object('id', 'k18', 'title', 'שונות',
+        'text', 'הסכם זה מהווה את מלוא ההסכמות בין הצדדים, וכל שינוי בו ייעשה בכתב בלבד. אי-אכיפת זכות כלשהי לא תיחשב כוויתור עליה. לב ים אינה אחראית לאובדן, גניבה או נזק לרכוש אישי של הלקוח ו/או אורחיו ו/או ספקיו במהלך האירוע ובסביבת המתחם. סמכות השיפוט הבלעדית לכל מחלוקת תהא לבית המשפט המוסמך במחוז חיפה.')
+    ),
+    'facts', jsonb_build_array(
+      jsonb_build_object('key', 'guestsCap', 'label', 'תקרת משתתפים', 'value', '30', 'note', 'אלא אם אושר אחרת מראש ובכתב'),
+      jsonb_build_object('key', 'deposit', 'label', 'פיקדון (אם נגבה)', 'value', '', 'note', 'אופציונלי'),
+      jsonb_build_object('key', 'depositReturn', 'label', 'מועד החזר פיקדון', 'value', '7 ימים', 'note', 'בכפוף לבדיקה שאין נזק'),
+      jsonb_build_object('key', 'cleaningFee', 'label', 'דמי ניקיון חריג', 'value', '', 'note', ''),
+      jsonb_build_object('key', 'gracePeriod', 'label', 'זמן חסד לפינוי', 'value', '30 דקות', 'note', ''),
+      jsonb_build_object('key', 'lateFee', 'label', 'דמי איחור בפינוי', 'value', '', 'note', 'לכל חצי שעה או חלק ממנה')
+    ))
+where id and contract_template = '{}'::jsonb;
+
+-- ---------------------------------------------------------------------
+--  3) What a contract takes from its quote
+-- ---------------------------------------------------------------------
+-- The lines of "עיקרי ההסכם" the quote fills, in the contract's language
+-- (Hebrew). A detail the quote does not hold gets no line.
+create or replace function quotes.contract_quote_facts(q quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object('key', key, 'label', label, 'value', btrim(value), 'note', '', 'src', 'quote')
+                            order by ord) filter (where coalesce(btrim(value), '') <> ''), '[]'::jsonb)
+  from (select coalesce(q.final_price, q.subtotal) as amount) a,
+  lateral (values
+      (1, 'customer',  'שם הלקוח',       q.customer_name),
+      (2, 'phone',     'טלפון',           q.phone),
+      (3, 'email',     'דוא״ל',           q.email),
+      (4, 'eventDate', 'תאריך האירוע',    to_char(q.event_date, 'DD/MM/YYYY')),
+      (5, 'hours',     'שעות האירוע',     q.hours),
+      (6, 'eventType', 'סוג האירוע',      q.event_type),
+      (7, 'guests',    'מספר משתתפים',    q.guests),
+      (8, 'price',     'התמורה',
+          case when a.amount > 0 then
+            to_char(a.amount, case when a.amount = trunc(a.amount) then 'FM999,999,999,990' else 'FM999,999,999,990.00' end)
+            || ' ₪ ' || case when quotes.truthy(q.content -> 'tweaks' -> 'showVat', true)
+                             then '(כולל מע״מ)' else '(לא כולל מע״מ)' end
+          end),
+      (9, 'paymentTerms', 'תנאי תשלום',
+          case when a.amount > 0 then
+            case when q.deposit_pct > 0 then 'מקדמה ' || trim_scale(q.deposit_pct)::text || '% בהזמנה, היתרה ביום האירוע'
+                 when q.deposit_pct = 0 then 'התשלום המלא ביום האירוע'
+                 else 'מקדמה בהזמנה, היתרה ביום האירוע' end
+          end)
+  ) as v(ord, key, label, value)
+$$;
+
+-- The quote as it stood: what its printed sheet is drawn from.
+create or replace function quotes.contract_appendix(q quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog
+as $$
+  select jsonb_build_object(
+    'quote_number', q.quote_number, 'issue_date', q.issue_date,
+    'customer_name', q.customer_name, 'contact_person', q.contact_person,
+    'phone', q.phone, 'email', q.email,
+    'event_type', q.event_type, 'event_date', q.event_date, 'hours', q.hours, 'guests', q.guests,
+    'content', q.content,
+    'subtotal', q.subtotal, 'discount_pct', q.discount_pct, 'final_price', q.final_price,
+    'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct)
+$$;
+
+-- ---------------------------------------------------------------------
+--  4) Generating, and the owner's edit of one contract. Both are definer
+--     functions that check the caller's permission themselves and take
+--     nothing on trust but the ids: the text comes from the settings row
+--     and the quote row.
+-- ---------------------------------------------------------------------
+-- p_mode:
+--   'create'  — a contract for a quote that has none; a quote that has one is
+--               refused (a screen that had not seen it must not overwrite it).
+--   'rebuild' — the template's text again, in place of this contract's.
+--   'refresh' — keep its clauses and the lines the template set (the owner may
+--               have edited them); refresh only what the quote fills — its
+--               lines and the appendix.
+-- A contract that was already sent returns to draft either way: what was sent
+-- is no longer what it says. Building reads the whole quote, so it needs
+-- quotes.view as well: the appendix is the quote's details and prices.
+drop function if exists quotes.generate_contract(uuid, boolean);
+create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q     quotes.quotes;
+  c     quotes.contracts;
+  t     jsonb;
+  made  jsonb;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  if p_mode is null or p_mode not in ('create', 'rebuild', 'refresh') then
+    raise exception 'אופן בנייה לא מוכר / طريقة إنشاء غير معروفة: %', p_mode;
+  end if;
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  select * into c from quotes.contracts where quote_id = p_quote for update;
+  if c.status = 'signed' then
+    raise exception 'הסכם זה כבר נחתם — לא ניתן לשנות אותו. / هذه الاتفاقية موقّعة ولا يمكن تغييرها.';
+  end if;
+  if p_mode = 'create' and c.id is not null then
+    raise exception 'להצעה הזו כבר יש הסכם — פתחו אותו / لهذا العرض اتفاقية — افتحوها';
+  end if;
+  if p_mode <> 'create' and c.id is null then
+    raise exception 'להצעה הזו אין הסכם עדיין / لا توجد لهذا العرض اتفاقية بعد';
+  end if;
+
+  if p_mode = 'refresh' then
+    if c.content ->> 'v' is distinct from '2' then
+      raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
+    end if;
+    made := c.content || jsonb_build_object(
+      'customer', q.customer_name,
+      'facts', quotes.contract_quote_facts(q) || coalesce(
+        (select jsonb_agg(f order by ord) from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)
+         where f ->> 'src' = 'template'), '[]'::jsonb),
+      'appendix', quotes.contract_appendix(q));
+  else
+    select s.contract_template into t from quotes.settings s where s.id;
+    if t is null or t = '{}'::jsonb then
+      raise exception 'תבנית ההסכם ריקה — מלאו אותה בהגדרות / قالب الاتفاقية فارغ — املؤوه في الإعدادات';
+    end if;
+    made := jsonb_build_object(
+      'v', 2,
+      'company', t -> 'company', 'customer', q.customer_name,
+      'signer', t -> 'signer', 'declaration', t -> 'declaration',
+      'clauses', t -> 'clauses',
+      'facts', quotes.contract_quote_facts(q) || coalesce(
+        (select jsonb_agg(f || '{"src": "template"}'::jsonb order by ord)
+         from jsonb_array_elements(t -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb),
+      'appendix', quotes.contract_appendix(q));
+  end if;
+
+  if c.id is null then
+    insert into quotes.contracts (quote_id, content) values (p_quote, made) returning * into c;
+  else
+    update quotes.contracts
+    set content = made, status = 'draft', sent_date = null, generated_date = current_date
+    where id = c.id
+    returning * into c;
+  end if;
+  return c;
+end
+$$;
+
+-- p_facts: [{ "key", "value", "note" }] for lines the template set; a key the
+-- contract does not hold, or one the quote fills, is refused. It returns the
+-- whole contract, appendix included, so it needs quotes.view as well.
+create or replace function quotes.save_contract_text(p_contract uuid, p_clauses jsonb, p_facts jsonb)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c     quotes.contracts;
+  edits jsonb;
+  facts jsonb;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  select * into c from quotes.contracts where id = p_contract for update;
+  if not found then
+    raise exception 'ההסכם לא נמצא / لم يُعثر على الاتفاقية';
+  end if;
+  if c.status = 'signed' then
+    raise exception 'הסכם זה כבר נחתם — לא ניתן לשנות אותו. / هذه الاتفاقية موقّعة ولا يمكن تغييرها.';
+  end if;
+  if c.content ->> 'v' is distinct from '2' then
+    raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
+  end if;
+  perform quotes.assert_clauses(p_clauses);
+  if jsonb_typeof(p_facts) is distinct from 'array' or jsonb_array_length(p_facts) > 30 then
+    raise exception 'בעיקרי ההסכם עד 30 שורות / في أهم بنود الاتفاقية حتى 30 سطرًا';
+  end if;
+
+  if exists (select 1 from jsonb_array_elements(p_facts) p
+             where jsonb_typeof(p) is distinct from 'object' or (p - 'key' - 'value' - 'note') <> '{}'::jsonb
+                or jsonb_typeof(p -> 'key') is distinct from 'string' or not quotes.fact_text_ok(p)
+                or not exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                               where f ->> 'key' = p ->> 'key' and f ->> 'src' = 'template')) then
+    raise exception 'אפשר לשנות רק ערך והערה (עד 300 תווים) של שורה שהתבנית קבעה / يمكن تغيير القيمة والملاحظة فقط (حتى 300 حرف) لسطر حدّده القالب';
+  end if;
+  -- one edit per key (a key sent twice: the last one)
+  edits := coalesce((select jsonb_object_agg(p ->> 'key', p) from jsonb_array_elements(p_facts) p), '{}'::jsonb);
+  facts := coalesce((select jsonb_agg(case when f ->> 'src' = 'template' and edits ? (f ->> 'key')
+                                           then f || jsonb_build_object('value', edits -> (f ->> 'key') -> 'value',
+                                                                        'note', edits -> (f ->> 'key') -> 'note')
+                                           else f end order by ord)
+                     from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb);
+
+  update quotes.contracts
+  set content = content || jsonb_build_object('clauses', p_clauses, 'facts', facts),
+      status = 'draft', sent_date = null
+  where id = c.id
+  returning * into c;
+  return c;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  5) Grants — born revoked (revoke-before-grant, 30_quotes.sql). The two
+--     doors are for a signed-in user and check 'quotes.contracts' inside;
+--     everything else is called by them or by the trigger alone.
+-- ---------------------------------------------------------------------
+revoke all on function quotes.is_text(jsonb, integer, integer) from public, anon, authenticated;
+revoke all on function quotes.contract_quote_keys() from public, anon, authenticated;
+revoke all on function quotes.fact_text_ok(jsonb) from public, anon, authenticated;
+revoke all on function quotes.assert_clauses(jsonb) from public, anon, authenticated;
+revoke all on function quotes.assert_template_facts(jsonb) from public, anon, authenticated;
+revoke all on function quotes.assert_contract_template(jsonb) from public, anon, authenticated;
+revoke all on function quotes.check_contract_template() from public, anon, authenticated;
+revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
+
+revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;
+grant execute on function quotes.generate_contract(uuid, text) to authenticated;
+revoke all on function quotes.save_contract_text(uuid, jsonb, jsonb) from public, anon, authenticated;
+grant execute on function quotes.save_contract_text(uuid, jsonb, jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------
+--  6) Reading a contract needs quotes.view (ARCHITECTURE §2: contract content
+--     is read at quotes.view). 30_quotes.sql gave quotes.contracts one FOR ALL
+--     policy, and a FOR ALL policy grants SELECT too: a role with contracts
+--     but not view read every contract, and from this file on a contract
+--     holds its quote whole — the appendix. The write policy is split into
+--     insert / update / delete, so reading is the select policy's alone.
+--     (Re-running 30_quotes.sql would bring the FOR ALL policy back; run this
+--     file after it, as the file order does.)
+-- ---------------------------------------------------------------------
+drop policy if exists "quotes_contracts_write"  on quotes.contracts;
+drop policy if exists "quotes_contracts_insert" on quotes.contracts;
+drop policy if exists "quotes_contracts_update" on quotes.contracts;
+drop policy if exists "quotes_contracts_delete" on quotes.contracts;
+create policy "quotes_contracts_insert" on quotes.contracts for insert to authenticated
+  with check ((select core.has_permission('quotes.contracts')));
+create policy "quotes_contracts_update" on quotes.contracts for update to authenticated
+  using ((select core.has_permission('quotes.contracts')))
+  with check ((select core.has_permission('quotes.contracts')));
+create policy "quotes_contracts_delete" on quotes.contracts for delete to authenticated
+  using ((select core.has_permission('quotes.contracts')));
+
+-- =====================================================================
+-- schema/65_quotes_share.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: published versions and the private link
+--  (the shared quote, stage 3). Run AFTER 64_quotes_contract_template.sql.
+--  Idempotent; safe to re-run. One management-API call per tier.
+--  Plan: docs/plans/quotes-shared-document.md · ADR 0083.
+--
+--    * quotes.quote_versions — what the customer sees: a copy of the quote,
+--      made by the database when the owner publishes, never changed after.
+--      The working copy (quotes.quotes) is never shown through the link.
+--      A version holds no phone and no e-mail: the customer never sees them.
+--    * quotes.share_links — one private link per quote: a random token, on
+--      or off, replaced on request. The link holder is the customer; there
+--      is no account (ADR 0083).
+--    * quotes.link_rate — per-minute counters that cap how often the link
+--      can be asked for: per caller and per address asked for. Guessing an
+--      address is not what they stop — 122 random bits do that — but one
+--      caller asking too often, and one link asked too often.
+--    * quotes.quotes.valid_until — the quote's "valid until" date, set at the
+--      first publish (settings.validity_days, 14 by default) and moved by
+--      quotes.extend_validity, also after it passed.
+--    * quotes.settings.sharing_enabled — the switch for every link at once.
+--      Off by default, and off in production until the community-tiers
+--      decision is written (ADR 0095): a link then answers like an unknown one.
+--
+--  Who may do what:
+--    * publishing, the link and the validity: quotes.manage, through the
+--      three functions below — they also need quotes.view, because each one
+--      returns or copies the whole quote;
+--    * reading versions: quotes.view; reading a link (its token is the key to
+--      the customer's page): quotes.manage and quotes.view;
+--    * quotes.link_view / quotes.link_seen: service_role only — the quote-link
+--      Edge Function is the one way in from outside, and it passes the token
+--      and a keyed hash of the caller (never the address) and nothing else.
+--  Neither table is writable by any client role: rows are written by the
+--  functions alone, and a version is never updated.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Columns
+-- ---------------------------------------------------------------------
+alter table quotes.settings add column if not exists sharing_enabled boolean not null default false;
+alter table quotes.settings add column if not exists validity_days integer not null default 14;
+do $$
+begin
+  alter table quotes.settings add constraint quotes_settings_validity_days_range
+    check (validity_days between 1 and 365);
+exception when duplicate_object then null;
+end $$;
+
+alter table quotes.quotes add column if not exists valid_until date;
+-- a day the customer's page can read (yyyy-mm-dd): the functions set at most a year ahead,
+-- and this holds a direct write to the same bound of sense
+do $$
+begin
+  alter table quotes.quotes add constraint quotes_quotes_valid_until_range
+    check (valid_until between date '2020-01-01' and date '2999-12-31');
+exception when duplicate_object then null;
+end $$;
+
+-- ---------------------------------------------------------------------
+--  2) Tables
+-- ---------------------------------------------------------------------
+create table if not exists quotes.quote_versions (
+  id           uuid primary key default gen_random_uuid(),
+  quote_id     uuid not null references quotes.quotes(id) on delete cascade,
+  version      integer not null check (version >= 1),
+  doc          jsonb not null,
+  change_note  text not null default '' check (char_length(change_note) <= 300),
+  published_at timestamptz not null default now(),
+  published_by uuid references auth.users(id) default auth.uid(),
+  unique (quote_id, version)
+);
+
+create table if not exists quotes.share_links (
+  quote_id     uuid primary key references quotes.quotes(id) on delete cascade,
+  token        text not null unique check (token ~ '^[A-Za-z0-9_-]{22}$'),
+  enabled      boolean not null default true,
+  created_at   timestamptz not null default now(),
+  created_by   uuid references auth.users(id) default auth.uid(),
+  replaced_at  timestamptz,
+  -- the last version the customer's page reported as shown, and when
+  seen_version integer,
+  seen_at      timestamptz,
+  updated_at   timestamptz not null default now()
+);
+
+create table if not exists quotes.link_rate (
+  bucket       text not null,
+  window_start timestamptz not null,
+  hits         integer not null,
+  primary key (bucket, window_start)
+);
+create index if not exists quotes_link_rate_window_idx on quotes.link_rate (window_start);
+
+drop trigger if exists quotes_share_links_touch on quotes.share_links;
+create trigger quotes_share_links_touch
+  before update on quotes.share_links
+  for each row execute function quotes.touch();
+
+-- A published version never changes — whoever writes, the owner of the
+-- table included. Deleting the quote takes its versions with it.
+create or replace function quotes.version_immutable()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'גרסה שפורסמה אינה משתנה / النسخة المنشورة لا تتغير';
+end
+$$;
+drop trigger if exists quotes_versions_immutable on quotes.quote_versions;
+create trigger quotes_versions_immutable
+  before update on quotes.quote_versions
+  for each row execute function quotes.version_immutable();
+
+-- ---------------------------------------------------------------------
+--  3) Helpers (no client calls them)
+-- ---------------------------------------------------------------------
+-- The date in Israel: a quote is valid "until" a local day.
+create or replace function quotes.local_today()
+returns date language sql stable
+set search_path = pg_catalog
+as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+
+-- A random UUID (122 random bits from the strong random source) as
+-- 22 URL-safe characters. The token is the whole key to the customer's page.
+create or replace function quotes.new_link_token()
+returns text language sql volatile
+set search_path = pg_catalog
+as $$
+  select rtrim(translate(encode(uuid_send(gen_random_uuid()), 'base64'), '+/', '-_'), '=')
+$$;
+
+-- A jsonb value as text when it is a string, '' for anything else.
+create or replace function quotes.jstr(v jsonb)
+returns text language sql immutable
+set search_path = pg_catalog
+as $$
+  select case when jsonb_typeof(v) = 'string' then v #>> '{}' else '' end
+$$;
+
+-- Why a quote is closed to sharing — 'closed' (archived, declined, paid),
+-- 'signed' (its contract is signed) — or null while it is open. One rule for
+-- publishing and for extending; each caller words its own refusal.
+create or replace function quotes.share_closed(q quotes.quotes)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case
+    when q.archived or q.status in ('declined', 'paid') then 'closed'
+    when exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed') then 'signed'
+  end
+$$;
+
+-- What the customer sees of a quote: the copy a version keeps. The event
+-- details, the lines, the texts, and the totals as the database computes them
+-- (62_quotes_catalog.sql) — never the phone, the e-mail, the notes or the
+-- lead source. Numbers are written as numbers (the vertical rule reads them
+-- strictly, so a stored "12" is 12 here).
+create or replace function quotes.version_doc(q quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select jsonb_build_object(
+    'number',   q.quote_number,
+    'issued',   q.issue_date,
+    'customer', q.customer_name,
+    'contact',  q.contact_person,
+    'type',     q.event_type,
+    'date',     q.event_date,
+    'hours',    q.hours,
+    'guests',   q.guests,
+    'lines',    coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id',       e ->> 'id',
+               'vertical', e ->> 'vertical',
+               'name',     quotes.jstr(e -> 'name'),
+               'desc',     quotes.jstr(e -> 'desc'),
+               'qty',      quotes.strict_amount(e -> 'qty', 2),
+               'price',    quotes.strict_amount(e -> 'price', 2))
+             order by ord)
+      from jsonb_array_elements(q.content -> 'items') with ordinality as x(e, ord)), '[]'::jsonb),
+    'terms',    quotes.jstr(q.content -> 'terms'),
+    'cancel',   quotes.jstr(q.content -> 'cancellation'),
+    'showVat',  quotes.truthy(q.content -> 'tweaks' -> 'showVat', true),
+    'totals',   quotes.compute_totals(q.content))
+$$;
+
+-- What in a built version the customer's page could not read (link/read.ts
+-- holds the same limits, counted in characters on both sides), or null. A
+-- quote the editor wrote always passes; this stops one written another way —
+-- another tab, the API — from being published as a page that cannot open.
+create or replace function quotes.version_doc_problem(d jsonb)
+returns text language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select case
+    when exists (select 1 from (values ('customer', 300), ('contact', 300), ('type', 300), ('hours', 100),
+                                       ('guests', 100), ('terms', 4000), ('cancel', 4000), ('number', 40)) t(k, n)
+                 where jsonb_typeof(d -> t.k) is distinct from 'string' or char_length(d ->> t.k) > t.n)
+      or coalesce(d ->> 'number', '') = ''
+      then 'הצעה עם פרט ארוך מדי אי אפשר לפרסם — קצרו אותו / لا يمكن نشر عرض فيه تفصيل طويل جدًا — اختصروه'
+    -- a date the page reads as yyyy-mm-dd: a year past 9999 or before the era is not one
+    when exists (select 1 from unnest(array['date', 'issued']) k
+                 where jsonb_typeof(d -> k) is distinct from 'null'
+                   and coalesce(d ->> k, '') !~ '^\d{4}-\d{2}-\d{2}$')
+      then 'תאריך האירוע או ההצעה אינו תאריך תקין — תקנו אותו / تاريخ الفعالية أو العرض غير صالح — صحّحوه'
+    when exists (select 1 from jsonb_array_elements(d -> 'lines') e
+                 where coalesce(e ->> 'id', '') = '' or char_length(e ->> 'id') > 100
+                    or coalesce(e ->> 'vertical', '') not in ('venue', 'food', 'content')
+                    or char_length(e ->> 'name') > 200 or char_length(e ->> 'desc') > 1000
+                    or case jsonb_typeof(e -> 'qty') when 'number' then (e ->> 'qty')::numeric < 0 else true end
+                    or case jsonb_typeof(e -> 'price') when 'number' then (e ->> 'price')::numeric < 0 else true end)
+      or (select count(*) <> count(distinct e ->> 'id') from jsonb_array_elements(d -> 'lines') e)
+      then 'בהצעה יש שורה שאי אפשר לפרסם (כמות או מחיר שליליים, שם ארוך מדי או שורה כפולה) / في العرض بند لا يمكن نشره (كمية أو سعر سالب، اسم طويل جدًا أو بند مكرر)'
+    when exists (select 1 from unnest(array['subtotal', 'discount', 'net', 'vat', 'total', 'deposit', 'balance',
+                                            'vatRate', 'discountPct', 'depositPct']) k
+                 where case jsonb_typeof(d -> 'totals' -> k) when 'number' then (d -> 'totals' ->> k)::numeric < 0 else true end)
+      then 'הסכומים בהצעה אינם תקינים (למשל הנחה מעל 100%) — תקנו לפני הפרסום / مبالغ العرض غير سليمة (مثلًا خصم فوق 100%) — صحّحوها قبل النشر'
+  end
+$$;
+
+-- One more hit on a counter of this minute; true while the counter is within
+-- its cap. A refused call still counts, so a flood stays refused.
+create or replace function quotes.link_take(p_bucket text, p_cap integer)
+returns boolean language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  n integer;
+begin
+  insert into quotes.link_rate as r (bucket, window_start, hits)
+  values (p_bucket, date_trunc('minute', now()), 1)
+  on conflict (bucket, window_start) do update set hits = r.hits + 1
+  returning r.hits into n;
+  return n <= p_cap;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  4) The owner's three doors. Definer functions that check the caller's
+--     permissions themselves; they take nothing from the client but ids,
+--     a date and a note.
+-- ---------------------------------------------------------------------
+-- Publishing: the database copies the quote as it is stored now into the
+-- next version. p_expect is the version the owner's screen last saw (0 when
+-- none): a screen that missed a newer one is refused, not overwritten.
+-- The first publish sets the validity; publishing sends the quote.
+create or replace function quotes.publish_version(p_quote uuid, p_expect integer, p_note text default '')
+returns quotes.quote_versions language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q     quotes.quotes;
+  v     quotes.quote_versions;
+  last  integer;
+  days  integer;
+  doc   jsonb;
+  problem text;
+  note  text := btrim(coalesce(p_note, ''));
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  if q.content ->> 'layout' is distinct from 'verticals' then
+    raise exception 'רק הצעה שנבנתה לפי תחומים אפשר לשתף / يمكن مشاركة عرض مبني حسب المجالات فقط';
+  end if;
+  if jsonb_typeof(q.content -> 'items') is distinct from 'array' or jsonb_array_length(q.content -> 'items') = 0 then
+    raise exception 'אין שורות בהצעה — אין מה לפרסם / لا توجد بنود في العرض — لا شيء للنشر';
+  end if;
+  case quotes.share_closed(q)
+    when 'closed' then
+      raise exception 'הצעה שנדחתה, שולמה או הועברה לארכיון אינה מתפרסמת / لا يُنشر عرض مرفوض أو مدفوع أو مؤرشف';
+    when 'signed' then
+      raise exception 'ההסכם נחתם — שינוי הוא הצעה חדשה / الاتفاقية موقّعة — التغيير عرض جديد';
+    else null;
+  end case;
+  if q.valid_until < quotes.local_today() then
+    raise exception 'תוקף ההצעה עבר — האריכו אותו לפני הפרסום / انتهت صلاحية العرض — مدّدوها قبل النشر';
+  end if;
+  if char_length(note) > 300 then
+    raise exception 'הערת הגרסה ארוכה מ-300 תווים / ملاحظة النسخة أطول من 300 حرف';
+  end if;
+  select coalesce(max(version), 0) into last from quotes.quote_versions where quote_id = p_quote;
+  if p_expect is distinct from last then
+    raise exception 'גרסה חדשה יותר כבר פורסמה — טענו את ההצעה מחדש / نُشرت نسخة أحدث — أعيدوا تحميل العرض';
+  end if;
+
+  doc := quotes.version_doc(q);
+  problem := quotes.version_doc_problem(doc);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+
+  insert into quotes.quote_versions (quote_id, version, doc, change_note)
+  values (p_quote, last + 1, doc, note)
+  returning * into v;
+
+  select s.validity_days into days from quotes.settings s where s.id;
+  update quotes.quotes
+  set valid_until = coalesce(valid_until, quotes.local_today() + coalesce(days, 14)),
+      status = 'sent'
+  where id = p_quote;
+  return v;
+end
+$$;
+
+-- The link: 'create' (one per quote; a quote that has one gets it back, so a
+-- second tap never replaces what was sent), 'enable', 'disable', 'replace'
+-- (a new token: the old address stops working at once).
+create or replace function quotes.set_share_link(p_quote uuid, p_action text)
+returns quotes.share_links language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  l quotes.share_links;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_action is null or p_action not in ('create', 'enable', 'disable', 'replace') then
+    raise exception 'פעולה לא מוכרת על הקישור / إجراء غير معروف على الرابط: %', p_action;
+  end if;
+  perform 1 from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  select * into l from quotes.share_links where quote_id = p_quote;
+
+  if p_action = 'create' then
+    if l.quote_id is not null then
+      return l;
+    end if;
+    if not exists (select 1 from quotes.quote_versions where quote_id = p_quote) then
+      raise exception 'פרסמו גרסה לפני שיוצרים קישור / انشروا نسخة قبل إنشاء الرابط';
+    end if;
+    insert into quotes.share_links (quote_id, token) values (p_quote, quotes.new_link_token())
+    returning * into l;
+    return l;
+  end if;
+
+  if l.quote_id is null then
+    raise exception 'להצעה הזו אין קישור עדיין / لا يوجد لهذا العرض رابط بعد';
+  end if;
+  if p_action = 'replace' then
+    update quotes.share_links
+    set token = quotes.new_link_token(), enabled = true, replaced_at = now(), seen_version = null, seen_at = null
+    where quote_id = p_quote returning * into l;
+  else
+    update quotes.share_links set enabled = (p_action = 'enable')
+    where quote_id = p_quote returning * into l;
+  end if;
+  return l;
+end
+$$;
+
+-- The validity: any day from today to a year ahead, also after the date
+-- passed. An expired quote opens again: sent when it was published, else a draft.
+create or replace function quotes.extend_validity(p_quote uuid, p_until date)
+returns quotes.quotes language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q quotes.quotes;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_until is null or p_until < quotes.local_today() or p_until > quotes.local_today() + 365 then
+    raise exception 'תאריך התוקף צריך להיות בין היום לשנה מהיום / يجب أن يكون تاريخ الصلاحية بين اليوم وسنة من اليوم';
+  end if;
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  case quotes.share_closed(q)
+    when 'closed' then
+      raise exception 'להצעה שנדחתה, שולמה או הועברה לארכיון אין תוקף להאריך / لا صلاحية لتمديدها لعرض مرفوض أو مدفوع أو مؤرشف';
+    when 'signed' then
+      raise exception 'ההסכם נחתם — אין תוקף להאריך / الاتفاقية موقّعة — لا صلاحية لتمديدها';
+    else null;
+  end case;
+  update quotes.quotes
+  set valid_until = p_until,
+      status = case when status <> 'expired' then status
+                    when exists (select 1 from quotes.quote_versions v where v.quote_id = p_quote) then 'sent'
+                    else 'draft' end
+  where id = p_quote
+  returning * into q;
+  return q;
+end
+$$;
+
+-- The lazy sweep (30_quotes.sql), now aware of validity: a published quote
+-- expires the day after its valid-until date; a quote never published keeps
+-- the old rule (seven days after it was sent). Re-running 30_quotes.sql alone
+-- brings the old rule back; run this file after it, as the file order does.
+create or replace function quotes.auto_expire()
+returns integer language plpgsql security definer
+set search_path = quotes, core, public
+as $$
+declare
+  expired_count integer;
+begin
+  if not core.has_permission('quotes.view') then
+    raise exception 'permission denied';
+  end if;
+  update quotes.quotes q
+  set status = 'expired'
+  where q.status = 'sent'
+    and case when q.valid_until is not null then q.valid_until < quotes.local_today()
+             else coalesce(q.sent_date, q.issue_date) <= current_date - 7 end;
+  get diagnostics expired_count = row_count;
+  return expired_count;
+end; $$;
+
+-- ---------------------------------------------------------------------
+--  5) The customer's way in: called by the quote-link Edge Function alone.
+--     The answer is the latest published version, or an error code:
+--       not_found     — no such link; or the link, or sharing as a whole, is
+--                       off; or the quote was declined or archived, has no
+--                       version, or its event was more than 30 days ago.
+--                       All of them answer alike, so nothing can be learnt
+--                       from which one it was.
+--       rate_limited  — too many asks this minute, from this caller or for
+--                       this address.
+--       stale         — 'seen' named a version that is no longer the latest.
+--     An expired quote still opens, read-only: state 'expired'.
+--     p_seen null = view; a number = the customer's page shows that version.
+-- ---------------------------------------------------------------------
+create or replace function quotes.link_open(p_token text, p_ip text, p_seen integer)
+returns jsonb language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  l     quotes.share_links;
+  q     record;
+  v     record;
+  today date := quotes.local_today();
+  nf    constant jsonb := '{"error":"not_found"}';
+  rl    constant jsonb := '{"error":"rate_limited"}';
+begin
+  if p_token is null or p_token !~ '^[A-Za-z0-9_-]{22}$' then
+    return nf;
+  end if;
+  if not coalesce((select s.sharing_enabled from quotes.settings s where s.id), false) then
+    return nf;
+  end if;
+  -- old counters go a few at a time, skipping any row another ask holds, so a
+  -- cleanup never makes a customer's ask wait
+  delete from quotes.link_rate where ctid in (
+    select ctid from quotes.link_rate where window_start < now() - interval '10 minutes'
+    limit 500 for update skip locked);
+  -- The caller first (the function sends a keyed hash, kept ten minutes; none
+  -- when it could not read the address — then only the address asked for is
+  -- counted, rather than every such caller sharing one count), then the
+  -- address asked for, counted only once the caller was let through and for
+  -- every well-formed address, known or not — so a link switched off or closed
+  -- is refused exactly as an unknown one is. Two statements, not one OR: the
+  -- order is the point. Nothing counts for everyone: a flood of guesses would
+  -- then shut real links, and could not find one anyway.
+  if p_ip is not null then
+    if not quotes.link_take('ip:' || encode(sha256(convert_to(p_ip, 'UTF8')), 'hex'), 30) then
+      return rl;
+    end if;
+  end if;
+  if not quotes.link_take('tok:' || encode(sha256(convert_to(p_token, 'UTF8')), 'hex'), 60) then
+    return rl;
+  end if;
+
+  select * into l from quotes.share_links where token = p_token;
+  if not found or not l.enabled then
+    return nf;
+  end if;
+  -- the working copy's content is never read here: what the customer sees is a version
+  select id, archived, status, event_date, valid_until into q from quotes.quotes where id = l.quote_id;
+  if q.archived or q.status = 'declined' or q.event_date + 30 < today then
+    return nf;
+  end if;
+  if p_seen is null then
+    select version, published_at, change_note, doc into v
+    from quotes.quote_versions where quote_id = q.id order by version desc limit 1;
+  else
+    select version into v from quotes.quote_versions where quote_id = q.id order by version desc limit 1;
+  end if;
+  if not found then
+    return nf;
+  end if;
+
+  if p_seen is not null then
+    if p_seen <> v.version then
+      return '{"error":"stale"}';
+    end if;
+    update quotes.share_links set seen_version = v.version, seen_at = now() where quote_id = q.id;
+    return jsonb_build_object('ok', true);
+  end if;
+
+  return jsonb_build_object(
+    -- as the sweep (auto_expire): only a quote still waiting for an answer runs out; an
+    -- approved, signed or paid one stays open past its validity
+    'state',      case when q.status = 'expired' or (q.status = 'sent' and q.valid_until < today)
+                       then 'expired' else 'open' end,
+    'version',    v.version,
+    'published',  (v.published_at at time zone 'Asia/Jerusalem')::date,
+    'validUntil', q.valid_until,
+    'note',       v.change_note,
+    'doc',        v.doc);
+end
+$$;
+
+create or replace function quotes.link_view(p_token text, p_ip text)
+returns jsonb language sql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.link_open(p_token, p_ip, null)
+$$;
+
+create or replace function quotes.link_seen(p_token text, p_ip text, p_version integer)
+returns jsonb language sql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+  select case when p_version is null then '{"error":"not_found"}'::jsonb
+              else quotes.link_open(p_token, p_ip, p_version) end
+$$;
+
+-- ---------------------------------------------------------------------
+--  6) Row-Level Security and grants. No client policy writes either table;
+--     link_rate has no policy at all.
+-- ---------------------------------------------------------------------
+alter table quotes.quote_versions enable row level security;
+alter table quotes.share_links    enable row level security;
+alter table quotes.link_rate      enable row level security;
+
+drop policy if exists "quotes_versions_select" on quotes.quote_versions;
+create policy "quotes_versions_select" on quotes.quote_versions for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+drop policy if exists "quotes_links_select" on quotes.share_links;
+create policy "quotes_links_select" on quotes.share_links for select to authenticated
+  using ((select core.has_permission('quotes.manage')) and (select core.has_permission('quotes.view')));
+
+revoke all on quotes.quote_versions from public, anon, authenticated;
+revoke all on quotes.share_links    from public, anon, authenticated;
+revoke all on quotes.link_rate      from public, anon, authenticated;
+grant select on quotes.quote_versions to authenticated;
+grant select on quotes.share_links    to authenticated;
+
+revoke all on function quotes.version_immutable() from public, anon, authenticated;
+revoke all on function quotes.local_today() from public, anon, authenticated;
+revoke all on function quotes.new_link_token() from public, anon, authenticated;
+revoke all on function quotes.version_doc(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.jstr(jsonb) from public, anon, authenticated;
+revoke all on function quotes.version_doc_problem(jsonb) from public, anon, authenticated;
+revoke all on function quotes.share_closed(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.link_take(text, integer) from public, anon, authenticated;
+revoke all on function quotes.link_open(text, text, integer) from public, anon, authenticated;
+
+revoke all on function quotes.publish_version(uuid, integer, text) from public, anon, authenticated;
+grant execute on function quotes.publish_version(uuid, integer, text) to authenticated;
+revoke all on function quotes.set_share_link(uuid, text) from public, anon, authenticated;
+grant execute on function quotes.set_share_link(uuid, text) to authenticated;
+revoke all on function quotes.extend_validity(uuid, date) from public, anon, authenticated;
+grant execute on function quotes.extend_validity(uuid, date) to authenticated;
+revoke all on function quotes.auto_expire() from public, anon;
+grant execute on function quotes.auto_expire() to authenticated;
+
+-- the Edge Function's two calls, and nothing else of this schema
+grant usage on schema quotes to service_role;
+revoke all on function quotes.link_view(text, text) from public, anon, authenticated;
+grant execute on function quotes.link_view(text, text) to service_role;
+revoke all on function quotes.link_seen(text, text, integer) from public, anon, authenticated;
+grant execute on function quotes.link_seen(text, text, integer) to service_role;
+
+-- =====================================================================
 -- schema/70_function_execute_hardening.sql
 -- =====================================================================
 -- =====================================================================

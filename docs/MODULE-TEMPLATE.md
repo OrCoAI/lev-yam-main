@@ -91,7 +91,9 @@ destination. Everything else is the module's own UI.
   `anon` and `authenticated` hold nothing on them, and `rls_matrix.sql` asserts both. The page
   itself is its own build outside `/app` and imports nothing from `lib/` or `shell/`.
 - [ ] `security definer` functions must `set search_path` and re-check permissions
-  inside (see `quotes.auto_expire`).
+  inside (see `quotes.auto_expire`). The one exception is a definer **trigger** function
+  that reads only `NEW`/`OLD`, writes only `NEW` and holds no EXECUTE grant: the
+  statement's own RLS already gates the row (see `quotes.apply_totals`).
 - [ ] **Seeds at the bottom of the same file:** a `core.modules` row (key, label, icon,
   sort), `core.permissions` rows (`<module>.<action>` + Hebrew label), and
   `core.role_permissions` grants per role.

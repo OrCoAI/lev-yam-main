@@ -6,9 +6,11 @@ import { useLayoutEffect, useRef, type FormEvent } from 'react'
 import { PayRow, PayRows } from './ActionCard'
 import { useT } from './i18n'
 import { useLink } from './store'
+import { useVatWord } from './view'
 
 export function ApproveModal() {
   const { t } = useT()
+  const vatWord = useVatWord()
   const { s, q, tot, act } = useLink()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
@@ -62,7 +64,7 @@ export function ApproveModal() {
       <form className="modal-card" onSubmit={submit}>
         <h2 id="apTitle">{t('approveCta')}</h2>
         <div className="ap-sum">
-          <PayRow label={`${t('total')} · ${t('inclVat')}`} n={tot.total} />
+          <PayRow label={`${t('total')} · ${vatWord}`} n={tot.total} />
           <PayRows />
         </div>
         <p className="small soft">{t('approveHelp', { v: q.version })}</p>

@@ -1,7 +1,8 @@
 # Quotes — the shared quote
 
-*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · branch `quotes-shared-document-kickoff` (this docs PR; one branch per PR
-after it) · roadmap: a parallel track beside the Dec–Feb mandate, building since 2026-12-17 (ADR 0090)
+*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · PRs 0–1 live · everything left ships as **one PR** from branch
+`quotes-shared-quote`, built in gated stages with one owner check at the end
+([ADR 0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)) · roadmap: a parallel track beside the Dec–Feb mandate, building since 2026-12-17 (ADR 0090)
 ([ADR 0082](../decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)) ·
 tier: A (ADR 0015) — `supabase/`, the quotes module, `scripts/assemble-site.sh`,
 `.github/workflows/` (smoke routes), `CLAUDE.md`*
@@ -33,11 +34,11 @@ Every approved quote carries its expenses per vertical, so the venue can see wha
 
 | | |
 |---|---|
-| Metric | Deals closed through the link: (1) the share of quotes created after PR 9 ships that are published and shared by link; (2) contracts signed on the link (`sign_method = 'link'`) |
-| Source | SQL counts over `quotes.quote_versions`, `quotes.share_links`, `quotes.contracts` and `quotes.approvals` — the query is written into this file in PR 11 |
+| Metric | Deals closed through the link: (1) the share of quotes created after sharing is switched on in production that are published and shared by link; (2) contracts signed on the link (`sign_method = 'link'`) |
+| Source | SQL counts over `quotes.quote_versions`, `quotes.share_links`, `quotes.contracts` and `quotes.approvals` — the query is written into this file in the last stage |
 | Baseline (today) | 0 and 0 on 2026-12-10 — no quote was ever shared by link, and the app never writes the signer columns |
 | Target | (1) every new quote; (2) at least 1 contract, with no PDF round trip. Closed by the owner's fallback (approval by phone, paper signature) is counted separately, not as a miss |
-| Check date | The day PR 9 reaches production + 28 days — the date is written here that day; `marketing-report` lists it when due |
+| Check date | The day sharing is switched on in production + 28 days (ADR 0095) — the date is written here that day; `marketing-report` lists it when due |
 | Verdict owner | owner |
 
 Tracked beside it and judged at the next quarterly review, because a handful of quotes a month
@@ -115,18 +116,18 @@ existing `finance.*` keys cover everything. Every new table has RLS on; grants g
 
 | Object (file) | Purpose | Who |
 |---|---|---|
-| `quotes.catalog_items`, `quotes.lead_sources`; `quotes.quotes.lead_source` (62) | The saved list per vertical; lead-source options | read `quotes.view`, write `quotes.settings` |
+| `quotes.catalog_items`, `quotes.lead_sources`; `quotes.quotes.lead_source_id` (62) | The saved list per vertical; lead-source options | read `quotes.view`, write `quotes.settings` |
 | `quotes.compute_totals(content)` + trigger (62) | Totals computed in Postgres; the editor's preview is a tested mirror | — |
 | `content.items[]` gains optional `vertical`, `name`, `catalog_id`; `content.layout = 'verticals'` | New quotes are vertical; anything else renders as today's flat list | existing policies |
-| `quotes.project_quote` v2, `quotes.quote_board` view (63, 69) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · deposit paid · paid · declined · expired`, unseen counts, and **the next step with whose turn it is** — the one place that rule lives — for the calendar, the table and the quote screen | `quotes.view` |
+| `quotes.project_quote` v2, `quotes.quote_board` view (63, 72) | An agreed quote holds its date in the events spine; the derived stage `draft · sent · agreed · signed · deposit paid · paid · declined · expired`, unseen counts, and **the next step with whose turn it is** — the one place that rule lives — for the calendar, the table and the quote screen | `quotes.view` |
 | `settings.contract_template`, `quotes.generate_contract` (64) | The contract is built in the database from a template the owner edits | `quotes.settings` / `quotes.contracts` |
 | `quotes.quote_versions`, `quotes.share_links`, `quotes.link_rate`; `valid_until`; `quotes.extend_validity` (65) | Immutable published versions; one link per quote; rate limits; validity | read `quotes.view` / `quotes.manage`; writes through functions only |
 | `quotes.comments`, `quotes.change_requests` (66) | Comments anchored to a line, a section or a contract clause; a customer's requested change to one event detail (field, requested value, who asked, pending / accepted / declined, who decided) | read `quotes.view`; writes through functions |
 | `quotes.approvals` (67) | Per version and side; method `link · owner · owner_manual` (note required) | read `quotes.view`; append-only through functions |
-| `quotes.contract_signatures`; policies on the `quotes-docs` bucket (68, `50_storage.sql`) | Signer name, ID, drawn signature, time, IP, device; the uploaded signed file | read `quotes.contracts` only; immutable |
-| `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (70) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
-| `quotes.payments`, `quotes.record_payment`, `quotes.void_payment` (70) | The deposit and the balance of a signed quote, each recorded once: amount received, date, method, reference. Recording fulfils the matching `finance.expected` row that signing planned and posts to the books; the quote becomes `paid` when nothing is left | write `quotes.manage` **and** `finance.manage`; read `finance.view` |
-| Lockdown (71) | Contracts are born only through functions; "signed" requires a signature record or an uploaded file | — |
+| `quotes.contract_signatures`; a content-hash column on `quotes.contracts`; policies on the `quotes-docs` bucket (68, `50_storage.sql`) | Signer name, ID, drawn signature, time, IP, device; the uploaded signed file | read `quotes.contracts` only; immutable |
+| `quotes.expenses`, `quotes.profit_by_quote` view; three quotes-owned finance categories (71, `71_quotes_money.sql`) | One row per expense, each posted once to `finance.entries` with the event's id; income, expense and profit per quote and vertical | write `quotes.manage` **and** `finance.manage`; the money view needs `finance.view` |
+| `quotes.payments`, `quotes.record_payment`, `quotes.void_payment` (71) | The deposit and the balance of a signed quote, each recorded once: amount received, date, method, reference. Recording fulfils the matching `finance.expected` row that signing planned and posts to the books; the quote becomes `paid` when nothing is left | write `quotes.manage` **and** `finance.manage`; read `finance.view` |
+| Lockdown (73) | Contracts are born only through functions; "signed" requires a signature record or an uploaded file | — |
 
 Rules the database enforces: a published version never changes; an approval belongs to one
 version, so publishing a new one voids it; a quote with a published version becomes `approved`
@@ -137,7 +138,7 @@ the customer in the next published version; an expense posts exactly one finance
 a correction is a reversal, never an edit; the balance is recorded only after the deposit and only in full, a payment above what is left is refused, and `paid` is reached only through the payment that completes the total. The six stored status values do not change, so an old
 client and old quotes keep working through every step.
 
-`supabase/tests/rls_matrix.sql` gains, PR by PR: staff and anon denied on every new table; anon
+`supabase/tests/rls_matrix.sql` gains, stage by stage: staff and anon denied on every new table; anon
 and authenticated cannot execute any `link_*` function; the working copy is invisible through
 the link; a switched-off link answers like an unknown one; rate limits hold; a new version voids
 approvals; a change request cannot alter a quote and only a `quotes.manage` holder can decide one; extending reopens an expired quote; a direct flip to `approved` is refused for a
@@ -152,8 +153,9 @@ expected one.
 - **Owner, `/app/quotes`:** `QuotesHome` (calendar by default) and `QuotesTable`; a phone-first
   `QuoteEditor` with a card per vertical and tabs for editing, the conversation, sharing and
   closing, the document, and — from approval on — expenses and profit. Settings gain the saved
-  lists, the contract template, lead sources and the defaults. Old flat quotes keep today's page
-  until PR 11.
+  lists, the contract template, lead sources and the defaults. Old flat quotes open read-only in the
+  new screen (view, print, status, notes, the manual `paid` step) through `FlatSheet`, which keeps
+  their A4 design; the old page (`QuotePage.tsx`) and `defaults.ts` were deleted in stage 1 (ADR 0095).
 - **Customer, `/quote/`:** a second Vite entry in `app-src/`, never under `/app`. One column on
   a phone; from about 1024px the document sits beside a fixed conversation-and-actions panel.
   The signature pad takes a finger or a mouse. No analytics, `noindex`, not in the sitemap.
@@ -165,40 +167,68 @@ expected one.
 
 ## Build sequence
 
-One PR at a time. PR 0 is documents only; PRs 1–11 are Tier A, each through the full gate
-and staging.
+PR 0 (documents) and PR 1 (the customer page as a mock) shipped one at a time. **Everything after them
+ships as one PR** ([ADR 0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)):
+one branch, `quotes-shared-quote`; one commit per stage; every stage commit through the full gate on its
+own diff; `main` merged in at the start of each stage; one stage per session. The owner checks once, at
+the end. Tick a stage here when its commit lands.
 
-| PR | Ships | Schema / function |
-|---|---|---|
-| 0 | This plan, ADRs 0082–0084, the roadmap line, the module log | — |
-| 1 | The customer page as a mock with made-up data, built to the look approved on 2026-12-17 and with four steps (page shell, deploy allowlist, smoke check, signature pad, read-only A4 sheet, totals mirror); preview fixtures swapped to invented names | — |
-| 2 | Saved lists and lead sources in settings; lead source at creation; totals in the database | `62_quotes_catalog.sql` |
-| 3 | The vertical editor for new quotes; sample prices leave `defaults.ts` | — |
-| 4 | Calendar home, stage colours, the next step on every quote and the "waiting for you" list, the projection fix | `63_quotes_spine.sql`, `69_quotes_board.sql` |
-| 5 | Contract template in settings; generation in the database; fee figures leave `contract-defaults.ts`; the template wording is aligned with the customer page ("לב ים" and "עיקרי ההסכם" in place of "המשכיר" / "השוכר" / "טבלת הפרטים למילוי") — owner, 2026-12-17 | `64_quotes_contract_template.sql` |
-| 6 | Publish, the share link, the read-only customer page, validity and extending it, WhatsApp buttons | `65_quotes_share.sql`, function `quote-link` |
-| 7 | Comments, change requests on the event details, and "new" badges, both sides | `66_quotes_comments.sql` |
-| 8 | Two-sided approval, the manual fallback, the contract on the link | `67_quotes_agreement.sql` |
-| 9 | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql` |
-| 10 | The two payments (deposit, balance) and the customer page's payment steps; expenses per vertical in the finance books; profit on each quote | `70_quotes_expenses.sql` |
-| 11 | Lockdown, the old page and defaults files retired, close-out | `71_quotes_lockdown.sql` |
+| # | Stage (the old PR) | Ships | Schema / function | Done |
+|---|---|---|---|---|
+| 0 | Prepare | `main` merged in; ADR 0095; this section | — | 2026-12-21 |
+| — | Saved lists (2) | Saved lists and lead sources; lead source at creation; totals in the database | `62_quotes_catalog.sql` | 2026-12-21 |
+| 1 | New quote screen (3) | `QuoteEditor`, phone-first: the event-details card, a card per vertical, the picker from the saved lists, free lines, the price summary; `content.layout = 'verticals'`, read strictly; the read-only A4 document tab; default texts move from `defaults.ts` into `settings.quote_defaults` (editable in settings); old flat quotes open read-only through `FlatSheet`; `QuotePage.tsx` and `defaults.ts` deleted | `62` amended (`strict_num`, `strict_amount`, the vertical discount and VAT-switch rules, the defaults seed) | 2026-12-21 |
+| 2 | Contract (5) | The contract template on its own page, `/quotes/template` (reached from settings); generation in the database (`quotes.generate_contract`) with the quote as it stood as its appendix; one contract's text edited through `quotes.save_contract_text`; the contract screen rebuilt phone-first (edit tab, document tab with the appendix, print); `contract-defaults.ts` deleted; wording aligned with the customer page ("לב ים" / "הלקוח" and "עיקרי ההסכם" in place of "המשכיר" / "השוכר" / "טבלת הפרטים למילוי" — owner, 2026-12-17) | `64_quotes_contract_template.sql` | 2026-12-22 |
+| 3 | Sharing (6) | Publish; the share link (on / off, replace, copy, WhatsApp); validity and extending it; the customer page reads a real link, read-only | `65_quotes_share.sql`, function `quote-link` (`view`, `seen`) || 2026-12-22 |
+| 4 | Conversation (7) | Comments, change requests on the event details, "new" badges, both sides | `66_quotes_comments.sql`; actions `comment`, `request` | |
+| 5 | Agreement (8) | Two-sided approval in either order, the manual fallback, the contract on the link | `67_quotes_agreement.sql`; action `approve` | |
+| 6 | Signing (9) | Signing on the link, the signed-file fallback, the countersigned copy | `68_quotes_signing.sql`, `50_storage.sql`; action `sign` | |
+| 7 | Money (10) | The two payments (deposit, balance) and the customer page's payment steps with a real "paid" state; expenses per vertical in the finance books; profit on each quote | `71_quotes_money.sql` | |
+| 8 | Home (4) | The calendar as the home, the table one tap away, the "what you need to do now" list, stage colours, the next step on every quote, the projection fix | `63_quotes_spine.sql`, `72_quotes_board.sql` | |
+| 9 | Close (11) | Lockdown with its tested undo script (contracts and their text written only through the functions); the module's dictionary onto `makeDictHook`; the documents below (the old page, `defaults.ts` and `contract-defaults.ts` went in stages 1 and 2) | `73_quotes_lockdown.sql` | |
 
-PR 10 depends only on PRs 3–4 and can be pulled forward if the owner wants to start recording
-costs sooner. Each schema PR: `node supabase/tests/build-baseline.mjs --write`, apply to staging
-by hand, `notify pgrst, 'reload schema'`, the grant audit, the staging sign-off, then production
-on the owner's go-ahead. PRs 6–9 deploy the function on each tier after the schema and before the
-client. Documents that change on the way: `CLAUDE.md` (the surface table and the smoke list, PR 1),
-`docs/ARCHITECTURE.md` §1 / §2 / §6b, `docs/MODULE-TEMPLATE.md`, `supabase/README.md`,
-`scripts/check-tier.mjs` (a rule for `app-src/quote/`), [modules/quotes.md](../modules/quotes.md),
-[modules/finance.md](../modules/finance.md) (PR 10).
+**Carried from stage 1's security review (2026-12-21):** "locked after signing or payment" is a rule of the
+screen only until the lockdown, and the database still takes a negative quantity, a discount or deposit
+above 100% and a VAT rate above 1 through the API (the screen refuses to open such a quote for editing,
+and no screen shows a number the database did not compute). Stage 9 closes all of it; the parts that
+feed money — a signed or paid quote's lines unchangeable, the deposit percent at most 100, a total of
+zero or more — are built **no later than stage 6 (signing)**, so signing and the payments of stage 7
+never rest on a rule the database does not hold. The second review round added one line for stage 9: no screen writes a
+flat body any more, yet the API still takes one under the old page's lenient rule (a rate rounded, not
+refused) — the lockdown refuses a write that sets or keeps a flat body's lines. The third round added one for the
+shell: a save that failed with no connection is kept on the quote screen and guarded by the back link and
+the browser's close, but the platform's own links and the browser's Back button leave without asking —
+a navigation guard in the shell, built **no later than stage 9**.
+
+The home comes late on purpose: its stage and next-step rules read versions, links, approvals, signatures
+and payments, which stages 3–7 create — which is also why the board file is numbered after them. `69_` is
+left unused; `70_` is the hygiene step's.
+
+**After stage 9, in this order:** (1) a review of the whole branch against `main` for what crosses stages
+— the link function end to end, the money path from signing to the books, the lockdown against every
+writer; (2) the owner's localhost check — one quote through its whole life, then the calendar, an old
+quote, Arabic and the PDFs; (3) staging — files 62–73 by the management API, one call per file,
+`notify pgrst, 'reload schema'`, the grant audit, the function, the branch onto `staging`, the owner's
+click-list on two phones and a PC with sharing on; (4) production on the owner's go-ahead, at a quiet
+hour — files 62–72, the function, `sharing_enabled` confirmed false, file 73, the grant audit, then the
+merge; a counts-only dry run of the projection fix is shown to the owner first; (5) the close-out.
+
+**One rehearsal on staging after stage 3,** Claude's own: files 62–65, the function and the branch go to
+staging to learn what only a real tier shows — the function deploy, the page's `connect-src`, CORS from
+`staging.levyam.com`, which forwarded-IP header can be trusted, and whether WhatsApp keeps the `#` part
+of a link on iOS and Android (one tap by the owner on his phone).
+
+Documents that change on the way: `docs/ARCHITECTURE.md` §1 / §2 / §6b, `docs/MODULE-TEMPLATE.md`,
+`supabase/README.md` (deploying a function), `CLAUDE.md` (the surface row), [modules/quotes.md](../modules/quotes.md),
+[modules/finance.md](../modules/finance.md).
 
 ## Prerequisites and checkpoints
 
 | When | What | Who |
 |---|---|---|
-| Before PR 2's staging apply | The staging database password reset — the management API cannot log in to staging (found 2026-12-10; the first task of the mandate's hygiene step). PRs 0–1 do not need it | owner, hygiene step |
-| Before PR 6, the first link PR | A re-check against the community-tiers design (mandate step 2), which plans a customer-facing link of its own and decides how people sign in. If its ADR identifies customers differently, that is raised before PR 6 is built. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
-| Before PR 9 reaches production | A lawyer's word on the drawn signature, on storing ID numbers and on the privacy line shown before signing | owner |
+| ~~Before the first staging apply~~ | ~~The staging database password reset~~ — done in the hygiene step (2026-12-21) | — |
+| Before sharing is switched on in production | A re-check against the community-tiers design (mandate step 2), which plans a customer-facing link of its own and decides how people sign in. The link is built now and stays off in production (`settings.sharing_enabled = false`) until that ADR is written (ADR 0095); if it identifies customers differently, that is raised before the switch. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
+| ~~Before signing reaches production~~ | ~~A lawyer's word on the drawn signature, on storing ID numbers and on the privacy line shown before signing~~ — the owner has it (2026-12-21, ADR 0095) | — |
 | At the first link-signed contract | PITR revisited ([ADR 0002](../decisions/0002-pitr-deferred-until-20-signed-contracts.md)) | owner |
 
 ## Product defaults
@@ -220,8 +250,9 @@ expenses as entered.
 
 Per quote: the link switch. For everything: `settings.sharing_enabled = false`, with no deploy;
 the hard stop is deleting the `quote-link` function, which leaves no outside path to quotes at
-all. The module then works as the owner editing, a PDF sent by hand, and the two fallbacks. Every
-PR reverts on its own. The version, approval, signature and expense tables are never dropped,
+all. The module then works as the owner editing, a PDF sent by hand, and the two fallbacks. The one PR
+reverts as a whole; files 62–72 are additive and stay, and the lockdown (73) has a tested undo script.
+The version, approval, signature, payment and expense tables are never dropped,
 and posted finance entries stay in the books.
 
 ## Checks
@@ -237,8 +268,8 @@ and posted finance entries stay in the books.
   sample prices and fee figures now in the repo are removed by this work. (4) Totals, version
   immutability, approvals, signing and expense posting are enforced in Postgres. (5) Hebrew and
   Arabic on both surfaces; document content as entered. (6) No public content table; quote
-  events stay internal. (7) Old quotes, the old page and the six statuses keep working until
-  PR 11. (8) The roadmap line is added. §6: money through the finance spine, lifecycle through
+  events stay internal. (7) Old quotes and the six statuses keep working throughout; the old page went
+  in stage 1, and old quotes open read-only in the new screen. (8) The roadmap line is added. §6: money through the finance spine, lifecycle through
   the events spine. **Verdict: holds,** with ARCHITECTURE §1 / §2 amended to describe the new
   surface and the link holder (ADR 0083).
 - **Vision:** serves **Operate** (run the venue: quotes, contracts, what an event earned) and is
@@ -250,9 +281,11 @@ and posted finance entries stay in the books.
 ## Open questions
 
 - **Blocking:** none.
-- **Non-blocking:** the four checkpoints above; and three things only real devices answer, in
-  PR 1 — whether WhatsApp keeps the `#` part of a link on iOS and Android, whether print works in
-  the browser WhatsApp opens, and which forwarded-IP header the function can trust.
+- **Non-blocking:** the four checkpoints above; and three things only real devices answer, planned
+  for PR 1 — whether WhatsApp keeps the `#` part of a link on iOS and Android, whether print works in
+  the browser WhatsApp opens, and which forwarded-IP header the function can trust. PR 1 shipped
+  (2026-12-21) without them: the mock has no real link and no function. They are checked in the
+  staging rehearsal after stage 3, the first stage with a real link.
 
 ## Decisions made on the way
 
@@ -265,33 +298,43 @@ and posted finance entries stay in the books.
 | 2026-12-10 | On the mock: the event details are six tidy tiles, and a customer's edit to one is a **request the owner accepts** — chosen over saving at once, over per-person lines following the count, and over keeping the details read-only | this plan |
 | 2026-12-17 | The build starts now, beside the mandate, not from March; the mandate's deadline and "mandate first" stand | [0090](../decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md) |
 | 2026-12-17 | On the two mocks, approved that day: every quote names its next step and whose turn it is; two recorded payments, deposit then balance, through the finance spine; "deposit paid" is a derived stage; the balance is Lev Yam's task on the event day; approvals in either order; four steps on the customer's page; the customer page's look | [0091](../decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md) |
+| 2026-12-20 | On PR 1's review rounds: after the signing every section of the page folds to its heading; the PDF is its own designed A4 document, not a print of the screen — a first page per document, then each section on a new page, no block cut across two pages, and the word "נספח" nowhere | this plan |
+| 2026-12-21 | A document's first page always prints as one page: Chromium, which prints the A4 page asked for and reports its height, keeps the full first page and fills it; every other browser (Safari, every iPhone browser) gets a compact first page that fits Letter paper and added margins | this plan |
+| 2026-12-21 | PR 2: the totals of a quote are computed by the database (`quotes.compute_totals`, a trigger on every write of the content or a total); a quote's stored total is always its lines' total. Old flat quotes keep the old page's rule (the total to the whole shekel), computed exactly — so the rare quote whose total lands on half a shekel, where the old page's floating point rounded down, gains ₪1 on its next save, and the deposit shown on an old quote is now taken from the rounded total (as the events spine plans it), so it can move by up to ₪1; a value of more than 200 characters, twelve whole digits or twenty decimals is refused; new vertical quotes round every amount to the agora. The owner screens show a mirror held to the same vectors as the database. Removing a saved item or a lead source archives it. The lead source is required on a new quote whenever one exists. The saved lists are their own screen, `/quotes/lists`, as on the mock. The expenses and lockdown files become `71_` and `72_`: the hygiene step took `70_` | this plan |
+| 2026-12-21 | Everything left ships as one PR, built in gated stages, with one owner check at the end; the link is built now and stays off in production until the community-tiers decision; signing goes live with the merge (the owner has the lawyer's word); old quotes are read-only in the new screen; the files are renumbered `71` money, `72` board, `73` lockdown | [0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
+| 2026-12-21 | Stage 1, the new quote screen: (a) the old page and `defaults.ts` are deleted now, not in the last stage — old quotes open read-only on their own A4 sheet (`FlatSheet`); (b) a vertical quote has no discount switch: its discount is `discountPct` itself (0 or absent = none), in the database and on every screen, and the old page's `tweaks.showDiscount` is read for old flat quotes only; (c) a vertical quote's numbers are read strictly: quantities, prices and rates must be plain numbers (`quotes.strict_num`) at the precision their columns store (`quotes.strict_amount`: a quantity, a price, the discount and the deposit two decimals, the VAT rate three) — a finer value would be rounded by the database but read differently by a browser, so the stored total and the shown one could part, and is refused instead; and a stored vertical body the screen could not show exactly as it is (a line outside the three verticals, a negative number, a rate out of range or finer than its column) opens with a note instead of being edited — the screen never rewrites what it did not read; (d) a quote line's name and description are as long as a saved item's (120 / 500); (e) saving returns the stored row, so the totals and the dates on the screen are the database's once a run of saves ends; (f) each quote keeps its own terms and cancellation text, editable on the edit tab as on the old page (they start from the settings' defaults); (g) hours are two time fields, and an end before the start is an event that runs past midnight — only an end equal to the start is refused; (h) a save that fails and cannot be read back keeps what was typed on the screen, says so, and offers "try again" — the rules of the write queue live in `save-queue.ts` with their own tests, and the screen is built afresh per quote so a kept change can never reach another quote; (i) "includes VAT" on the list and in the contract reads the switch the way the totals rule does (`showsVat`), and a vertical quote's switch is true, false or absent — the database refuses anything else; (j) the owner's A4 sheet is Hebrew, with the customer page's wording — whether it becomes the customer page's own printed document is decided in stage 3. | [0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
+| 2026-12-22 | Stage 2, the contract: (a) the template is a jsonb in `quotes.settings.contract_template`, the shape checked by a trigger that refuses and never repairs (company, signer, declaration, 1–60 clauses with ids, up to 30 template lines whose keys may not be one the quote fills); it lives on a page of its own, `/quotes/template`, not in the settings dialog; (b) a new contract is version 2 (`"v": 2`), written in the customer page's words — "לב ים" and "הלקוח", defined in the parties line, "עיקרי ההסכם"; the 18 standing clauses are seeded into a template nobody filled, reworded to match, and the fee lines are seeded empty (no prices in the repo); (c) the appendix is a copy of the quote as it stood when the contract was built, drawn on its own sheet by layout; (d) the lines the quote fills (customer, phone, e-mail, date, hours, type, guests, price, payment terms) are not editable on the contract — the quote is, then "refresh from the quote" — while the clauses and the template lines' value and note are, for that one contract; (e) any change of text, refresh or rebuild returns a sent contract to draft; (f) a contract the old page wrote is shown as written, read-only, and can only be built again from the template; (g) Lev Yam's signature is no longer copied into a contract (ADR 0084 decision 7): a holder of the settings permission can print with it, read from `owner_secrets` at print time and accepted only as a PNG data URL — the paper round trip until stage 6; (h) on paper the contract runs on from page to page with a top and bottom margin (Chrome paints no margin, so the strips are white), and its appendix starts a page; (i) direct writes to `quotes.contracts` by a holder of `quotes.contracts` still work until the lockdown (the status select) — stage 9 makes the functions the only writers; (j) building has three modes — `create` (refused when the quote already has a contract, so a screen that had not seen it cannot overwrite it), `rebuild`, `refresh` — and needs `quotes.view` as well as `quotes.contracts`, because the appendix is the whole quote (the gate's security review) — and so does editing a contract's text, which returns it whole; reading a contract is `quotes.view`'s alone (ARCHITECTURE §2): `30_quotes.sql`'s FOR ALL write policy, which also let a contracts-only role read every contract, is split by `64` into insert / update / delete; (k) the template's rules are held to one set of boundary vectors that the RLS matrix runs against the database's check and `contract.test.ts` against the screen's, and the quote's line keys are one SQL list (`quotes.contract_quote_keys`), the stage-1 pattern for the money math; (l) on the contract screen nothing replaces the contract — a build, a status change — while a change is on its way or kept unsaved, and a list being edited stands still while one item's form is open. | [0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
+| 2026-12-22 | Stage 3, sharing: (a) a version is a copy of the quote as stored, built in the database (`quotes.version_doc`), with the totals the database computed and without the phone, e-mail, notes or lead source; it never changes (a trigger refuses an update); (b) publishing needs the vertical layout and at least one line, is refused once the quote is archived, declined, paid or signed, or its validity has passed, or when the built version holds something the customer's page could not read (a negative amount or total, a line id missing or twice, a text past the page's limits — `quotes.version_doc_problem`, the limits of `link/read.ts`, counted in characters on both sides); it carries the version the screen showed, so two screens cannot both publish over each other; it sets the quote to "sent", an approved one too (a new version is a new offer; stage 5 voids the approval with it); (c) the first publish sets the validity to today plus `settings.validity_days` (14 unless changed); a sent quote with a validity expires the day after it (Israel's date), one without keeps the seven-day rule, and the link shows "expired" by the same rule — an approved, signed or paid quote never runs out; extending takes a day from today to 365 days on, reopens an expired quote, and is refused once signed, paid, declined or archived; (d) one link per quote, a random 22-character address made only after a first version; off and on; "replace" stops the old address at once and clears "seen"; (e) a link that is off, a quote archived or declined, an event more than 30 days past, a quote with no version and `settings.sharing_enabled = false` all answer exactly as an unknown address does; `sharing_enabled` is one switch for every link, in settings, off by default (and off on production until the community-tiers decision); (f) the Edge Function `quote-link` takes only POST from an allowed origin, a body up to 1 KB and the actions `view` and `seen`; it limits 30 requests a minute per caller, then 60 per address asked for — counted only once the caller was let through, and whether the address exists or not, so a switched-off link cannot be told from an unknown one by its limit; there is no limit in all, so a flood of guesses can never shut a real link — against guessing, the address's 122 random bits are the defence; old counters are cleared a bounded batch at a time; a caller is read from `sb-forwarded-for`, which the platform sets and a caller cannot (measured on staging; the last `X-Forwarded-For` hop on the local stack only), a header holding more than one address is not counted per caller, and is an IPv4 address (a port dropped, its numbers normalised) or an IPv6 /64, and an address that cannot be read is not counted as a caller at all (only per address asked for), never one caller shared by every such ask, and the database receives only an HMAC of it keyed with the function's secret (the gate's security review); and calls `quotes.link_view` / `quotes.link_seen`, which only the service role can run — the service role reads no table of the module directly (the matrix checks it); JWT verification is off for this function in `supabase/config.toml`, so `serve` and `deploy` cannot forget it; (g) "seen" records that the customer opened the latest version; a "seen" for an older one is refused, so the owner never reads an old opening as the new one; (h) the customer page reads only through the function, shows the database's totals, and stays read-only: until stage 5 its approve button opens WhatsApp and it shows no approval ticks (publishing is not Lev Yam's approval); a failed read, or none within 15 seconds, offers "try again" and WhatsApp; the demo exists in the dev build only; (i) the page's `connect-src` is the tier's Supabase origin, and the build fails without `VITE_SUPABASE_URL`; CI builds with a placeholder origin when the secret is missing (Dependabot's and a fork's runs get no secrets), `deploy.yml` never; (j) a stored validity date must lie between 2020 and 2999 (a check on `quotes.valid_until`), and a version is refused when its text, dates, lines or totals are out of shape (`quotes.version_doc_problem`), so the page never receives what it cannot show. | [0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) |
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 
 ## Verification
 
-Per PR: the local Supabase stack (`supabase start && supabase db reset`), `supabase functions
-serve` from PR 6 on, Node 22 `npm run dev`; `npm run lint`, `npm test`, `npm run build`;
+Per stage: the local Supabase stack (new files applied through `psql` in the database container while
+other sessions share the stack; `supabase db reset` when it is free), `supabase functions serve` from
+stage 3 on, Node 22 `npm run dev`; `npm run lint`, `npm test`, `npm run build`;
 `scripts/verify/screenshot.mjs` on the owner routes and on `localhost:5174/quote/#<token>`;
 the RLS matrix to `RLS MATRIX: ALL ASSERTIONS PASSED`; the gateway by curl (no Origin 403, GET
-405, unknown token 404, oversize 413, rate limit 429, stale version 409); then the gate and a
-staging click-list on two phones and a PC browser — the owner logged in, the customer on the link.
+405, unknown token 404, oversize 413, rate limit 429, stale version 409); then the gate. Before the owner's check: one scripted run of a quote's whole life on localhost — the
+owner in `/app`, the customer on `/quote/#<token>` — in both languages at 390px and 1280px, ending with
+the books showing two income entries, the expenses and no open expectation. Staging's click-list is on
+two phones and a PC browser — the owner logged in, the customer on the link.
 
-### Carried into later PRs (from PR 1's reviews)
+### Carried into later stages (from the reviews of PRs 1 and 2; "PR n" below is the stage that carries the old PR n)
 
-- **PR 6** — `connect-src` is derived per tier from `VITE_SUPABASE_URL`: the exact origin, and the
-  build fails if the variable is unset.
-- **PR 6** — the gate's verify for this surface runs against `vite preview`, because the dev server
-  serves no CSP.
-- **PR 6** — the demo is compiled out of the production build once real links exist.
-- **PR 6** — rate limits per IP and per link.
-- **PR 6** — `sealed` gates the fetch itself: a framed page never calls the function.
-- **PR 6** — a `hashchange` on a real link closes the page or reloads it from scratch; it never
-  swaps in the demo.
-- **PR 6** — when the page gains its `fetch` and a `connect-src`, the expected policy and the
-  forbidden-token list in `scripts/check-quote-build.mjs` change in the same PR.
+- ~~**PR 6** — `connect-src` is derived per tier from `VITE_SUPABASE_URL`: the exact origin, and the
+  build fails if the variable is unset.~~ Done in stage 3 (`vite.quote.config.ts`; `check-quote-build.mjs` checks the origin against the variable).
+- ~~**PR 6** — the gate's verify for this surface runs against `vite preview`, because the dev server
+  serves no CSP.~~ Done in stage 3 (`npm run preview:quote`, port 4174).
+- ~~**PR 6** — the demo is compiled out of the production build once real links exist.~~ Done in stage 3 (`DEMO = import.meta.env.DEV`; the build check refuses the demo's strings).
+- ~~**PR 6** — rate limits per IP and per link.~~ Done in stage 3 (30 a minute per caller, kept only as a keyed hash; 60 per link; no limit in all — the token's randomness is the defence against guessing).
+- ~~**PR 6** — `sealed` gates the fetch itself: a framed page never calls the function.~~ Done in stage 3.
+- ~~**PR 6** — a `hashchange` on a real link closes the page or reloads it from scratch; it never
+  swaps in the demo.~~ Done in stage 3 (it reloads).
+- ~~**PR 6** — when the page gains its `fetch` and a `connect-src`, the expected policy and the
+  forbidden-token list in `scripts/check-quote-build.mjs` change in the same PR.~~ Done in stage 3 (exactly one `fetch(`, to `/functions/v1/quote-link`; no Supabase client).
 - **PR 7** — never `dangerouslySetInnerHTML` or markdown on this page: it shares an origin with the
   staff session.
-- **PR 2** — credit lines or three-decimal quantities need the rounding edges of the totals revisited.
+- ~~**PR 2** — credit lines or three-decimal quantities need the rounding edges of the totals revisited.~~ Done in PR 2: the database and its mirror compute in exact decimals, round half up (as `Math.round`, negatives included), and the shared vectors cover a fractional quantity and a sub-agora price.
 - **PR 6** — the page never rewrites a real link's fragment and never puts the token in the title,
   the WhatsApp text, an error message or telemetry.
 - **PRs 8–9** — the approved, signed and deposit states render only from the function's response,
@@ -300,6 +343,43 @@ staging click-list on two phones and a PC browser — the owner logged in, the c
   re-encodes it; the owner's view never puts a stored URL in `<img src>`.
 - **PR 9** — the ID number is never logged, and its format is validated server-side.
 - **PR 9** — the drawn signature is cleared from memory once the server confirms it.
+- **PR 3** — the vertical layout reads quantities and prices strictly: a value that is not a
+  number (or a plain numeric string) is refused, not read as 0 the way `quotes.num` reads an old
+  flat quote's text (from PR 2's review).
+- ~~**PR 6** — the customer page shows the totals the database computed for the published version;
+  `link/totals.ts` stays the display mirror only.~~ Done in stage 3 (the version carries `compute_totals`; `link/read.ts` checks it).
+- **PR 11** — the lockdown is file `73_`; the five total columns of `quotes.quotes` become unwritable by clients (column
+  grants), so the totals trigger keys on the content alone; consider requiring a lead source on
+  insert in the database at the same time, and range checks on the stored totals (a deposit
+  percent between 0 and 100, no negative total — none exist today; check the live rows first).
+- **PR 8** (stage 5) — the contract on the link shows "עיקרי ההסכם" without the customer's phone and e-mail lines (the contract stores them for the paper; the link needs neither), and `link/demo.ts` takes the reworded clauses (it still holds the old wording).
+- **PR 11** (stage 9) — the lockdown makes `generate_contract` and `save_contract_text` the only writers of a contract's content, and the status changes go through a function too (stage 6 brings signing).
+- **PR 11** — reading a contract is `quotes.view`'s alone since stage 2 (`64` splits `30_quotes.sql`'s FOR ALL
+  write policy on `quotes.contracts`). Re-applying `30` alone to a tier would bring the FOR ALL policy back, and
+  with it a contracts-only role's read of every appendix: the lockdown changes `30`'s definition to the split as
+  well, or the grant audit gains a `pg_policies` check on `quotes.contracts`. After applying `64` to a tier, its
+  policies are exactly `quotes_contracts_select` plus insert / update / delete. The header of `50_storage.sql`
+  advises gating a future `quotes-docs` read on `quotes.contracts`: reword it to `quotes.view` (gate's security review, 2026-12-22).
+- **PR 11** (stage 9) — `valid_until` and `status` can still be written directly by a holder of `quotes.manage`
+  until the lockdown; `publish_version` and `extend_validity` become their only writers there (stage 3's review).
+- **Every tier** — re-applying `30_quotes.sql` alone brings back the old `quotes.auto_expire` (seven days after
+  sending); `65` must be applied after it again.
+- **The staging rehearsal** (2026-12-22, my run; 62, 64, 65 applied to staging, `0 drift`, `service_role` probed by
+  hand: only `link_view` / `link_seen`, no table, no CREATE) — **found and fixed:** on Supabase's edge the last
+  `X-Forwarded-For` hop is the platform's own load balancer, one of about fifteen that rotate, so the per-caller
+  limit was counting proxies and every customer shared their buckets. The caller's address is in
+  `sb-forwarded-for` (and `cf-connecting-ip`): a caller cannot set either — a sent `sb-forwarded-for` or
+  `X-Forwarded-For` is overwritten, a sent `CF-Connecting-IP` is refused by Cloudflare. The function now reads
+  `sb-forwarded-for` on a tier (the last hop only on the local stack); the log names, never shows, an address it
+  could not count (`caller address missing` / `unparsed` / `multiple`) and a private-range one (`private` — always so
+  locally, Kong's Docker hop); re-measured: 31 asks from one address, the
+  31st refused, a forged `X-Forwarded-For` counted as the same caller. The function's own CORS answers on the
+  tier (staging's origin echoed, any other `null`). **Still open:** IPv6 (no IPv6 route from the Mac —
+  `cf-connecting-ip` was IPv4); the page's `connect-src` and the link opened from `staging.levyam.com` once
+  the branch is there; whether WhatsApp keeps the `#` (the owner's one tap); `audit-grants.mjs` gains the
+  matrix's `service_role` check (it leaves `service_role` out today) — stage 9 at the latest.
+- **PRs 7–8** (stages 4–5) — on the customer page `canWrite` and `canApprove` are true only in the demo; each
+  turns on for a real link with the function action that backs it. Until then approval is a WhatsApp message.
 - **Open** — a keyboard alternative for the signature pad; an Arabic web font.
 
 ## Close-out

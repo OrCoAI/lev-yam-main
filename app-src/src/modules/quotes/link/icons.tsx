@@ -12,6 +12,7 @@ function Svg({ children, w = 2 }: { children: ReactNode; w?: number }) {
 }
 
 export const ChatIcon = () => <Svg><path d="M21 12a8 8 0 0 1-8 8H7l-4 3v-6.5A8 8 0 1 1 21 12Z" /></Svg>
+export const MailIcon = () => <Svg><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m4 7 8 6 8-6" /></Svg>
 export const TickIcon = () => <Svg w={2.8}><path d="m5 12.5 4.5 4.5L19 7.5" /></Svg>
 export const PenIcon = () => <Svg><path d="M4 20h4L19 9l-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></Svg>
 /** points onward in an RTL page (to the left) */

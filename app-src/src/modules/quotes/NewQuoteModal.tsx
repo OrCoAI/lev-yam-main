@@ -1,8 +1,8 @@
-import { useState } from 'react'
-import { createQuote } from './api'
+import { useEffect, useState } from 'react'
+import { createQuote, listLeadSources } from './api'
 import { useQT } from './i18n'
 import type { QuotesStrings } from './i18n'
-import type { QuoteRow } from './types'
+import type { LeadSource, QuoteRow } from './types'
 
 const EMPTY = {
   customer_name: '',
@@ -13,6 +13,7 @@ const EMPTY = {
   event_date: '',
   guests: '',
   hours: '',
+  lead_source_id: '',
 }
 type FormState = typeof EMPTY
 
@@ -39,6 +40,17 @@ export default function NewQuoteModal({
   const qt = useQT()
   const [form, setForm] = useState<FormState>(EMPTY)
   const [saving, setSaving] = useState(false)
+  const [leads, setLeads] = useState<LeadSource[] | null>(null)
+
+  useEffect(() => {
+    // a failed read leaves the picker out; the quote can still be created without a source
+    listLeadSources()
+      .then(setLeads)
+      .catch(() => setLeads([]))
+  }, [])
+
+  // the source is required whenever there is one to pick
+  const leadMissing = leads === null || (leads.length > 0 && !form.lead_source_id)
 
   const submit = async () => {
     if (form.event_date) {
@@ -72,10 +84,28 @@ export default function NewQuoteModal({
             />
           </label>
         ))}
+        {leads && leads.length > 0 && (
+          <label className="modal-field">
+            {qt.fLead} *
+            <select
+              value={form.lead_source_id}
+              onChange={(e) => setForm((prev) => ({ ...prev, lead_source_id: e.target.value }))}
+            >
+              <option value="" disabled>
+                {qt.leadPick}
+              </option>
+              {leads.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="modal-actions">
           <button
             className="btn-primary"
-            disabled={!form.customer_name.trim() || saving}
+            disabled={!form.customer_name.trim() || leadMissing || saving}
             onClick={submit}
           >
             {saving ? qt.creating : qt.create}

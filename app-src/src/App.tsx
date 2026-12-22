@@ -10,8 +10,10 @@ import UsersAdmin from './modules/users/UsersAdmin'
 import FinanceModule from './modules/finance/FinanceModule'
 import PosModule from './modules/pos/PosModule'
 import QuotesModule from './modules/quotes/QuotesModule'
-import QuotePage from './modules/quotes/QuotePage'
+import QuoteEditor from './modules/quotes/QuoteEditor'
 import ContractPage from './modules/quotes/ContractPage'
+import SavedLists from './modules/quotes/SavedLists'
+import ContractTemplate from './modules/quotes/ContractTemplate'
 import EventsModule from './modules/events/EventsModule'
 import { PERM } from './lib/permissions'
 
@@ -65,10 +67,26 @@ export default function App() {
             }
           />
           <Route
+            path="quotes/lists"
+            element={
+              <RequirePermission perm={PERM.quotesView}>
+                <SavedLists />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="quotes/template"
+            element={
+              <RequirePermission perm={PERM.quotesView}>
+                <ContractTemplate />
+              </RequirePermission>
+            }
+          />
+          <Route
             path="quotes/:id"
             element={
               <RequirePermission perm={PERM.quotesView}>
-                <QuotePage />
+                <QuoteEditor />
               </RequirePermission>
             }
           />
