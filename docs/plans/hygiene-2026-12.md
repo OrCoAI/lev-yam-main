@@ -323,10 +323,14 @@ The owner has the summary (the session of 2026-12-21).
 - **Decided on the way:**
   - The refresh PR keeps the owner's merge and gains a three-line summary
     ([ADR 0064](../decisions/0064-video-is-made-with-remotion-in-the-repo-guidelines-are-the-leash-refreshed-weekly-by-pr.md),
-    amended). It is still to be built (Tier A).
+    amended), built the same day (Tier A).
   - `ANTHROPIC_API_KEY` is kept, unused; its use needs the owner's yes, since it bills.
 - **Still open inside the credentials line:** the three Meta console answers and the Arize decision (owner's
-  actions 3 and 4, by 12-31).
+  actions 3 and 4, by 12-31). The owner confirmed both old Supabase tokens revoked on 2026-12-21.
+- **Still open outside it:** the GA4 custom dimensions (owner's action 5), on the roadmap as its own line under
+  step 1 since 2026-12-21.
+- **The refresh summary shipped:** [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), merged 2026-12-21. Its
+  acceptance run rebuilt the rolling PR #251 with the block at the top, and #251 was merged the same day.
 
 ## Where this came from
 

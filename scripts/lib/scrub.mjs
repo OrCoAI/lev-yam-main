@@ -30,13 +30,14 @@ const unlink = (text) => text.replace(/(?<![A-Za-z0-9])www\./gi, 'www ').replace
 // markdown (a backtick closes the code span the report renders it in; brackets and
 // parentheses make links; `!` makes an image, which GitHub fetches through camo), then what
 // GitHub links on its own outside a code span: an @mention, an issue reference, a URL.
-export const clean = (value) => unlink(String(value ?? ''))
+// `max` is 80 for a report's table values; the guidelines PR's summary lines take 200.
+export const clean = (value, max = 80) => unlink(String(value ?? ''))
   .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
   .replace(/[`$<>|\\[\]()!@#&*~]/g, ' ')
   .replace(/:\/\//g, ' ')
   .replace(/\s+/g, ' ')
   .trim()
-  .slice(0, 80) || '(empty)'
+  .slice(0, max) || '(empty)'
 
 // Errors get their own clamp: Google's actionable half ("Enable it at …") sits past
 // clean()'s 80-character value limit, and a truncated reason wastes the report's one line.
