@@ -374,9 +374,11 @@ two phones and a PC browser — the owner logged in, the customer on the link.
   could not count (`caller address missing` / `unparsed` / `multiple`) and a private-range one (`private` — always so
   locally, Kong's Docker hop); re-measured: 31 asks from one address, the
   31st refused, a forged `X-Forwarded-For` counted as the same caller. The function's own CORS answers on the
-  tier (staging's origin echoed, any other `null`). **Still open:** IPv6 (no IPv6 route from the Mac —
-  `cf-connecting-ip` was IPv4); the page's `connect-src` and the link opened from `staging.levyam.com` once
-  the branch is there; whether WhatsApp keeps the `#` (the owner's one tap); `audit-grants.mjs` gains the
+  tier (staging's origin echoed, any other `null`). With the branch on staging (merge `51517d4`):
+  the page's `connect-src` is staging's Supabase origin, `noindex` is served, `/quote` is not in `robots.txt`,
+  and the whole sharing walk (publish → open → seen → replace → off → extend) passed 13/13 from
+  `staging.levyam.com`; sharing is left **on** on staging. **Still open:** IPv6 (no IPv6 route from the Mac —
+  `cf-connecting-ip` was IPv4); whether WhatsApp keeps the `#` (the owner's one tap); `audit-grants.mjs` gains the
   matrix's `service_role` check (it leaves `service_role` out today) — stage 9 at the latest.
 - **PRs 7–8** (stages 4–5) — on the customer page `canWrite` and `canApprove` are true only in the demo; each
   turns on for a real link with the function action that backs it. Until then approval is a WhatsApp message.
