@@ -124,7 +124,10 @@ export interface LinkState {
   shown: string[]
   /** the sections the reader opened in a signed view; every other one is folded there */
   unfolded: FoldKey[]
+  /** a change Lev Yam accepted waits for the next version (on a real link: the function says so) */
   changed: boolean
+  /** the customer may still ask to change an event detail (a quote still waiting for an answer) */
+  canRequest: boolean
   requests: Partial<Record<FactKey, ChangeRequest>>
   signed: SignedInfo | null
   /** the drawn signature as a data URL, in memory only */

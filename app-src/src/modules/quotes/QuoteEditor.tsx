@@ -1,6 +1,7 @@
 // The quote screen (/quotes/:id): one working column, phone-first — who the quote is for and
-// where it stands, then three tabs: עריכה (EditTab), מסמך (the A4 sheet, printed to a PDF) and,
-// for a holder of quotes.manage, שיתוף (ShareTab: publishing, the customer's link, validity).
+// where it stands, then the tabs: עריכה (EditTab), שיחה (TalkTab: what the customer wrote and asked
+// to change on the link), for a holder of quotes.manage שיתוף (ShareTab: publishing, the customer's
+// link, validity), and מסמך (the A4 sheet, printed to a PDF).
 // Every change is saved at once; changes made while a write is on its way go out together in
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
@@ -9,8 +10,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
-import { getContractByQuote, getQuote, getSettings, listAllLeadSources, listCatalog, updateQuote } from './api'
-import { openBody, readDefaults, totalsOf } from './content'
+import { getContractByQuote, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
+import { FACT_COL, openBody, readDefaults, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
 import EditTab, { TextBlock } from './EditTab'
 import FlatSheet from './FlatSheet'
@@ -20,6 +21,8 @@ import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
 import ShareTab from './ShareTab'
+import { threadsOf, waitingCount } from './talk'
+import TalkTab from './TalkTab'
 import SaveLine from './SaveLine'
 import { STATUSES } from './types'
 import type { CatalogItem, ContractRow, LeadSource, QuoteRow, QuoteStatus } from './types'
@@ -40,6 +43,8 @@ interface Loaded {
 
 const NOTES_MAX = 2000
 
+type Tab = 'edit' | 'talk' | 'share' | 'doc'
+
 /** One screen per quote: a jump from one quote straight to another starts afresh, so nothing
  *  typed on the first (a change still waiting to be saved) can be written to the second. */
 export default function QuoteEditor() {
@@ -53,7 +58,33 @@ function Editor({ id }: { id: string }) {
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const [tab, setTab] = useState<'edit' | 'doc' | 'share'>('edit')
+  const [tab, setTab] = useState<Tab>('edit')
+  const [talk, setTalk] = useState<OwnerTalk | null>(null)
+  // the conversation could not be read: the tab says so and offers to try again
+  const [talkFailed, setTalkFailed] = useState(false)
+  const [talkAsk, setTalkAsk] = useState(0)
+  // the thread a line's chat button asked for, brought into view when the tab opens
+  const [focus, setFocus] = useState<string | null>(null)
+
+  // the conversation on its own: a screen whose quote opens is not held up by it, and the tab
+  // reads it again each time it opens (the customer may have written meanwhile)
+  const onTalkTab = tab === 'talk'
+  useEffect(() => {
+    let alive = true
+    getTalk(id).then(
+      (t) => {
+        if (!alive) return
+        setTalk(t)
+        setTalkFailed(false)
+      },
+      () => alive && setTalkFailed(true),
+    )
+    return () => {
+      alive = false
+    }
+  }, [id, onTalkTab, talkAsk])
+  const threads = useMemo(() => (talk ? threadsOf(talk) : []), [talk])
+  const waiting = talk ? waitingCount(talk, threads) : 0
 
   useEffect(() => {
     let alive = true
@@ -156,9 +187,23 @@ function Editor({ id }: { id: string }) {
       {body.kind === 'vertical' && totals ? (
         <>
           <div className="qe-tabs" role="tablist">
-            {(canManage ? (['edit', 'doc', 'share'] as const) : (['edit', 'doc'] as const)).map((k) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
-                {{ edit: qt.edit, doc: qt.tabDoc, share: qt.tabShare }[k]}
+            {(canManage ? (['edit', 'talk', 'share', 'doc'] as const) : (['edit', 'talk', 'doc'] as const)).map((k) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={tab === k}
+                onClick={() => {
+                  setFocus(null)
+                  setTab(k)
+                }}
+              >
+                {{ edit: qt.edit, talk: qt.tabTalk, doc: qt.tabDoc, share: qt.tabShare }[k]}
+                {k === 'talk' && waiting > 0 && (
+                  <span className="badge qe-badge-new" aria-label={qt.tkWaiting(waiting)}>
+                    {waiting}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -174,9 +219,50 @@ function Editor({ id }: { id: string }) {
                 catalog={loaded.catalog}
                 onRow={save}
                 onContent={(content) => save({ content })}
+                asks={
+                  talk
+                    ? {
+                        requests: talk.requests,
+                        threads,
+                        onThread: (anchor) => {
+                          setFocus(anchor)
+                          setTab('talk')
+                        },
+                      }
+                    : undefined
+                }
               />
               {notes}
             </>
+          ) : tab === 'talk' ? (
+            talk ? (
+              <TalkTab
+                row={row}
+                content={body.content}
+                talk={talk}
+                threads={threads}
+                canManage={canManage}
+                ready={!saving.pending && !saving.saveError?.kept}
+                focus={focus}
+                onTalk={setTalk}
+                // only the detail that was accepted, and only if it was not edited on this screen
+                // meanwhile: a change of it or of another one still on its way stays
+                onAccepted={(q, field, before) =>
+                  setRow((r) => (r && r[FACT_COL[field]] === before ? { ...r, [FACT_COL[field]]: q[FACT_COL[field]] } : r))
+                }
+              />
+            ) : talkFailed ? (
+              <div className="qe-card qe-stack">
+                <p className="qe-hint">{qt.tkLoadFailed}</p>
+                <div className="qe-row">
+                  <button type="button" className="btn-ghost qe-sm" onClick={() => setTalkAsk((n) => n + 1)}>
+                    {qt.edRetry}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="qe-card muted">{qt.loading}</div>
+            )
           ) : tab === 'share' && canManage ? (
             <ShareTab
               row={row}

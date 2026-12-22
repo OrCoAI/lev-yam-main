@@ -1,9 +1,13 @@
 // quote-link — the customer's way to one shared quote (ADR 0083,
 // docs/plans/quotes-shared-document.md). The only path from outside to a quote.
 //
-// POST JSON { action, token, version? }:
-//   view → the latest published version of the token's quote (quotes.link_view)
-//   seen → the customer's page shows `version`          (quotes.link_seen)
+// POST JSON { action, token, version?, … }:
+//   view    → the latest published version of the token's quote, with its
+//             conversation                                 (quotes.link_view)
+//   seen    → the customer's page shows `version`          (quotes.link_seen)
+//   comment → { version, anchor, text, name }: a message   (quotes.link_comment)
+//   request → { version, field, a, b }: ask to change an event detail; `a`
+//             null takes the request back                  (quotes.link_request)
 // There is no login: the token, carried in the link's fragment, is the key.
 // Every rule — the link on or off, sharing as a whole, validity, the rate
 // limits — is the database's (65_quotes_share.sql); this function checks the
@@ -18,7 +22,8 @@
 // Answers: 200 the result · 403 an origin not allowed · 405 not a POST ·
 // 411 / 413 no length, or a body too long · 400 a malformed body ·
 // 404 an unknown or closed link (alike, so nothing tells them apart) ·
-// 409 a version that is no longer the latest · 429 too many asks ·
+// 409 a version that is no longer the latest, or a quote that no longer takes
+// what was sent · 422 a message or a value that cannot be stored · 429 too many asks ·
 // 502 the database did not answer. Neither an answer nor a log line ever
 // carries the token, the address or anything from the quote.
 
@@ -40,8 +45,15 @@ const admin = createClient(
 const db = admin.schema('quotes')
 
 const TOKEN = /^[A-Za-z0-9_-]{22}$/
-const MAX_BODY = 1024
-const STATUS: Record<string, number> = { not_found: 404, stale: 409, rate_limited: 429 }
+// a message of 2000 characters, each up to four bytes in UTF-8, with its name and the envelope
+const MAX_BODY = 12 * 1024
+const STATUS: Record<string, number> = { not_found: 404, stale: 409, closed: 409, invalid: 422, rate_limited: 429 }
+const ACTIONS = new Set(['view', 'seen', 'comment', 'request'])
+
+/** a whole number from 1 to a million, or null */
+const versionOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1_000_000 ? v : null)
+/** a string of at most `max` UTF-16 units, or null (the database checks the real limits) */
+const str = (v: unknown, max: number): string | null => (typeof v === 'string' && v.length <= max ? v : null)
 
 // a link's answer is never cached, by the browser or on the way
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' }
@@ -179,25 +191,42 @@ Deno.serve(async (req) => {
     const raw = await req.text()
     if (raw.length > MAX_BODY) return reply({ error: 'too_large' }, 413, origin)
     const body = parseObject(raw)
-    if (!body || (body.action !== 'view' && body.action !== 'seen')) return reply({ error: 'bad_request' }, 400, origin)
+    if (!body || typeof body.action !== 'string' || !ACTIONS.has(body.action)) return reply({ error: 'bad_request' }, 400, origin)
     const token = body.token
     if (typeof token !== 'string' || !TOKEN.test(token)) return reply({ error: 'not_found' }, 404, origin)
 
     const ip = await callerDigest(req)
     let res
+    const v = versionOf(body.version)
     if (body.action === 'view') {
       res = await db.rpc('link_view', { p_token: token, p_ip: ip })
-    } else {
-      const v = body.version
-      if (typeof v !== 'number' || !Number.isInteger(v) || v < 1 || v > 1_000_000) return reply({ error: 'bad_request' }, 400, origin)
+    } else if (v === null) {
+      return reply({ error: 'bad_request' }, 400, origin)
+    } else if (body.action === 'seen') {
       res = await db.rpc('link_seen', { p_token: token, p_ip: ip, p_version: v })
+    } else if (body.action === 'comment') {
+      const anchor = str(body.anchor, 110)
+      const text = str(body.text, 4000)
+      const name = str(body.name, 160)
+      if (anchor === null || text === null || name === null) return reply({ error: 'bad_request' }, 400, origin)
+      res = await db.rpc('link_comment', { p_token: token, p_ip: ip, p_version: v, p_anchor: anchor, p_body: text, p_name: name })
+    } else {
+      const field = str(body.field, 20)
+      const a = body.a === null ? null : str(body.a, 160)
+      const b = str(body.b ?? '', 10)
+      if (field === null || (a === null && body.a !== null) || b === null) return reply({ error: 'bad_request' }, 400, origin)
+      res = await db.rpc('link_request', { p_token: token, p_ip: ip, p_version: v, p_field: field, p_a: a, p_b: b })
     }
     const data = res.data as Record<string, unknown> | null
     if (res.error || !data || typeof data !== 'object') {
       console.error('quote-link: database', res.error?.code ?? 'no_data')
       return reply({ error: 'unavailable' }, 502, origin)
     }
-    if (typeof data.error === 'string') return reply({ error: data.error }, STATUS[data.error] ?? 502, origin)
+    if (typeof data.error === 'string') {
+      // the reason a message or a value was refused is the database's own bilingual sentence
+      const why = data.error === 'invalid' && typeof data.why === 'string' ? { why: data.why } : {}
+      return reply({ error: data.error, ...why }, STATUS[data.error] ?? 502, origin)
+    }
     return reply(data, 200, origin)
   } catch (e) {
     console.error('quote-link: failed', e instanceof Error ? e.name : 'unknown')

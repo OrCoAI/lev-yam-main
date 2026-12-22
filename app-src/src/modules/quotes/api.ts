@@ -7,7 +7,9 @@ import type { QuoteDefaults } from './content'
 import type { Clause, Fact, Template } from './contract'
 import type {
   CatalogItem,
+  ChangeRequestRow,
   ChecklistItem,
+  CommentRow,
   ContractRow,
   ContractStatus,
   LeadSource,
@@ -17,6 +19,7 @@ import type {
   QuoteStatus,
   QuoteVersionRow,
   ShareLinkRow,
+  ThreadRow,
 } from './types'
 
 export interface AllData {
@@ -222,6 +225,53 @@ export async function setShareLink(quoteId: string, action: LinkAction): Promise
 /** A new last day for the quote; an expired quote opens again. Returns the quote as stored. */
 export async function extendValidity(quoteId: string, until: string): Promise<QuoteRow> {
   const { data, error } = await quotes().rpc('extend_validity', { p_quote: quoteId, p_until: until })
+  if (error) throw new Error(error.message)
+  return data as QuoteRow
+}
+
+// ── the conversation (66_quotes_comments.sql): read at quotes.view; every write is a function
+//    that checks quotes.manage + quotes.view itself ──
+
+export interface OwnerTalk {
+  comments: CommentRow[]
+  threads: ThreadRow[]
+  /** the requests still waiting for a decision */
+  requests: ChangeRequestRow[]
+}
+
+export async function getTalk(quoteId: string): Promise<OwnerTalk> {
+  const [c, t, r] = await Promise.all([
+    quotes().from('comments').select('id, quote_id, anchor, side, author_name, body, version, created_at').eq('quote_id', quoteId).order('id'),
+    quotes().from('comment_threads').select('quote_id, anchor, resolved, handled_at').eq('quote_id', quoteId),
+    quotes()
+      .from('change_requests')
+      .select('id, quote_id, field, value_a, value_b, created_at')
+      .eq('quote_id', quoteId)
+      .eq('status', 'pending')
+      .order('id'),
+  ])
+  for (const res of [c, t, r]) if (res.error) throw new Error(res.error.message)
+  return {
+    comments: (c.data ?? []) as CommentRow[],
+    threads: (t.data ?? []) as ThreadRow[],
+    requests: (r.data ?? []) as ChangeRequestRow[],
+  }
+}
+
+/** Lev Yam's answer in a thread; it also marks what the customer wrote there as seen. */
+export async function postReply(quoteId: string, anchor: string, body: string): Promise<void> {
+  const { error } = await quotes().rpc('post_reply', { p_quote: quoteId, p_anchor: anchor, p_body: body })
+  if (error) throw new Error(error.message)
+}
+
+export async function setThreadResolved(quoteId: string, anchor: string, resolved: boolean): Promise<void> {
+  const { error } = await quotes().rpc('set_thread_resolved', { p_quote: quoteId, p_anchor: anchor, p_resolved: resolved })
+  if (error) throw new Error(error.message)
+}
+
+/** Accepting writes the detail into the quote in the same statement; returns the quote as stored. */
+export async function decideRequest(id: number, accept: boolean): Promise<QuoteRow> {
+  const { data, error } = await quotes().rpc('decide_request', { p_request: id, p_accept: accept })
   if (error) throw new Error(error.message)
   return data as QuoteRow
 }

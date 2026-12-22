@@ -2026,9 +2026,12 @@ begin
   select string_agg(p.oid::regprocedure::text, ', ') into bad
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'quotes' and has_function_privilege('service_role', p.oid, 'execute')
-    and p.oid not in ('quotes.link_view(text,text)'::regprocedure, 'quotes.link_seen(text,text,integer)'::regprocedure);
+    and p.oid not in ('quotes.link_view(text,text)'::regprocedure, 'quotes.link_seen(text,text,integer)'::regprocedure,
+                      -- the conversation's two (66_quotes_comments.sql)
+                      'quotes.link_comment(text,text,integer,text,text,text)'::regprocedure,
+                      'quotes.link_request(text,text,integer,text,text,text)'::regprocedure);
   if bad is not null then
-    raise exception 'FAIL: service_role can run a quotes function besides the two link functions: %', bad;
+    raise exception 'FAIL: service_role can run a quotes function besides the link functions: %', bad;
   end if;
   raise notice 'ok: the sharing helpers and the link functions are closed to clients; the doors are open to a signed-in user; the tables are read-only to clients';
 end $$;
@@ -2441,6 +2444,542 @@ select pg_temp.assert_rows('view without manage: ...but not the link (its token 
   $q$ select 1 from quotes.share_links $q$, 0);
 reset role;
 rollback to savepoint quotes_share;
+
+-- =====================================================================
+--  CONVERSATION — comments and change requests on a shared quote
+--  (66_quotes_comments.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_talk;
+-- (the SHARING block's helper went with its savepoint)
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.talk_trim(text)', 'quotes.link_turn(uuid,text,integer)', 'quotes.talk_text_problem(text,integer,boolean)', 'quotes.anchor_shown(jsonb,text)',
+                          'quotes.request_problem(text,text,text)', 'quotes.link_talk(uuid,integer,boolean)',
+                          'quotes.link_write_gate(text,text,integer)'];
+  doors   text[] := array['quotes.post_reply(uuid,text,text)', 'quotes.set_thread_resolved(uuid,text,boolean)',
+                          'quotes.decide_request(bigint,boolean)'];
+  links   text[] := array['quotes.link_view(text,text)', 'quotes.link_comment(text,text,integer,text,text,text)',
+                          'quotes.link_request(text,text,integer,text,text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a conversation helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run a conversation helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a conversation door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in ('post_reply', 'set_thread_resolved', 'decide_request', 'link_comment', 'link_request',
+                      'link_write_gate', 'link_turn', 'link_talk', 'talk_trim', 'talk_text_problem', 'anchor_shown', 'request_problem')
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: a conversation function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(t || ':' || r || ':' || priv, ', ') into bad
+  from unnest(array['quotes.comments', 'quotes.comment_threads', 'quotes.change_requests']) t,
+       unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, t, priv) or (priv in ('INSERT', 'UPDATE', 'REFERENCES')
+                                              and has_any_column_privilege(r, t, priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: a conversation table is writable by a client role: %', bad;
+  end if;
+  if has_table_privilege('anon', 'quotes.comments', 'SELECT') then
+    raise exception 'FAIL: anon can read the conversation';
+  end if;
+  select string_agg(c.relname, ', ') into bad from pg_class c
+  where c.oid in ('quotes.comments'::regclass, 'quotes.comment_threads'::regclass, 'quotes.change_requests'::regclass)
+    and not c.relrowsecurity;
+  if bad is not null then
+    raise exception 'FAIL: RLS is off on %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes'
+             and tablename in ('comments', 'comment_threads', 'change_requests') and cmd <> 'SELECT') then
+    raise exception 'FAIL: a conversation table has a client write policy';
+  end if;
+  raise notice 'ok: the conversation''s helpers and link functions are closed to clients; its doors are open to a signed-in user; its tables are read-only to clients';
+end $$;
+
+-- a published vertical quote with two lines, and one never published
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'RLS-TEST-TK', 'rls-test talk', 'rls contact',
+        '050-2222222', 'rls@talk.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"t1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100},
+           {"id":"t2","vertical":"food","name":"rls food","desc":"","qty":2,"price":10}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000005b2', 'RLS-TEST-TK-DRAFT', 'rls-test draft', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[{"id":"u1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005b1', 0, '');
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005b1', 'create');
+reset role;
+
+-- the Edge Function's calls, each in a fresh minute and from a fresh address
+-- (the limits are tested on their own below)
+create function pg_temp.tk() returns text language sql as $$
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+$$;
+create function pg_temp.lc(ver integer, anchor text, body text, nm text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_comment(pg_temp.tk(), gen_random_uuid()::text, ver, anchor, body, nm)
+$$;
+create function pg_temp.lr(ver integer, field text, a text, b text default '') returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_request(pg_temp.tk(), gen_random_uuid()::text, ver, field, a, b)
+$$;
+create function pg_temp.talk() returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.tk(), gen_random_uuid()::text) -> 'talk'
+$$;
+
+-- who may do what
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the messages',
+  $q$ select 1 from quotes.comments $q$);
+select pg_temp.assert_denied('anon cannot read the change requests',
+  $q$ select 1 from quotes.change_requests $q$);
+select pg_temp.assert_denied('anon cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+select pg_temp.assert_denied('anon cannot write as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'general', 'x', 'y') $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff (no quotes.view): reads no message, thread or request',
+  $q$ select 1 from quotes.comments union all select 1 from quotes.comment_threads
+      union all select 1 from quotes.change_requests $q$, 0);
+select pg_temp.assert_raises('staff: cannot answer (no quotes.manage)',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot mark a thread handled',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot decide a request',
+  $q$ select quotes.decide_request(1, true) $q$, '(quotes.manage)');
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot write as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'general', 'x', 'y') $q$);
+select pg_temp.assert_denied('owner: ...nor ask for a change as the customer',
+  $q$ select quotes.link_request('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'guests', '9', '') $q$);
+select pg_temp.assert_denied('owner: ...nor call the gate behind both',
+  $q$ select quotes.link_write_gate('AAAAAAAAAAAAAAAAAAAAAA', '', 1) $q$);
+select pg_temp.assert_denied('owner: cannot write a message directly',
+  $q$ insert into quotes.comments (quote_id, anchor, side, body, version)
+      values ('cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'x', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor a request',
+  $q$ insert into quotes.change_requests (quote_id, field, value_a, version)
+      values ('cccccccc-0000-0000-0000-0000000005b1', 'guests', '9', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor mark a thread directly',
+  $q$ insert into quotes.comment_threads (quote_id, anchor) values ('cccccccc-0000-0000-0000-0000000005b1', 'general') $q$);
+reset role;
+
+-- the customer writes
+select pg_temp.assert_rows('link: before anything is written, the conversation is empty and a change may be asked for',
+  $q$ select 1 where pg_temp.talk() = '{"threads":[],"requests":[],"changed":false,"canRequest":true}' $q$, 1);
+select pg_temp.assert_rows('comment: the customer writes on the quote as a whole, trimmed, with a name',
+  $q$ select 1 where pg_temp.lc(1, 'general', '  שאלה  ', ' דנה ') @>
+        '{"talk":{"threads":[{"anchor":"general","msgs":[{"who":"you","name":"דנה","text":"שאלה","isNew":false}]}]}}' $q$, 1);
+select pg_temp.assert_rows('comment: ...and on a line the version shows',
+  $q$ select 1 where pg_temp.lc(1, 'line:t1', 'on the venue', 'דנה') -> 'talk' -> 'threads' @> '[{"anchor":"line:t1"}]' $q$, 1);
+select pg_temp.assert_rows('comment: stored as the customer''s, with the version it was written on',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and side = 'customer' and author is null and version = 1 $q$, 2);
+select pg_temp.assert_rows('comment: a line the version does not show is refused',
+  $q$ select 1 where pg_temp.lc(1, 'line:nope', 'x', 'y') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: ...and so is a clause (the link shows no contract yet) and no anchor',
+  $q$ select 1 where pg_temp.lc(1, 'clause:c1', 'x', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, null, 'x', 'y') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: a version that is not on the link is stale',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"stale"}'
+      and pg_temp.lc(null, 'general', 'x', 'y') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('comment: empty, too long, or holding a control character is refused, with the reason',
+  $q$ select 1 where pg_temp.lc(1, 'general', '   ', 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', repeat('x', 2001), 'y') ->> 'why' like 'ההודעה ארוכה%'
+      and pg_temp.lc(1, 'general', 'a' || chr(7) || 'b', 'y') ->> 'why' like '%תווים%'
+      and pg_temp.lc(1, 'general', 'line one' || chr(10) || chr(9) || 'line two', 'y') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: a message of line breaks and tabs only is empty',
+  $q$ select 1 where pg_temp.lc(1, 'general', E'\n\t\r\n', 'y') ->> 'why' like 'ההודעה ריקה%' $q$, 1);
+select pg_temp.assert_rows('comment: a character that turns the text around, hides or is a C1 control is refused',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'abc' || chr(8238) || 'def', 'y') ->> 'why' like '%תווים%'
+      and pg_temp.lc(1, 'general', 'a' || chr(8294) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(65279) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(8232) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(133) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', 'דנה' || chr(8238)) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', 'abc' || chr(8238) || 'def') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: nothing visible is empty, and invisible characters that hide text are refused',
+  $q$ select 1 where pg_temp.lc(1, 'general', chr(160) || chr(12288) || chr(8207), 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', 'x', chr(160)) ->> 'why' like 'השם חסר%'
+      and pg_temp.lc(1, 'general', 'a' || chr(8203) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(917601) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(8288) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', chr(8203)) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', chr(12644) || chr(10240) || chr(8199) || chr(8239), 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', 'a' || chr(917760) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(65024) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(173) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', chr(1564), 'y') ->> 'why' like 'ההודעה ריקה%' $q$, 1);
+select pg_temp.assert_rows('comment: ...while the marks Hebrew and Arabic keyboards type are kept',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'שלום' || chr(8207) || ' 3 ' || chr(128104) || chr(8205) || chr(128105), 'דנה') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: the name is one line of at most 80, and required',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', repeat('n', 81)) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', null) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', ' ') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: a bad name is refused as the name, not as the message',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', ' ') ->> 'why' like 'השם חסר%' $q$, 1);
+select pg_temp.assert_rows('comment: nothing of the refused ones was kept',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' $q$, 4);
+select pg_temp.assert_rows('link: messages are numbered within the quote, from 1, never by the table''s ids',
+  $q$ select 1 where pg_temp.talk() #> '{threads,0,msgs,0,seq}' = '1'
+      and (select array_agg((m ->> 'seq')::int order by (m ->> 'seq')::int)
+           from jsonb_array_elements(pg_temp.talk() -> 'threads') t, jsonb_array_elements(t -> 'msgs') m)
+          = array[1, 2, 3, 4] $q$, 1);
+select pg_temp.assert_rows('comment: an unknown token answers not_found',
+  $q$ select 1 where quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', 'x1', 1, 'general', 'x', 'y') = '{"error":"not_found"}' $q$, 1);
+
+-- the customer asks for changes; the quote does not change
+select pg_temp.assert_rows('request: more participants waits, and the quote still says 25',
+  $q$ select 1 where pg_temp.lr(1, 'guests', '40') -> 'talk' -> 'requests' = '[{"field":"guests","a":"40","b":""}]'
+      and (select guests from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1') = '25' $q$, 1);
+select pg_temp.assert_rows('request: asking for what the version already shows withdraws the request',
+  $q$ select 1 where pg_temp.lr(1, 'guests', '25') -> 'talk' -> 'requests' = '[]' $q$, 1);
+-- (a step that writes runs as its own statement: one statement reads one snapshot,
+-- and the terms of its WHERE may run in any order)
+do $$
+declare r jsonb;
+begin
+  perform pg_temp.lr(1, 'guests', '40');
+  perform pg_temp.lr(1, 'guests', '40');
+  r := pg_temp.lr(1, 'guests', '50') -> 'talk' -> 'requests';
+  if r <> '[{"field":"guests","a":"50","b":""}]' then
+    raise exception 'FAIL: request: another value did not replace the waiting one: %', r;
+  end if;
+  if (select string_agg(status, ',' order by id) from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1') <> 'withdrawn,replaced,pending' then
+    raise exception 'FAIL: request: asking twice for one value did not keep one request';
+  end if;
+  raise notice 'ok: request: asking twice for one value keeps one request; another value replaces it';
+  r := pg_temp.lr(1, 'date', (pg_temp.il_today() + 5)::text);
+  if not r -> 'talk' -> 'requests' @> '[{"field":"date"}]' then
+    raise exception 'FAIL: request: a date from today on was refused: %', r;
+  end if;
+  r := pg_temp.lr(1, 'hours', '10:00', '18:00');
+  if not r -> 'talk' -> 'requests' @> '[{"field":"hours","a":"10:00","b":"18:00"}]' then
+    raise exception 'FAIL: request: real hours were refused: %', r;
+  end if;
+  r := pg_temp.lr(1, 'date', null) -> 'talk' -> 'requests';
+  if r <> '[{"field":"guests","a":"50","b":""},{"field":"hours","a":"10:00","b":"18:00"}]' then
+    raise exception 'FAIL: request: a request with no value did not withdraw: %', r;
+  end if;
+  raise notice 'ok: request: a date from today on and real hours wait; a request with no value withdraws';
+  if pg_temp.lr(1, 'hours', '09:00', '16:00') -> 'talk' -> 'requests' @> '[{"field":"hours"}]' then
+    raise exception 'FAIL: request: the hours the version shows, asked again, did not withdraw';
+  end if;
+  perform pg_temp.lr(1, 'hours', '10:00', '18:00');
+  raise notice 'ok: request: the hours the version shows, asked again, withdraw';
+end $$;
+select pg_temp.assert_rows('request: a bad value is refused with the reason',
+  $q$ select 1 where pg_temp.lr(1, 'hours', '16:00', '09:00') ->> 'why' like 'שעת הסיום%'
+      and pg_temp.lr(1, 'hours', '25:00', '26:00') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'guests', '0') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'guests', '1000') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', (pg_temp.il_today() - 1)::text) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', '2027-02-30') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', (pg_temp.il_today() + 1101)::text) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', repeat('c', 81)) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'type', 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'phone', '050') ->> 'why' like 'פרט שאי אפשר%'
+      and pg_temp.lr(1, null, '1') ->> 'error' = 'invalid'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('request: none of it touched the quote',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and guests = '25' and hours = '09:00–16:00' and event_date = current_date + 20 $q$, 1);
+
+-- Lev Yam reads and answers
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('manager: reads the four messages and the two waiting requests',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+      union all select 1 from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and status = 'pending' $q$, 6);
+select pg_temp.assert_denied('manager: cannot change a message',
+  $q$ update quotes.comments set body = 'x' $q$);
+select pg_temp.assert_denied('manager: ...nor a request (a decision goes through decide_request)',
+  $q$ update quotes.change_requests set status = 'accepted' $q$);
+select pg_temp.assert_ok('manager: answers on the quote as a whole',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', '  תשובה  ') $q$);
+select pg_temp.assert_rows('reply: stored as Lev Yam''s, by the one who wrote it, and the thread is handled',
+  $q$ select 1 from quotes.comments c join quotes.comment_threads t using (quote_id, anchor)
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and c.side = 'owner' and c.body = 'תשובה'
+        and c.author_name is null and c.author = 'aaaaaaaa-0000-0000-0000-000000000002'
+        and t.handled_at is not null and not t.resolved $q$, 1);
+select pg_temp.assert_raises('reply: not on a line the customer cannot see',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'line:nope', 'x') $q$, 'אין שיחה כזאת');
+select pg_temp.assert_raises('reply: not on a quote never published',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b2', 'general', 'x') $q$, 'עוד לא פורסמה');
+select pg_temp.assert_raises('reply: not an empty one',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', ' ') $q$, 'ההודעה ריקה');
+select pg_temp.assert_raises('reply: not one holding a control character',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'a' || chr(27)) $q$, 'תווים');
+select pg_temp.assert_raises('handled: only a thread that exists',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', true) $q$, 'אין שיחה כזאת');
+reset role;
+
+-- what is new to the customer: Lev Yam's messages after the page last reported a version shown
+update quotes.share_links set seen_at = now() - interval '1 minute'
+where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: the reply is new to a customer who looked before it came',
+  $q$ select 1 where pg_temp.talk() -> 'threads' @>
+        '[{"anchor":"general","msgs":[{"who":"us","name":null,"text":"תשובה","isNew":true}]}]' $q$, 1);
+-- (a reply is stamped by the clock, not the transaction's start: so is this visit)
+update quotes.share_links set seen_at = clock_timestamp() where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: ...and not after the page reported the version shown again; the customer''s own never are',
+  $q$ select 1 where not pg_temp.talk() @> '{"threads":[{"msgs":[{"isNew":true}]}]}' $q$, 1);
+
+-- handled, and reopened by the customer
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: marks the thread handled',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$);
+reset role;
+select pg_temp.assert_rows('comment: the customer writes on the handled thread',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'עוד שאלה', 'דנה') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: ...which reopens it',
+  $q$ select 1 from quotes.comment_threads
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and anchor = 'general' and not resolved $q$, 1);
+
+-- deciding
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: accepts the participants request',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'guests' and status = 'pending'), true) $q$);
+select pg_temp.assert_ok('manager: accepts the hours request',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'hours' and status = 'pending'), true) $q$);
+select pg_temp.assert_rows('decide: accepting writes the detail into the working copy, by the one who decided',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and q.guests = '50' and q.hours = '10:00–18:00'
+      and (select count(*) from quotes.change_requests r where r.quote_id = q.id and r.status = 'accepted'
+             and r.decided_at is not null and r.decided_by = 'aaaaaaaa-0000-0000-0000-000000000002') = 2 $q$, 1);
+select pg_temp.assert_raises('decide: a request already decided is not decided again',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'guests' and status = 'accepted'), false) $q$, 'כבר הוחלט');
+select pg_temp.assert_raises('decide: ...nor one that was replaced',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and status = 'replaced'), true) $q$, 'כבר הוחלט');
+select pg_temp.assert_raises('decide: an unknown request',
+  $q$ select quotes.decide_request(-1, true) $q$, 'הבקשה לא נמצאה');
+select pg_temp.assert_raises('decide: a decision is yes or no',
+  $q$ select quotes.decide_request(-1, null) $q$, 'אישור או דחייה');
+reset role;
+select pg_temp.assert_rows('link: the customer still sees the version — told a change is coming, nothing waiting',
+  $q$ select 1 where pg_temp.talk() @> '{"requests":[],"changed":true}'
+      and (select doc ->> 'guests' from quotes.quote_versions
+           where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and version = 1) = '25' $q$, 1);
+select pg_temp.assert_rows('request: a declined one changes nothing on the quote',
+  $q$ select 1 where pg_temp.lr(1, 'type', 'ערב חברה') ? 'talk' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.decide_request((select id from quotes.change_requests
+  where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'type' and status = 'pending'), false);
+select pg_temp.assert_rows('decide: ...declined, and the type is unchanged',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1' and event_type = 'יום צוות' $q$, 1);
+
+-- a new version: the conversation follows the lines it shows
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"t1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+    "vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005b1', 1, '');
+reset role;
+select pg_temp.assert_rows('comment: a screen still on version 1 is stale',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', 'y') = '{"error":"stale"}' $q$, 1);
+-- (decisions and versions are stamped by the clock under the quote's lock: version 2 came after them)
+select pg_temp.assert_rows('link: after the new version the change is in the copy, no longer announced',
+  $q$ select 1 where pg_temp.talk() @> '{"changed":false}' $q$, 1);
+select pg_temp.assert_rows('comment: on a line of version 2',
+  $q$ select 1 where pg_temp.lc(2, 'line:t1', 'ok', 'דנה') ? 'talk' $q$, 1);
+-- a line removed later: its thread stays with Lev Yam, gone from the customer's page
+insert into quotes.comments (quote_id, anchor, side, author_name, body, version)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', 'customer', 'דנה', 'old line', 1);
+insert into quotes.comment_threads (quote_id, anchor) values ('cccccccc-0000-0000-0000-0000000005b1', 'line:t2');
+select pg_temp.assert_rows('link: a thread on a line the version no longer shows is not on the page',
+  $q$ select 1 where not pg_temp.talk() -> 'threads' @> '[{"anchor":"line:t2"}]'
+      and pg_temp.talk() -> 'threads' @> '[{"anchor":"line:t1"}]' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('reply: Lev Yam can still answer a thread whose line has gone',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', 'x') $q$);
+reset role;
+
+-- what closes the conversation
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('approved: the customer may still write, but asks for no change',
+  $q$ select 1 where pg_temp.talk() @> '{"canRequest":false}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"closed"}'
+      and pg_temp.lc(2, 'general', 'x', 'y') -> 'talk' @> '{"canRequest":false}' $q$, 1);
+update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() - 1
+where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('expired: no message and no request',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"closed"}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"closed"}'
+      and pg_temp.talk() @> '{"canRequest":false}' $q$, 1);
+update quotes.quotes set valid_until = pg_temp.il_today() + 3 where id = 'cccccccc-0000-0000-0000-0000000005b1';
+update quotes.settings set sharing_enabled = false;
+select pg_temp.assert_rows('sharing off: a write answers like an unknown link',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"not_found"}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"not_found"}' $q$, 1);
+update quotes.settings set sharing_enabled = true;
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link off: ...and so does a write on a switched-off link',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"not_found"}' $q$, 1);
+update quotes.share_links set enabled = true where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('archived: Lev Yam does not answer on an archived quote',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, 'בארכיון');
+reset role;
+update quotes.quotes set archived = false where id = 'cccccccc-0000-0000-0000-0000000005b1';
+
+-- the write limit: ten a minute per link, on top of 65's
+delete from quotes.link_rate;
+do $$
+declare
+  i integer;
+  r jsonb;
+begin
+  for i in 1..10 loop
+    r := quotes.link_comment(pg_temp.tk(), 'wr-' || i, 2, 'general', 'm' || i, 'דנה');
+    if not r ? 'talk' then
+      raise exception 'FAIL: write limit: write % was refused: %', i, r;
+    end if;
+  end loop;
+  if quotes.link_request(pg_temp.tk(), 'wr-11', 2, 'guests', '70', '') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: write limit: an 11th write in a minute was answered';
+  end if;
+  if not quotes.link_view(pg_temp.tk(), 'wr-12') ? 'state' then
+    raise exception 'FAIL: write limit: reading stopped with the writes';
+  end if;
+  if exists (select 1 from quotes.link_rate where position(pg_temp.tk() in bucket) > 0) then
+    raise exception 'FAIL: write limit: the link is kept in the counter as it is, not as a hash';
+  end if;
+  raise notice 'ok: write limit: ten writes a minute per link, reading goes on; the link is counted as a hash';
+end $$;
+
+-- the caps: the customer stops at 400 of theirs or 450 in all, Lev Yam at 500; 200 requests
+insert into quotes.comments (quote_id, anchor, side, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'fill', 2
+from generate_series(1, 450 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.assert_rows('cap: at 450 in all the customer stops, with fewer than 400 of theirs',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') ->> 'why' like '%מלאה%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('cap: ...and Lev Yam can still answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+delete from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and body = 'fill';
+insert into quotes.comments (quote_id, anchor, side, author_name, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'customer', 'דנה', 'fill', 2
+from generate_series(1, 400 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and side = 'customer'));
+select pg_temp.assert_rows('cap: a quote holding 400 of the customer''s messages takes no more from them',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') ->> 'why' like '%מלאה%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('cap: ...while Lev Yam can still answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+insert into quotes.comments (quote_id, anchor, side, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'fill', 2
+from generate_series(1, 500 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('cap: at 500 in all, Lev Yam too is refused',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, 'מלאה');
+reset role;
+insert into quotes.change_requests (quote_id, field, value_a, version, status, decided_at)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'guests', '9', 2, 'withdrawn', now()
+from generate_series(1, 200 - (select count(*) from quotes.change_requests
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.assert_rows('cap: a quote with 200 requests takes no new one; withdrawing still works',
+  $q$ select 1 where pg_temp.lr(2, 'guests', '70') ->> 'why' like 'יותר מדי%'
+      and pg_temp.lr(2, 'guests', null) ? 'talk' $q$, 1);
+
+-- signed: no change is accepted (declining still is)
+insert into quotes.change_requests (quote_id, field, value_a, version)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'contact', 'someone else', 2);
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('decide: after signing a change is not accepted',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'contact' and status = 'pending'), true) $q$, 'ההסכם נחתם');
+select pg_temp.assert_ok('decide: ...but it can be declined',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'contact' and status = 'pending'), false) $q$);
+reset role;
+select pg_temp.assert_rows('signed: the contact is unchanged',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1' and contact_person = 'rls contact' $q$, 1);
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role writes as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, 'general', 'x', 'y') $q$);
+select pg_temp.assert_denied('...and reads none of the conversation''s tables',
+  $q$ select 1 from quotes.comments $q$);
+select pg_temp.assert_denied('...nor calls an owner door',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+
+-- quotes.manage without quotes.view, and the other way round
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-talkmanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-talk-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-talk-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-talk-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot mark a thread',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot decide (it returns the whole quote)',
+  $q$ select quotes.decide_request(-1, true) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads none of the conversation',
+  $q$ select 1 from quotes.comments union all select 1 from quotes.comment_threads
+      union all select 1 from quotes.change_requests $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-talk-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-talk-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the threads',
+  $q$ select 1 from quotes.comment_threads where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' $q$, 3);
+select pg_temp.assert_raises('view without manage: cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.manage)');
+reset role;
+rollback to savepoint quotes_talk;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

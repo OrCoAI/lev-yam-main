@@ -4,52 +4,95 @@
 // No cookie, no referrer, no cache, no redirect; the token travels in the body, never in a URL,
 // and is never written into an error.
 import type { Loaded } from './load'
-import { readLink } from './read'
+import { readLink, readTalk, type Talk } from './read'
 
 const ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL ?? ''}/functions/v1/quote-link`
-
-const call = (body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> =>
-  fetch(ENDPOINT, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    credentials: 'omit',
-    cache: 'no-store',
-    referrerPolicy: 'no-referrer',
-    redirect: 'error',
-    signal,
-  })
-
-/** open: the published version · closed: the link opens nothing (unknown, off, replaced, over) ·
- *  failed: no answer that could be read (offline, too many asks, a fault) — worth trying again */
-type LinkAnswer = { kind: 'open'; loaded: Loaded } | { kind: 'closed' } | { kind: 'failed' }
 
 /** how long the page waits for an answer before it offers to try again (a stalled connection
  *  — a captive portal, a handover between networks — would otherwise never end) */
 const WAIT_MS = 15_000
 
-export async function fetchLink(token: string, signal: AbortSignal): Promise<LinkAnswer> {
-  // the caller's signal or the wait running out, whichever comes first (AbortSignal.any is too
-  // new for the phones a customer may have)
+/** One ask and its answer read whole: given up after WAIT_MS or when the caller's signal aborts
+ *  (AbortSignal.any is too new for the phones a customer may have). `body` is null when the
+ *  answer is not JSON. Throws when no answer came. */
+async function call(ask: Record<string, unknown>, signal?: AbortSignal): Promise<{ status: number; ok: boolean; body: Record<string, unknown> | null }> {
   const stop = new AbortController()
   const quit = () => stop.abort()
   const timer = setTimeout(quit, WAIT_MS)
-  signal.addEventListener('abort', quit)
+  signal?.addEventListener('abort', quit)
   try {
-    const res = await call({ action: 'view', token }, stop.signal)
+    const res = await fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(ask),
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      signal: stop.signal,
+    })
+    const body: unknown = await res.json().catch(() => null)
+    return { status: res.status, ok: res.ok, body: body && typeof body === 'object' ? (body as Record<string, unknown>) : null }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', quit)
+  }
+}
+
+/** open: the published version · closed: the link opens nothing (unknown, off, replaced, over) ·
+ *  failed: no answer that could be read (offline, too many asks, a fault) — worth trying again */
+type LinkAnswer = { kind: 'open'; loaded: Loaded } | { kind: 'closed' } | { kind: 'failed' }
+
+export async function fetchLink(token: string, signal: AbortSignal): Promise<LinkAnswer> {
+  try {
+    const res = await call({ action: 'view', token }, signal)
     if (res.status === 404) return { kind: 'closed' }
     if (!res.ok) return { kind: 'failed' }
-    const loaded = readLink(await res.json())
+    const loaded = readLink(res.body)
     return loaded ? { kind: 'open', loaded } : { kind: 'failed' }
   } catch {
     return { kind: 'failed' }
-  } finally {
-    clearTimeout(timer)
-    signal.removeEventListener('abort', quit)
   }
 }
 
 /** Tells Lev Yam the customer's page shows this version. Nothing waits on it, and a failure is silent. */
 export function reportSeen(token: string, version: number): void {
   call({ action: 'seen', token, version }).catch(() => undefined)
+}
+
+/** What a write answers: the conversation as it now stands, or why it did not land —
+ *  stale: a newer version exists (the page loads it) · closed: the quote takes no more of it ·
+ *  invalid: what was sent cannot be stored, with the database's bilingual reason ·
+ *  busy: too many asks or writes this minute ·
+ *  failed: no answer that could be read (offline, too many asks, a fault) — worth trying again */
+export type WriteAnswer =
+  | { kind: 'ok'; talk: Talk }
+  | { kind: 'stale' }
+  | { kind: 'closed' }
+  | { kind: 'invalid'; why: string }
+  | { kind: 'busy' }
+  | { kind: 'failed' }
+
+export type TalkWrite =
+  | { action: 'comment'; version: number; anchor: string; text: string; name: string }
+  | { action: 'request'; version: number; field: string; a: string | null; b: string }
+
+/** A message or a change request. The page shows what the answer says, never what it sent. */
+export async function sendTalk(token: string, write: TalkWrite): Promise<WriteAnswer> {
+  try {
+    const { status, ok, body } = await call({ ...write, token })
+    if (ok) {
+      const talk = readTalk(body?.talk ?? null)
+      return talk ? { kind: 'ok', talk } : { kind: 'failed' }
+    }
+    const err = body?.error
+    if (err === 'stale') return { kind: 'stale' }
+    // a link switched off or a quote closed while the page was open
+    if (err === 'closed' || status === 404) return { kind: 'closed' }
+    if (status === 429) return { kind: 'busy' }
+    if (err === 'invalid') return { kind: 'invalid', why: typeof body?.why === 'string' ? body.why.slice(0, 300) : '' }
+    return { kind: 'failed' }
+  } catch {
+    return { kind: 'failed' }
+  }
 }

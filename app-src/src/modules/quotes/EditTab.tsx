@@ -2,7 +2,7 @@
 // the price summary. Every change is handed up at once (QuoteEditor saves it); nothing here
 // keeps a copy of the quote. One form is open at a time. Layout from the owner's approved mock.
 import { useState } from 'react'
-import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
+import type { FormEvent, InputHTMLAttributes } from 'react'
 import {
   DESC_MAX,
   FACT_KEYS,
@@ -25,14 +25,15 @@ import {
   vatPercent,
 } from './content'
 import type { FactKey, LineDraft, VLine, VerticalContent } from './content'
-import { formatDate } from './format'
 import { useQT } from './i18n'
 import { Each, Minus, Nis, Num } from './link/format'
-import { IMG, PenIcon, Wave } from './link/icons'
+import { ChatIcon, IMG, PenIcon, Wave } from './link/icons'
 import { lineTotal } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './types'
-import type { CatalogItem, LeadSource, QuoteRow, Vertical } from './types'
+import type { TalkThread } from './talk'
+import { factValue, requestValue } from './factview'
+import type { CatalogItem, ChangeRequestRow, LeadSource, QuoteRow, RequestField, Vertical } from './types'
 
 /** the one thing open for editing: an event detail (its key), a line (its id), or a vertical's
  *  new free line or saved list (the vertical) */
@@ -45,16 +46,6 @@ const FACT_INPUT: Partial<Record<FactKey, InputHTMLAttributes<HTMLInputElement>>
   email: { type: 'email', dir: 'ltr', maxLength: 120 },
   date: { type: 'date' },
   guests: { inputMode: 'numeric', dir: 'ltr', maxLength: 4 },
-}
-
-function factValue(k: FactKey, row: QuoteRow, leads: LeadSource[]): ReactNode {
-  const { a } = factDraft(k, row)
-  if (k === 'lead') return leads.find((l) => l.id === a)?.label || '—'
-  if (k === 'date') return a ? <Num>{formatDate(a)}</Num> : '—'
-  // hours kept as they were written: an older value may be free text
-  if (k === 'hours') return row.hours ? <Num>{row.hours}</Num> : '—'
-  if (k === 'phone' || k === 'guests') return a ? <Num>{a}</Num> : '—'
-  return a || '—'
 }
 
 function FactForm({
@@ -198,7 +189,26 @@ function LineForm({
   )
 }
 
-function Line({ line, onEdit }: { line: VLine; onEdit?: () => void }) {
+/** What the customer asked and wrote, as the editing tab marks it: a request beside its detail, a
+ *  count on a line with a thread. Deciding and answering happen in the שיחה tab. */
+export interface EditAsks {
+  requests: ChangeRequestRow[]
+  threads: TalkThread[]
+  onThread: (anchor: string) => void
+}
+
+/** A detail the customer asked to change: the value asked for; a tap opens the requests. */
+function Asked({ r, onOpen }: { r: ChangeRequestRow | undefined; onOpen: () => void }) {
+  const qt = useQT()
+  if (!r) return null
+  return (
+    <button type="button" className="qe-fact-req" onClick={onOpen}>
+      <span className="badge qe-badge-new">{qt.tkAsked}</span> {requestValue(r.field as RequestField, r.value_a, r.value_b)}
+    </button>
+  )
+}
+
+function Line({ line, onEdit, thread, onThread }: { line: VLine; onEdit?: () => void; thread?: TalkThread; onThread?: () => void }) {
   const qt = useQT()
   return (
     <div className="qe-line">
@@ -215,12 +225,21 @@ function Line({ line, onEdit }: { line: VLine; onEdit?: () => void }) {
         <span className="qe-line-meta">
           <Each qty={line.qty} price={line.price} />
         </span>
-        {onEdit && (
-          <button type="button" className="qe-cbtn" onClick={onEdit}>
-            <PenIcon />
-            <span>{qt.edit}</span>
-          </button>
-        )}
+        <span className="qe-row">
+          {thread && onThread && (
+            <button type="button" className="qe-cbtn" aria-label={qt.tkToThread(thread.msgs.length)} onClick={onThread}>
+              <ChatIcon />
+              <Num>{thread.msgs.length}</Num>
+              {thread.newCount > 0 && <span className="badge qe-badge-new">{qt.tkNew}</span>}
+            </button>
+          )}
+          {onEdit && (
+            <button type="button" className="qe-cbtn" onClick={onEdit}>
+              <PenIcon />
+              <span>{qt.edit}</span>
+            </button>
+          )}
+        </span>
       </div>
     </div>
   )
@@ -327,6 +346,7 @@ export default function EditTab({
   catalog,
   onRow,
   onContent,
+  asks,
 }: {
   row: QuoteRow
   content: VerticalContent
@@ -338,6 +358,7 @@ export default function EditTab({
   catalog: CatalogItem[]
   onRow: (patch: Partial<QuoteRow>) => void
   onContent: (next: VerticalContent) => void
+  asks?: EditAsks
 }) {
   const qt = useQT()
   const [open, setOpen] = useState<Open>(null)
@@ -379,6 +400,7 @@ export default function EditTab({
               <div key={k} className="qe-fact">
                 <span className="qe-fact-l">{qt.fact[k]}</span>
                 <span className="qe-fact-v">{factValue(k, row, leads)}</span>
+                {asks && <Asked r={asks.requests.find((x) => x.field === (k as string))} onOpen={() => asks.onThread('requests')} />}
                 {!locked && (k !== 'lead' || pickable.length > 0) && (
                   <button type="button" className="qe-pen" aria-label={qt.factEdit(qt.fact[k])} onClick={() => setOpen({ kind: 'fact', of: k })}>
                     <PenIcon />
@@ -419,7 +441,13 @@ export default function EditTab({
                   }}
                 />
               ) : (
-                <Line key={l.id} line={l} onEdit={locked ? undefined : () => setOpen({ kind: 'line', of: l.id })} />
+                <Line
+                  key={l.id}
+                  line={l}
+                  onEdit={locked ? undefined : () => setOpen({ kind: 'line', of: l.id })}
+                  thread={asks?.threads.find((t) => t.lineId === l.id)}
+                  onThread={asks ? () => asks.onThread(`line:${l.id}`) : undefined}
+                />
               ),
             )}
             {lines.length === 0 && <p className="qe-empty">{qt.linesEmpty(qt.vertical[v])}</p>}

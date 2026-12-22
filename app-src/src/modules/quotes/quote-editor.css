@@ -40,6 +40,8 @@
 .qe-h { font: 700 1.19rem/1.25 var(--font-display); color: var(--ink); display: flex; align-items: center; gap: 8px; }
 .qe-h img { width: 24px; height: 24px; object-fit: contain; flex: none; }
 .qe-h.qe-grp { margin: 6px 2px -4px; }
+/* a thread's title is a line's name: long ones wrap, never push the card wide */
+.qe-h-row .qe-h { min-width: 0; overflow-wrap: anywhere; }
 .qe-h-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .qe-hint { font-size: 0.82rem; color: var(--muted); }
 .qe-empty { color: var(--muted); font-size: 0.94rem; padding: 12px 18px; }
@@ -193,3 +195,15 @@
   .qs-v { overflow: visible; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .qs-vh { border-radius: 1.2em 1.2em 0 0; }
 }
+
+/* ── the conversation (TalkTab.tsx; marks on EditTab.tsx) ── */
+/* the one badge primitive (.badge, styles.css), in the conversation's colour */
+.badge.qe-badge-new { background: var(--orange); color: #fff; }
+.qe-req { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.qe-req:first-of-type { border-top: 0; padding-top: 0; }
+.qe-fact-req { align-self: flex-start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; border: 0; background: var(--amber-tint); color: var(--orange-ink); border-radius: 10px; padding: 4px 10px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.qe-thread { display: flex; flex-direction: column; gap: 8px; }
+.qe-msg { background: var(--cell); border-radius: 12px; padding: 8px 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qe-msg.us { background: var(--sea-tint); align-self: flex-end; }
+.qe-msg-who { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; display: flex; gap: 6px; align-items: center; }
+.qe-h svg { width: 22px; height: 22px; flex: none; color: var(--sea-dark); }

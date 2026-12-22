@@ -5,14 +5,24 @@ import { dmy, hoursOf } from './format'
 import type { Totals } from './totals'
 import type { FactKey, FoldKey, LinkState, Quote, SignDraft, Stroke, Sub, View } from './types'
 
+/** How a write ended: null = it landed (the page now shows the answer); otherwise what to say —
+ *  a dictionary key, or the database's own reason (Hebrew / Arabic, see `whyIn`). */
+export type WriteResult = null | 'sendFailed' | 'sendBusy' | 'sendStale' | 'sendClosed' | { why: string }
+
+/** The half of the database's "עברית / عربي" reason in the page's language. */
+export function whyIn(lang: 'he' | 'ar', why: string): string {
+  const [he, ar] = why.split(' / ')
+  return (lang === 'ar' ? ar : he) || he || why
+}
+
 export interface LinkActions {
   toggleFact: (k: FactKey) => void
   cancelFact: () => void
-  withdrawFact: (k: FactKey) => void
-  submitFact: (k: FactKey, a: string, b: string) => void
+  withdrawFact: (k: FactKey) => Promise<WriteResult>
+  submitFact: (k: FactKey, a: string, b: string) => Promise<WriteResult>
   toggleThread: (id: string) => void
   gotoThread: (id: string) => void
-  sendMessage: (id: string, text: string, name: string) => void
+  sendMessage: (id: string, text: string, name: string) => Promise<WriteResult>
   openApprove: () => void
   closeApprove: () => void
   approve: (name: string) => void
@@ -80,6 +90,7 @@ export function blankState(quote: Quote, view: View): LinkState {
     shown: [],
     unfolded: [],
     changed: false,
+    canRequest: true,
     requests: {},
     signed: null,
     sigData: '',

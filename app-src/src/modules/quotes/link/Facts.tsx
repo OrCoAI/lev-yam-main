@@ -5,6 +5,7 @@ import { Num } from './format'
 import { useT } from './i18n'
 import { PenIcon, SectionTitle } from './icons'
 import { FACT_INPUT, factDisp, factRaw, hoursInOrder, useLink } from './store'
+import { useWrite, WriteNote } from './WriteNote'
 import type { FactKey, Quote } from './types'
 
 export const FACT_KEYS = Object.keys(FACT_INPUT) as FactKey[]
@@ -23,6 +24,8 @@ function FactForm({ k }: { k: FactKey }) {
   const formRef = useRef<HTMLFormElement>(null)
   const firstRef = useRef<HTMLInputElement>(null)
   const [badHours, setBadHours] = useState(false)
+  // a write, one at a time; the form closes when it lands (the state says so), and stays with its reason when not
+  const { sending, result, run, clear } = useWrite()
   const type = FACT_INPUT[k]
   const r = s.requests[k]
   const va = r ? r.a : factRaw(q, k)
@@ -62,7 +65,7 @@ function FactForm({ k }: { k: FactKey }) {
       firstRef.current?.reportValidity()
       return
     }
-    act.submitFact(k, a, b)
+    void run(() => act.submitFact(k, a, b))
   }
 
   return (
@@ -73,6 +76,7 @@ function FactForm({ k }: { k: FactKey }) {
       // any edit takes back what the last try complained about
       onInput={() => {
         setBadHours(false)
+        clear()
         firstRef.current?.setCustomValidity('')
       }}
     >
@@ -93,11 +97,12 @@ function FactForm({ k }: { k: FactKey }) {
         <input id="fe-a" name="a" ref={firstRef} type={type} defaultValue={va} maxLength={80} required />
       )}
       {badHours && <span className="small sign-hint" role="alert">{t('hoursOrder')}</span>}
+      <WriteNote result={result} />
       <span className="row">
-        <button className="btn blue sm" type="submit">{t('reqSend')}</button>
+        <button className="btn blue sm" type="submit" disabled={sending}>{sending ? t('sending') : t('reqSend')}</button>
         <button className="btn ghost sm" type="button" onClick={act.cancelFact}>{t('cancelBtn')}</button>
         {r && (
-          <button className="link-btn" type="button" onClick={() => act.withdrawFact(k)}>
+          <button className="link-btn" type="button" disabled={sending} onClick={() => void run(() => act.withdrawFact(k))}>
             <span>{t('reqWithdraw')}</span>
           </button>
         )}
@@ -108,7 +113,7 @@ function FactForm({ k }: { k: FactKey }) {
 
 export function Facts() {
   const { t } = useT()
-  const { s, q, demoAct, canEdit, act } = useLink()
+  const { s, q, demoAct, isDemo, canEdit, act } = useLink()
   const pending = Object.keys(s.requests).length
 
   return (
@@ -151,7 +156,8 @@ export function Facts() {
       )}
       {canEdit && pending === 0 && s.changed && (
         <div className="fact-note">
-          <span>{t('reqDone')}</span>
+          {/* the demo applies the change at once; a real link shows it in the next published version */}
+          <span>{t(isDemo ? 'reqDone' : 'reqAccepted')}</span>
         </div>
       )}
     </section>

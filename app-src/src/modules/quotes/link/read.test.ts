@@ -1,8 +1,8 @@
 // readLink: the function's answer is read strictly — any field out of shape and the page opens nothing.
 import { describe, expect, it } from 'vitest'
-import { readLink } from './read'
+import { readLink, readTalk } from './read'
 
-/** an answer as quotes.link_view gives it (65_quotes_share.sql); every number is made up */
+/** an answer as quotes.link_view gives it (65_quotes_share.sql, its conversation 66_quotes_comments.sql); every number is made up */
 const answer = () => ({
   state: 'open',
   version: 2,
@@ -31,6 +31,18 @@ const answer = () => ({
       subtotal: 500, discount: 0, net: 500, vat: 90, total: 590, deposit: 177, balance: 413,
       vatRate: 0.18, discountPct: 0, depositPct: 30,
     },
+  },
+  talk: {
+    threads: [
+      { anchor: 'line:f1', msgs: [
+        { seq: 3, who: 'you', name: 'דנה', text: 'אפשר צמחוני?', isNew: false },
+        { seq: 5, who: 'us', name: null, text: 'כן, בלי תוספת', isNew: true },
+      ] },
+      { anchor: 'general', msgs: [{ seq: 4, who: 'you', name: 'דנה', text: 'תודה', isNew: false }] },
+    ] as { anchor: string; msgs: Record<string, unknown>[] }[],
+    requests: [{ field: 'guests', a: '45', b: '' }] as Record<string, unknown>[],
+    changed: false,
+    canRequest: true,
   },
 })
 
@@ -102,6 +114,38 @@ describe('readLink', () => {
     const a = answer()
     spoil(a)
     expect(readLink(a)).toBeNull()
+  })
+
+  it('reads the conversation: threads under their line or general, requests by detail', () => {
+    const s = readLink(answer())!.state
+    expect(Object.keys(s.threads).sort()).toEqual(['f1', 'general'])
+    expect(s.threads.f1.map((m) => [m.who, m.name, m.isNew])).toEqual([['you', 'דנה', false], ['us', undefined, true]])
+    expect(s.requests).toEqual({ guests: { a: '45', b: '' } })
+    expect([s.changed, s.canRequest]).toEqual([false, true])
+  })
+
+  const brokenTalk: [string, (a: Answer) => void][] = [
+    ['no conversation', (a) => { delete (a as Record<string, unknown>).talk }],
+    ['an anchor of another kind', (a) => { a.talk.threads[0].anchor = 'section:x' }],
+    ['one thread twice', (a) => { a.talk.threads[1].anchor = 'line:f1' }],
+    ['an empty thread', (a) => { a.talk.threads[1].msgs = [] }],
+    ['a reply with a name', (a) => { a.talk.threads[0].msgs[1].name = 'x' }],
+    ['a customer message with no name', (a) => { a.talk.threads[0].msgs[0].name = null }],
+    ['a message too long', (a) => { a.talk.threads[0].msgs[0].text = 'x'.repeat(2001) }],
+    ['a writer of a third kind', (a) => { a.talk.threads[0].msgs[0].who = 'them' }],
+    ['a request for an unknown detail', (a) => { a.talk.requests[0].field = 'phone' }],
+    ['one detail asked twice', (a) => { a.talk.requests.push({ field: 'guests', a: '50', b: '' }) }],
+    ['canRequest not a boolean', (a) => { (a.talk as Record<string, unknown>).canRequest = 'yes' }],
+  ]
+  it.each(brokenTalk)('opens nothing for %s', (_name, spoil) => {
+    const a = answer()
+    spoil(a)
+    expect(readLink(a)).toBeNull()
+  })
+
+  it('reads a write\'s answer on its own, and refuses one out of shape', () => {
+    expect(readTalk(answer().talk)?.requests.guests).toEqual({ a: '45', b: '' })
+    expect(readTalk({ threads: [], requests: [], changed: false })).toBeNull()
   })
 
   it('opens nothing for an answer that is not an object', () => {

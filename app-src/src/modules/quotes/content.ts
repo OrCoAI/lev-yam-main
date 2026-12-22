@@ -243,7 +243,8 @@ export type FactKey = (typeof FACT_KEYS)[number]
 export type FactError = 'hoursSame' | 'hoursBoth' | 'guestsNumber' | 'customerEmpty'
 
 /** the column each detail is kept in */
-const FACT_COL = {
+/** the column each event detail is kept in */
+export const FACT_COL = {
   customer: 'customer_name',
   contact: 'contact_person',
   phone: 'phone',

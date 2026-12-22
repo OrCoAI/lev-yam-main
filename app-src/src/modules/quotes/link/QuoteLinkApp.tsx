@@ -20,9 +20,9 @@ import { Num, WA_DISPLAY } from './format'
 import { LangContext, translate } from './i18n'
 import { LOGO } from './icons'
 import { DEMO, loadDemo, tokenOf, type Loaded } from './load'
-import { fetchLink, reportSeen } from './net'
+import { fetchLink, reportSeen, sendTalk, type TalkWrite } from './net'
 import { guardPrints } from './print'
-import { LinkContext, enter, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue } from './store'
+import { LinkContext, enter, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
 import { computeTotals } from './totals'
 import type { FoldKey, Lang, LinkState, View } from './types'
 import { useDemoHash } from './useDemoHash'
@@ -41,6 +41,13 @@ const nextSeq = (threads: LinkState['threads']): number => Math.max(0, ...Object
 
 const clearNew = (s: LinkState, id: string): LinkState['threads'] =>
   s.threads[id] ? { ...s.threads, [id]: s.threads[id].map((m) => ({ ...m, isNew: false })) } : s.threads
+
+/** A write's answer marks "new" from the customer's last visit; a reply opened since stays read. */
+const keepRead = (was: LinkState['threads'], now: LinkState['threads']): LinkState['threads'] => {
+  const read = new Set(Object.values(was).flatMap((list) => list.filter((m) => !m.isNew).map((m) => m.seq)))
+  // without a prototype, like the answer's own (read.ts)
+  return Object.assign(Object.create(null) as LinkState['threads'], Object.fromEntries(Object.entries(now).map(([id, list]) => [id, list.map((m) => (m.isNew && read.has(m.seq) ? { ...m, isNew: false } : m))])))
+}
 
 /** `sealed`: the page may not open any quote (it sits inside someone else's frame) and shows the
  *  closed card — and never asks for one: the fetch below does not run. */
@@ -65,9 +72,27 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     void fetchLink(token, stop.signal).then((answer) => {
       if (stop.signal.aborted) return
       if (answer.kind === 'open') {
-        setLoaded(answer.loaded)
+        // a reload of the same link (a newer version, "try again") keeps the name given, the open
+        // form and the open thread, so what was typed is still there to send again
+        setLoaded((prev) =>
+          prev
+            ? {
+                ...answer.loaded,
+                state: {
+                  ...answer.loaded.state,
+                  custName: prev.state.custName,
+                  editing: prev.state.editing,
+                  open: prev.state.open,
+                  threads: keepRead(prev.state.threads, answer.loaded.state.threads),
+                },
+              }
+            : answer.loaded,
+        )
         reportSeen(token, answer.loaded.state.quote.version)
       } else {
+        // a link that closed while its page was open takes the quote off the screen; a failed
+        // ask again keeps what is already shown
+        if (answer.kind === 'closed') setLoaded(null)
         setCard(answer.kind)
       }
     })
@@ -87,6 +112,29 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
 
   /** Change the open quote's state; a closed page has none. */
   const update = useCallback((fn: (prev: LinkState) => LinkState) => setLoaded((prev) => (prev ? { ...prev, state: fn(prev.state) } : prev)), [])
+
+  /** A real link's write: the page takes the conversation the answer carries, and nothing it
+   *  sent; a newer version or a closed quote loads the page afresh. */
+  const write = useCallback(
+    async (body: TalkWrite, after: (p: LinkState) => Partial<LinkState>): Promise<WriteResult> => {
+      if (!token) return 'sendFailed'
+      const answer = await sendTalk(token, body)
+      if (answer.kind === 'ok') {
+        update((p) => {
+          const next = { ...p, ...answer.talk, threads: keepRead(p.threads, answer.talk.threads) }
+          return { ...next, ...after(next) }
+        })
+        return null
+      }
+      if (answer.kind === 'busy') return 'sendBusy'
+      if (answer.kind === 'stale' || answer.kind === 'closed') {
+        setAttempt((n) => n + 1)
+        return answer.kind === 'stale' ? 'sendStale' : 'sendClosed'
+      }
+      return answer.kind === 'invalid' ? { why: answer.why } : 'sendFailed'
+    },
+    [token, update],
+  )
 
   useEffect(guardPrints, [])
 
@@ -179,24 +227,36 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     return {
       toggleFact: (k) => update((p) => ({ ...p, editing: p.editing === k ? null : k })),
       cancelFact: () => update((p) => ({ ...p, editing: null })),
-      withdrawFact: (k) =>
+      withdrawFact: async (k) => {
+        if (token && s) return write({ action: 'request', version: s.quote.version, field: k, a: null, b: '' }, () => ({ editing: null }))
         update((p) => {
           const requests = { ...p.requests }
           delete requests[k]
           return { ...p, requests, editing: null }
-        }),
-      submitFact: (k, rawA, b) =>
+        })
+        return null
+      },
+      submitFact: async (k, rawA, b) => {
+        if (!s) return null
+        const q = s.quote
+        let a = rawA.trim()
+        if (!a || (k === 'hours' && !hoursInOrder(a, b))) return null
+        // the database decides on a real link, on what was typed (the same value takes the request back
+        // there too); hours the version shows, in whatever form they were written, take it back here
+        if (token) {
+          const back = k === 'hours' && a === q.hoursFrom && b === q.hoursTo
+          return write({ action: 'request', version: q.version, field: k, a: back ? null : a, b: k === 'hours' && !back ? b : '' }, () => ({ editing: null }))
+        }
+        if (k === 'guests') a = String(Math.max(1, Math.min(999, parseInt(a, 10) || parseInt(q.guests, 10) || 1)))
+        const same = k === 'hours' ? a === q.hoursFrom && b === q.hoursTo : a === factRaw(q, k)
         update((p) => {
-          const q = p.quote
-          let a = rawA.trim()
-          if (!a || (k === 'hours' && !hoursInOrder(a, b))) return p
-          if (k === 'guests') a = String(Math.max(1, Math.min(999, parseInt(a, 10) || parseInt(q.guests, 10) || 1)))
-          const same = k === 'hours' ? a === q.hoursFrom && b === q.hoursTo : a === factRaw(q, k)
           const requests = { ...p.requests }
           if (same) delete requests[k]
           else requests[k] = { a, b }
           return { ...p, requests, editing: null }
-        }),
+        })
+        return null
+      },
       toggleThread: (id) => {
         setScrollAsk({ want: { ids: [`th-${id}`], block: 'nearest' } })
         update((p) => ({ ...p, open: p.open === id ? null : id, threads: clearNew(p, id) }))
@@ -214,13 +274,25 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
           return { ...p, open: id, sub, shown, unfolded, threads: clearNew(p, id) }
         })
       },
-      sendMessage: (id, text, name) =>
+      sendMessage: async (id, text, name) => {
+        if (token && s) {
+          // a real link shows no contract yet, so a thread there is the quote's or a line's (stage 5: clauses)
+          const anchor = id === 'general' ? 'general' : `line:${id}`
+          // a reply that was new stays marked as read once the customer has written in its thread
+          return write({ action: 'comment', version: s.quote.version, anchor, text, name }, (now) => ({
+            custName: name,
+            open: id,
+            threads: clearNew(now, id),
+          }))
+        }
         update((p) => ({
           ...p,
           custName: name,
           open: id,
           threads: { ...p.threads, [id]: [...(p.threads[id] ?? []), { seq: nextSeq(p.threads), who: 'you', name, text }] },
-        })),
+        }))
+        return null
+      },
       openApprove: () => update((p) => ({ ...p, approving: true })),
       closeApprove: () => update((p) => ({ ...p, approving: false })),
       approve: (name) => {
@@ -263,7 +335,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
         go('signed')
       },
     }
-  }, [update])
+    // a write reads the state on screen when it starts (the version, its lines and clauses)
+  }, [update, write, token, s])
 
   const demoAct = useMemo<DemoActions | null>(() => (DEMO && isDemo ? { acceptRequests: () => update(acceptRequests) } : null), [isDemo, update])
   const totals = loaded?.totals ?? null
@@ -278,9 +351,9 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       tot: totals ?? computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct }),
       isDemo,
       demoAct,
-      // on a real link the page is read-only until comments, requests and approving reach it (stages 4–5)
-      canWrite: isDemo && (s.view === 'quote' || s.view === 'contract'),
-      canEdit: isDemo && s.view === 'quote',
+      // a real link writes on an open quote; the contract's view joins with approving (stage 5)
+      canWrite: s.view === 'quote' || (isDemo && s.view === 'contract'),
+      canEdit: s.view === 'quote' && (isDemo || s.canRequest),
       canApprove: isDemo,
       isSigned: isSignedView(s.view),
       isContractDoc: hasContract(s.view) && s.sub === 'contract',

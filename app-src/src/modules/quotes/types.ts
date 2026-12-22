@@ -1,6 +1,6 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
 import { todayDbDate } from './format'
-import type { VerticalKey } from './link/types'
+import type { FactKey as RequestField, VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
 export const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
@@ -98,6 +98,42 @@ export interface ShareLinkRow {
 }
 
 export type LinkAction = 'create' | 'enable' | 'disable' | 'replace'
+
+/** A message on a shared quote (quotes.comments, 66): the customer's through the link, or Lev Yam's.
+ *  `anchor` is 'general', 'line:<id>' or 'clause:<id>'. Never edited or deleted. */
+export interface CommentRow {
+  id: number
+  quote_id: string
+  anchor: string
+  side: 'customer' | 'owner'
+  /** the name the customer gave; null on Lev Yam's messages */
+  author_name: string | null
+  body: string
+  version: number
+  created_at: string
+}
+
+/** Per quote and anchor (quotes.comment_threads, 66): handled or not, and when Lev Yam last answered or handled it. */
+export interface ThreadRow {
+  quote_id: string
+  anchor: string
+  resolved: boolean
+  handled_at: string | null
+}
+
+/** The six event details a customer can ask to change: the customer page's own. */
+export type { RequestField }
+
+/** A customer's request to change one event detail (quotes.change_requests, 66); only pending ones are read. */
+export interface ChangeRequestRow {
+  id: number
+  quote_id: string
+  field: RequestField
+  /** the value asked for; for hours the start, with the end in value_b */
+  value_a: string
+  value_b: string
+  created_at: string
+}
 
 // the vertical keys are the customer page's, shared (owner code may import from link/, not back)
 export { VERTICALS } from './link/types'

@@ -2,6 +2,7 @@
 // fetch to the Supabase URL, answering from in-memory fixtures. Lets anyone
 // run and *see* the authed UI (dashboard, documents) with realistic data and
 // zero network. Loaded by main.tsx before any app module, never in prod.
+import { FACT_COL } from '../modules/quotes/content'
 import type { Template } from '../modules/quotes/contract'
 import { contentTotals } from '../modules/quotes/totals'
 import type { QuoteRow } from '../modules/quotes/types'
@@ -81,6 +82,10 @@ const db: Record<string, Row[]> = {
   // sharing starts empty: publishing and the link are things the owner does
   quote_versions: [],
   share_links: [],
+  // the conversation starts empty too: only a customer on a real link writes the first message
+  comments: [],
+  comment_threads: [],
+  change_requests: [],
 }
 let seq = 100
 
@@ -412,6 +417,41 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       quote.valid_until = body.p_until
       if (quote.status === 'expired')
         quote.status = db.quote_versions.some((v) => v.quote_id === quote.id) ? 'sent' : 'draft'
+      return json(quote)
+    }
+    // stand-ins for 66_quotes_comments.sql's three doors (the rules are the local stack's to check)
+    if (rpc[1] === 'post_reply') {
+      const body = (await req.json()) as { p_quote: string; p_anchor: string; p_body: string }
+      const text = (body.p_body ?? '').trim()
+      if (!text) return json({ message: 'ההודעה ריקה' }, 400)
+      const last = db.quote_versions.filter((v) => v.quote_id === body.p_quote).reduce((m, v) => Math.max(m, Number(v.version)), 0)
+      if (!last) return json({ message: 'ההצעה עוד לא פורסמה ללקוח' }, 400)
+      const now = new Date().toISOString()
+      const row: Row = { id: ++seq, quote_id: body.p_quote, anchor: body.p_anchor, side: 'owner', author_name: null, body: text, version: last, created_at: now }
+      db.comments.push(row)
+      const t = db.comment_threads.find((x) => x.quote_id === body.p_quote && x.anchor === body.p_anchor)
+      if (t) t.handled_at = now
+      else db.comment_threads.push({ quote_id: body.p_quote, anchor: body.p_anchor, resolved: false, handled_at: now })
+      return json(row)
+    }
+    if (rpc[1] === 'set_thread_resolved') {
+      const body = (await req.json()) as { p_quote: string; p_anchor: string; p_resolved: boolean }
+      const t = db.comment_threads.find((x) => x.quote_id === body.p_quote && x.anchor === body.p_anchor)
+      if (!t) return json({ message: 'אין שיחה כזאת בהצעה' }, 400)
+      Object.assign(t, { resolved: body.p_resolved, handled_at: new Date().toISOString() })
+      return json(t)
+    }
+    if (rpc[1] === 'decide_request') {
+      const body = (await req.json()) as { p_request: number; p_accept: boolean }
+      const r = db.change_requests.find((x) => x.id === body.p_request)
+      if (!r || r.status !== 'pending') return json({ message: 'הבקשה לא נמצאה' }, 400)
+      const quote = db.quotes.find((x) => x.id === r.quote_id)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      if (body.p_accept) {
+        const col = FACT_COL[r.field as keyof typeof FACT_COL]
+        if (col) quote[col] = r.field === 'hours' ? `${r.value_a}–${r.value_b}` : r.value_a
+      }
+      Object.assign(r, { status: body.p_accept ? 'accepted' : 'declined', decided_at: new Date().toISOString() })
       return json(quote)
     }
     if (rpc[1] === 'save_contract_text') {
