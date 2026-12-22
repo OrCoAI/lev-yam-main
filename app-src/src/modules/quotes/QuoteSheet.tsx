@@ -17,7 +17,53 @@ import type { QuoteRow } from './types'
 const t = (key: DictKey, vars?: Record<string, string | number>) => translate('he', key, vars)
 const AREA = quotesStrings('he').vertical
 
-export default function QuoteSheet({ row, content, totals }: { row: QuoteRow; content: VerticalContent; totals: Totals }) {
+/** The letterhead every printed document opens with: the logo, and the document's name, number and date. */
+export function SheetHead({ title, number, date }: { title: string; number: string; date: string }) {
+  return (
+    <header className="qs-head">
+      <div className="qs-brand">
+        <img src={LOGO_PAPER} alt="" />
+        <div>
+          <p className="qs-name">לב ים</p>
+          <p className="qs-tag">{t('tag')}</p>
+        </div>
+      </div>
+      <div className="qs-title">
+        <b>{title}</b>
+        <Wave />
+        <Num>{number}</Num>
+        {date && <Num>{date}</Num>}
+      </div>
+    </header>
+  )
+}
+
+/** The foot every printed document closes with: how to reach Lev Yam. */
+export function SheetFoot() {
+  return (
+    <footer className="qs-foot">
+      <div className="qs-foot-b">
+        <img src={LOGO} alt="" />
+        לב ים
+      </div>
+      <div className="qs-foot-c">
+        <span>
+          <ChatIcon />
+          <Num>{WA_DISPLAY}</Num>
+        </span>
+        <span>
+          <MailIcon />
+          <Num>info@levyam.com</Num>
+        </span>
+      </div>
+    </footer>
+  )
+}
+
+/** the quote's columns the sheet prints: a quote row, or the copy a contract keeps as its appendix */
+export type SheetQuote = Pick<QuoteRow, 'quote_number' | 'issue_date' | 'customer_name' | 'event_type' | 'event_date' | 'hours' | 'guests'>
+
+export default function QuoteSheet({ row, content, totals }: { row: SheetQuote; content: VerticalContent; totals: Totals }) {
   const client: [label: string, value: string, ltr: boolean][] = [
     [t('customer'), row.customer_name, false],
     [t('type'), row.event_type, false],
@@ -30,21 +76,7 @@ export default function QuoteSheet({ row, content, totals }: { row: QuoteRow; co
       <article className="qs" lang="he" dir="rtl">
         <div className="qs-top" />
         <div className="qs-body">
-          <header className="qs-head">
-            <div className="qs-brand">
-              <img src={LOGO_PAPER} alt="" />
-              <div>
-                <p className="qs-name">לב ים</p>
-                <p className="qs-tag">{t('tag')}</p>
-              </div>
-            </div>
-            <div className="qs-title">
-              <b>{t('quote')}</b>
-              <Wave />
-              <Num>{row.quote_number}</Num>
-              <Num>{dmy(row.issue_date)}</Num>
-            </div>
-          </header>
+          <SheetHead title={t('quote')} number={row.quote_number} date={dmy(row.issue_date)} />
 
           <div className="qs-client">
             <img src={IMG.details} alt="" />
@@ -164,22 +196,7 @@ export default function QuoteSheet({ row, content, totals }: { row: QuoteRow; co
             )}
           </div>
         </div>
-        <footer className="qs-foot">
-          <div className="qs-foot-b">
-            <img src={LOGO} alt="" />
-            לב ים
-          </div>
-          <div className="qs-foot-c">
-            <span>
-              <ChatIcon />
-              <Num>{WA_DISPLAY}</Num>
-            </span>
-            <span>
-              <MailIcon />
-              <Num>info@levyam.com</Num>
-            </span>
-          </div>
-        </footer>
+        <SheetFoot />
       </article>
     </div>
   )

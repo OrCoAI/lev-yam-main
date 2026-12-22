@@ -2,10 +2,13 @@
 // fetch to the Supabase URL, answering from in-memory fixtures. Lets anyone
 // run and *see* the authed UI (dashboard, documents) with realistic data and
 // zero network. Loaded by main.tsx before any app module, never in prod.
+import type { Template } from '../modules/quotes/contract'
 import { contentTotals } from '../modules/quotes/totals'
+import type { QuoteRow } from '../modules/quotes/types'
 import {
   adminUsersFixture,
   catalogFixture,
+  contractContent,
   contractsFixture,
   financeCategoriesFixture,
   financeEntriesFixture,
@@ -321,6 +324,50 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       })
     }
     if (rpc[1] === 'my_modules') return json(MODULES)
+    // the contract functions (64_quotes_contract_template.sql), as far as the preview needs them
+    if (rpc[1] === 'generate_contract') {
+      const body = (await req.json()) as { p_quote: string; p_mode?: 'create' | 'rebuild' | 'refresh' }
+      const mode = body.p_mode ?? 'create'
+      const quote = db.quotes.find((r) => r.id === body.p_quote) as QuoteRow | undefined
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      const existing = db.contracts.find((r) => r.quote_id === quote.id)
+      if (existing?.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      if (mode === 'create' && existing) return json({ message: 'להצעה הזו כבר יש הסכם — פתחו אותו' }, 400)
+      if (mode !== 'create' && !existing) return json({ message: 'להצעה הזו אין הסכם עדיין' }, 400)
+      const template = (db.settings[0] as { contract_template: Template }).contract_template
+      const made = contractContent(quote, template) as Row
+      const old = (existing?.content ?? {}) as Row
+      const content =
+        mode === 'refresh' && existing
+          ? { ...old, customer: made.customer, appendix: made.appendix,
+              facts: [...(made.facts as Row[]).filter((f) => f.src === 'quote'), ...((old.facts as Row[]) ?? []).filter((f) => f.src === 'template')] }
+          : made
+      const today = new Date().toISOString().slice(0, 10)
+      if (existing) {
+        Object.assign(existing, { content, status: 'draft', sent_date: null, generated_date: today })
+        return json(existing)
+      }
+      const row: Row = {
+        id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, quote_id: quote.id,
+        contract_number: 'C-' + quote.quote_number, status: 'draft', generated_date: today,
+        sent_date: null, signed_date: null, signed_name: null, content,
+      }
+      db.contracts.push(row)
+      return json(row)
+    }
+    if (rpc[1] === 'save_contract_text') {
+      const body = (await req.json()) as { p_contract: string; p_clauses: unknown[]; p_facts: Row[] }
+      const c = db.contracts.find((r) => r.id === body.p_contract)
+      if (!c) return json({ message: 'ההסכם לא נמצא' }, 400)
+      if (c.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      const content = c.content as Row
+      const facts = (content.facts as Row[]).map((f) => {
+        const p = body.p_facts.find((x) => x.key === f.key)
+        return p && f.src === 'template' ? { ...f, value: p.value, note: p.note } : f
+      })
+      Object.assign(c, { content: { ...content, clauses: body.p_clauses, facts }, status: 'draft', sent_date: null })
+      return json(c)
+    }
     if (rpc[1] === 'record_payment') {
       // mirror finance.record_payment: post the entry + fulfill the expectation
       const body = (await req.json()) as Row

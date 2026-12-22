@@ -1,7 +1,7 @@
 /* An old quote's A4 sheet, read-only (FlatSheet.tsx) — the .lq-* structure and print mechanics
-   of the master template (a4-fit: .lq-fit A4 viewport + scaleY(--lq-print-scale)). The contract
-   page borrows the controls panel (.lq-controls) and the print chrome rules from here. Fonts
-   come from the platform's own @font-face declarations. */
+   of the master template (a4-fit: .lq-fit A4 viewport + scaleY(--lq-print-scale)), and the print
+   chrome rules the quote and contract screens share. Fonts come from the platform's own
+   @font-face declarations. */
 
 :root {
   --ly-blue: #2c92bf;
@@ -130,27 +130,6 @@
 .lq-footer-circle { width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; flex: none; }
 .lq-footer-circle img { width: 100%; height: 100%; object-fit: contain; }
 
-/* ── Controls panel ────────────────────────────────────────────────── */
-.lq-controls {
-  position: fixed; left: 16px; bottom: 16px; z-index: 100;
-  width: 240px; background: rgba(250, 249, 247, 0.85);
-  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
-  border: 0.5px solid rgba(255, 255, 255, 0.6); border-radius: 14px;
-  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
-  font: 11.5px/1.4 var(--font-body); padding: 14px;
-  display: flex; flex-direction: column; gap: 10px;
-}
-.lq-ctrl-back { font-size: 12px; font-weight: 600; color: var(--ly-blue-deep); text-decoration: none; }
-.lq-ctrl-back:hover { text-decoration: underline; }
-.lq-ctrl-sect { font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(41, 38, 27, 0.45); padding-top: 6px; }
-.lq-ctrl-select { width: 100%; border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 7px; background: rgba(0, 0, 0, 0.03); padding: 5px 10px; font: inherit; font-weight: 600; cursor: pointer; text-align: start; }
-.lq-ctrl-btn { appearance: none; height: 26px; padding: 0 12px; border: 0; border-radius: 7px; background: rgba(0, 0, 0, 0.78); color: #fff; font: inherit; font-weight: 500; cursor: pointer; width: 100%; }
-.lq-ctrl-btn:hover { background: rgba(0, 0, 0, 0.88); }
-.lq-ctrl-btn[data-saved='true'] { background: #34c759; }
-.lq-ctrl-btn.secondary { background: rgba(0, 0, 0, 0.06); color: inherit; }
-.lq-ctrl-btn.secondary:hover { background: rgba(0, 0, 0, 0.1); }
-.lq-ctrl-btn:disabled { opacity: 0.45; cursor: default; }
-
 /* ── What the read-only sheet sets where the editable one had inline styles ── */
 .lq-client-sect { height: 128px; line-height: 1.4; }
 .lq-table .lq-th-qty { width: 70px; text-align: center; }
@@ -171,5 +150,4 @@
   .lq-fit { width: 210mm !important; height: 297mm !important; overflow: hidden !important; margin: 0 !important; }
   .lq-sheet { box-shadow: none; width: 210mm; min-height: 297mm; height: auto; overflow: visible; }
   .lq-scaler { transform: scaleY(var(--lq-print-scale, 1)) !important; transform-origin: top center !important; }
-  .lq-controls { display: none !important; }
 }

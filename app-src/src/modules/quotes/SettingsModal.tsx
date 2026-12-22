@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useCan } from '../../lib/permissions'
 import { PERM } from '../../lib/permissions'
 import { getOwnerSignature, getSettings, saveDefaultChecklist, saveOwnerSignature, saveQuoteDefaults } from './api'
@@ -305,6 +306,10 @@ export default function SettingsModal({ onClose }: { onClose: () => void }) {
               <button className={'cfg-tab' + (tab === 'defaults' ? ' active' : '')} onClick={() => setTab('defaults')}>
                 {qt.tabDefaults}
               </button>
+              {/* a page of its own: eighteen clauses do not fit a dialog */}
+              <Link className="cfg-tab" to="/quotes/template" onClick={onClose}>
+                {qt.tplTitle}
+              </Link>
             </>
           )}
           <button className={'cfg-tab' + (tab === 'prep' ? ' active' : '')} onClick={() => setTab('prep')}>

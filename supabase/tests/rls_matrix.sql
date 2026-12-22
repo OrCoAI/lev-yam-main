@@ -1514,6 +1514,376 @@ select pg_temp.assert_rows('settings: the quote defaults carry the deposit, the 
         and jsonb_typeof(quote_defaults -> 'depositPct') = 'number'
         and length(quote_defaults ->> 'terms') > 0 $q$, 1);
 
+-- ---------------------------------------------------------------------
+--  The contract is built in the database (64_quotes_contract_template.sql).
+--  Savepoint: the template written here and the contracts built from it must
+--  not reach the sections below.
+-- ---------------------------------------------------------------------
+reset role;
+do $$
+declare bad text;
+  helpers text[] := array['quotes.is_text(jsonb,integer,integer)', 'quotes.contract_quote_keys()',
+                          'quotes.fact_text_ok(jsonb)', 'quotes.assert_clauses(jsonb)',
+                          'quotes.assert_template_facts(jsonb)', 'quotes.assert_contract_template(jsonb)',
+                          'quotes.check_contract_template()', 'quotes.contract_quote_facts(quotes.quotes)',
+                          'quotes.contract_appendix(quotes.quotes)'];
+  doors   text[] := array['quotes.generate_contract(uuid,text)', 'quotes.save_contract_text(uuid,jsonb,jsonb)'];
+begin
+  select string_agg(r || ' → ' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r, unnest(helpers) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a contract helper is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a contract function is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  -- an overload left behind by an older version of the file would be a function nobody checks
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p
+  where p.pronamespace = 'quotes'::regnamespace
+    and p.proname in ('is_text', 'contract_quote_keys', 'fact_text_ok',
+                      'assert_clauses', 'assert_template_facts', 'assert_contract_template',
+                      'check_contract_template', 'contract_quote_facts', 'contract_appendix',
+                      'generate_contract', 'save_contract_text')
+    and p.oid::regprocedure::text <> all (helpers || doors);
+  if bad is not null then
+    raise exception 'FAIL: a contract function has an overload the matrix does not check: %', bad;
+  end if;
+  -- reading a contract is the select policy's alone: no FOR ALL policy on the table
+  select string_agg(policyname || ' (' || cmd || ')', ', ') into bad from pg_policies
+  where schemaname = 'quotes' and tablename = 'contracts' and cmd in ('ALL', 'SELECT') and policyname <> 'quotes_contracts_select';
+  if bad is not null then
+    raise exception 'FAIL: a policy other than quotes_contracts_select lets a role read contracts: %', bad;
+  end if;
+  raise notice 'ok: the contract helpers are closed to clients; the two doors are open to a signed-in user only';
+end $$;
+select pg_temp.assert_rows('contract template: seeded with clauses, in the customer page''s words',
+  $q$ select 1 from quotes.settings
+      where jsonb_array_length(contract_template -> 'clauses') >= 1
+        and contract_template ->> 'company' <> ''
+        and contract_template::text !~ 'המשכיר|השוכר|טבלת הפרטים' $q$, 1);
+
+-- The template's rules, held to the same vectors as the owner screens' mirror:
+-- app-src/src/modules/quotes/contract.test.ts reads the dollar-quoted block
+-- tagged `templates` below (the tag appears nowhere else in this file). Each
+-- vector is the base template with edits: [path, value], where a value
+-- {"$repeat": n} is n x's and {"$copies": n, "id": field} is n copies of the
+-- list's first element, its id field suffixed 1..n. "reserved" is the list of
+-- keys the quote fills; every one of them is refused as a template line's key.
+create function pg_temp.expand_template(base jsonb, edits jsonb) returns jsonb language plpgsql as $$
+declare t jsonb := base; e jsonb; path text[]; v jsonb; first jsonb;
+begin
+  for e in select * from jsonb_array_elements(coalesce(edits, '[]')) loop
+    path := string_to_array(e ->> 0, '.');
+    v := e -> 1;
+    if jsonb_typeof(v) = 'object' and v ? '$repeat' then
+      v := to_jsonb(repeat('x', (v ->> '$repeat')::int));
+    elsif jsonb_typeof(v) = 'object' and v ? '$copies' then
+      first := t #> path -> 0;
+      v := (select jsonb_agg(jsonb_set(first, array[v ->> 'id'], to_jsonb((first ->> (v ->> 'id')) || i)) order by i)
+            from generate_series(1, (v ->> '$copies')::int) i);
+    end if;
+    t := jsonb_set(t, path, v);
+  end loop;
+  return t;
+end $$;
+create function pg_temp.template_refused(t jsonb) returns boolean language plpgsql as $$
+begin
+  perform quotes.assert_contract_template(t);
+  return false;
+exception when raise_exception then
+  return true;
+end $$;
+create function pg_temp.assert_templates(spec jsonb) returns void language plpgsql as $$
+declare v jsonb; k text; n int := 0;
+begin
+  if quotes.contract_quote_keys() is distinct from
+     (select array_agg(r.key order by r.o) from jsonb_array_elements_text(spec -> 'reserved') with ordinality r(key, o)) then
+    raise exception 'FAIL: template vectors — "reserved" is not quotes.contract_quote_keys()';
+  end if;
+  for v in select * from jsonb_array_elements(spec -> 'vectors') loop
+    if pg_temp.template_refused(pg_temp.expand_template(spec -> 'base', v -> 'edits')) = (v ->> 'ok')::boolean then
+      raise exception 'FAIL: template vector — % — expected %', v ->> 'name',
+        case when (v ->> 'ok')::boolean then 'stored' else 'refused' end;
+    end if;
+    n := n + 1;
+  end loop;
+  for k in select * from jsonb_array_elements_text(spec -> 'reserved') loop
+    if not pg_temp.template_refused(jsonb_set(spec -> 'base', '{facts,0,key}', to_jsonb(k))) then
+      raise exception 'FAIL: template vector — a line keyed % is stored', k;
+    end if;
+  end loop;
+  raise notice 'ok: quotes.assert_contract_template agrees with % template vectors and % reserved keys',
+    n, jsonb_array_length(spec -> 'reserved');
+end $$;
+
+select pg_temp.assert_templates($templates$
+{"reserved": ["customer", "phone", "email", "eventDate", "hours", "eventType", "guests", "price", "paymentTerms"],
+ "base": {"company": "c", "signer": "", "declaration": "d",
+          "clauses": [{"id": "a", "title": "t", "text": "x"}],
+          "facts": [{"key": "cap", "label": "l", "value": "", "note": ""}]},
+ "vectors": [
+  {"name": "the base", "ok": true},
+  {"name": "company at its limit", "ok": true, "edits": [["company", {"$repeat": 200}]]},
+  {"name": "company over it", "ok": false, "edits": [["company", {"$repeat": 201}]]},
+  {"name": "company of spaces", "ok": false, "edits": [["company", "   "]]},
+  {"name": "signer at its limit", "ok": true, "edits": [["signer", {"$repeat": 120}]]},
+  {"name": "signer over it", "ok": false, "edits": [["signer", {"$repeat": 121}]]},
+  {"name": "declaration at its limit", "ok": true, "edits": [["declaration", {"$repeat": 2000}]]},
+  {"name": "declaration over it", "ok": false, "edits": [["declaration", {"$repeat": 2001}]]},
+  {"name": "no declaration", "ok": false, "edits": [["declaration", ""]]},
+  {"name": "no clauses", "ok": false, "edits": [["clauses", []]]},
+  {"name": "clauses at their limit", "ok": true, "edits": [["clauses", {"$copies": 60, "id": "id"}]]},
+  {"name": "clauses over it", "ok": false, "edits": [["clauses", {"$copies": 61, "id": "id"}]]},
+  {"name": "clause title at its limit", "ok": true, "edits": [["clauses.0.title", {"$repeat": 200}]]},
+  {"name": "clause title over it", "ok": false, "edits": [["clauses.0.title", {"$repeat": 201}]]},
+  {"name": "clause title of spaces", "ok": false, "edits": [["clauses.0.title", "   "]]},
+  {"name": "clause text at its limit", "ok": true, "edits": [["clauses.0.text", {"$repeat": 8000}]]},
+  {"name": "clause text over it", "ok": false, "edits": [["clauses.0.text", {"$repeat": 8001}]]},
+  {"name": "no clause text", "ok": false, "edits": [["clauses.0.text", ""]]},
+  {"name": "clause id at its limit", "ok": true, "edits": [["clauses.0.id", {"$repeat": 40}]]},
+  {"name": "clause id over it", "ok": false, "edits": [["clauses.0.id", {"$repeat": 41}]]},
+  {"name": "clause id in capitals", "ok": false, "edits": [["clauses.0.id", "A"]]},
+  {"name": "clause id with a space", "ok": false, "edits": [["clauses.0.id", "a b"]]},
+  {"name": "clause id of the alphabet's marks", "ok": true, "edits": [["clauses.0.id", "a_b-9"]]},
+  {"name": "two clauses under one id", "ok": false, "edits": [["clauses", {"$copies": 2, "id": "id"}], ["clauses.1.id", "a1"]]},
+  {"name": "no lines", "ok": true, "edits": [["facts", []]]},
+  {"name": "lines at their limit", "ok": true, "edits": [["facts", {"$copies": 30, "id": "key"}]]},
+  {"name": "lines over it", "ok": false, "edits": [["facts", {"$copies": 31, "id": "key"}]]},
+  {"name": "no line label", "ok": false, "edits": [["facts.0.label", ""]]},
+  {"name": "line label at its limit", "ok": true, "edits": [["facts.0.label", {"$repeat": 120}]]},
+  {"name": "line label over it", "ok": false, "edits": [["facts.0.label", {"$repeat": 121}]]},
+  {"name": "line value at its limit", "ok": true, "edits": [["facts.0.value", {"$repeat": 300}]]},
+  {"name": "line value over it", "ok": false, "edits": [["facts.0.value", {"$repeat": 301}]]},
+  {"name": "line note at its limit", "ok": true, "edits": [["facts.0.note", {"$repeat": 300}]]},
+  {"name": "line note over it", "ok": false, "edits": [["facts.0.note", {"$repeat": 301}]]},
+  {"name": "line key at its limit", "ok": true, "edits": [["facts.0.key", {"$repeat": 40}]]},
+  {"name": "line key over it", "ok": false, "edits": [["facts.0.key", {"$repeat": 41}]]},
+  {"name": "line key starting with a digit", "ok": false, "edits": [["facts.0.key", "1x"]]},
+  {"name": "line key with an underscore", "ok": true, "edits": [["facts.0.key", "x_1"]]},
+  {"name": "line key like a reserved one, not one", "ok": true, "edits": [["facts.0.key", "customerName"]]},
+  {"name": "two lines under one key", "ok": false, "edits": [["facts", {"$copies": 2, "id": "key"}], ["facts.1.key", "cap1"]]}
+ ]}
+$templates$::jsonb);
+
+savepoint quotes_contract;
+insert into quotes.quotes (id, quote_number, customer_name, phone, email, event_type, event_date, hours, guests,
+                           created_by, content)
+values ('cccccccc-0000-0000-0000-0000000000e1', 'RLS-TEST-CT', 'rls-test contract', '050-0000000',
+        'rls-test@levyam.test', 'rls-test event', '2027-03-05', '10:00–14:00', '25',
+        'aaaaaaaa-0000-0000-0000-000000000001',
+        '{"layout":"verticals","items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":1000}],
+          "vatRate":0.18,"depositPct":30,"tweaks":{"showVat":true},"terms":"","cancellation":""}'),
+       ('cccccccc-0000-0000-0000-0000000000e2', 'RLS-TEST-CT-OLD', 'rls-test old contract', '', '', '',
+        null, '', '', 'aaaaaaaa-0000-0000-0000-000000000001', '{}'),
+       ('cccccccc-0000-0000-0000-0000000000e3', 'RLS-TEST-CT-NONE', 'rls-test no contract', '', '', '',
+        null, '', '', 'aaaaaaaa-0000-0000-0000-000000000001', '{}');
+-- a contract the old client wrote: no "v", its own shape
+insert into quotes.contracts (id, quote_id, content)
+values ('cccccccc-0000-0000-0000-0000000000e4', 'cccccccc-0000-0000-0000-0000000000e2',
+        '{"data":{"customer":"rls-test old contract"},"clauses":[{"id":"k1","title":"t","text":"x"}],"fields":[]}');
+-- a quote that holds every detail fills a line for each reserved key, in the list's order
+select pg_temp.assert_rows('contract: the quote''s lines are quotes.contract_quote_keys(), in order',
+  $q$ select 1 from quotes.quotes q
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and (select array_agg(f ->> 'key' order by ord)
+             from jsonb_array_elements(quotes.contract_quote_facts(q)) with ordinality e(f, ord))
+            = quotes.contract_quote_keys() $q$, 1);
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot build a contract',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$);
+select pg_temp.assert_denied('anon cannot edit a contract''s text',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4', '[]', '[]') $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot build a contract (no quotes.contracts)',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$, '(quotes.contracts)');
+select pg_temp.assert_raises('staff: cannot edit a contract''s text',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4', '[]', '[]') $q$, '(quotes.contracts)');
+select pg_temp.assert_noop('staff: cannot change the contract template',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- a template that is not the shape is refused, whoever writes it
+select pg_temp.assert_raises('template: a key the template does not have is refused',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"}],"ownerSignature":"data:image/png;base64,AAAA"}' $q$,
+  'תבנית ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and a missing company name',
+  $q$ update quotes.settings set contract_template = '{"company":"  ","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"}]}' $q$, 'תבנית ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and no clauses at all',
+  $q$ update quotes.settings set contract_template =
+        '{"company":"c","signer":"","declaration":"d","facts":[],"clauses":[]}' $q$, 'בין סעיף אחד ל-60');
+select pg_temp.assert_raises('template: ...and a clause with a field of its own',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x","html":"<b>"}]}' $q$, 'סעיף בהסכם צריך כותרת');
+select pg_temp.assert_raises('template: ...and a clause whose title is only spaces',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"   ","text":"x"}]}' $q$, 'סעיף בהסכם צריך כותרת');
+select pg_temp.assert_raises('template: ...and two clauses under one id',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"},{"id":"a","title":"t2","text":"y"}]}' $q$, 'שני סעיפים בהסכם');
+select pg_temp.assert_raises('template: ...and a line posing as one the quote fills',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d",
+        "clauses":[{"id":"a","title":"t","text":"x"}],
+        "facts":[{"key":"price","label":"התמורה","value":"1","note":""}]}' $q$, 'שורה בעיקרי ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and two lines under one key',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d",
+        "clauses":[{"id":"a","title":"t","text":"x"}],
+        "facts":[{"key":"cap","label":"l","value":"1","note":""},{"key":"cap","label":"m","value":"2","note":""}]}' $q$,
+  'שתי שורות בעיקרי ההסכם');
+select pg_temp.assert_ok('manager: saves a template (quotes.settings)',
+  $q$ update quotes.settings set contract_template = '{"company":"rls-test בע״מ","signer":"rls signer",
+        "declaration":"rls declaration",
+        "clauses":[{"id":"a","title":"T1","text":"X1"},{"id":"b","title":"T2","text":"X2"}],
+        "facts":[{"key":"cap","label":"תקרה","value":"30","note":"n"}]}' $q$);
+
+-- building
+select pg_temp.assert_raises('contract: a quote that does not exist is refused',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000ef') $q$, 'ההצעה לא נמצאה');
+select pg_temp.assert_ok('manager: builds a contract from the template and the quote',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$);
+select pg_temp.assert_rows('contract: version 2, a draft, numbered after its quote, the template''s clauses',
+  $q$ select 1 from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and contract_number = 'C-RLS-TEST-CT'
+        and status = 'draft' and content -> 'v' = '2'
+        and content ->> 'company' = 'rls-test בע״מ' and content ->> 'customer' = 'rls-test contract'
+        and content ->> 'signer' = 'rls signer' and content ->> 'declaration' = 'rls declaration'
+        and jsonb_array_length(content -> 'clauses') = 2 and content #>> '{clauses,1,text}' = 'X2' $q$, 1);
+select pg_temp.assert_raises('contract: a second contract for the quote is refused, the first left alone',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'create') $q$, 'כבר יש הסכם');
+select pg_temp.assert_raises('contract: a way of building the function does not know is refused',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'replace') $q$, 'אופן בנייה לא מוכר');
+select pg_temp.assert_raises('contract: a quote with no contract has nothing to rebuild',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e3', 'rebuild') $q$, 'אין הסכם עדיין');
+select pg_temp.assert_rows('contract: Lev Yam''s signature is not copied into it',
+  $q$ select 1 from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and content::text ~ 'ownerSignature|data:image' $q$, 0);
+select pg_temp.assert_rows('contract: the quote''s lines come first, then the template''s, each marked',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and (select array_agg(f ->> 'key' order by ord)
+             from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, ord))
+            = array['customer','phone','email','eventDate','hours','eventType','guests','price','paymentTerms','cap']
+        and (select array_agg(f ->> 'src' order by ord)
+             from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, ord))
+            = array['quote','quote','quote','quote','quote','quote','quote','quote','quote','template'] $q$, 1);
+select pg_temp.assert_rows('contract: the date, the price and the payment terms read as the contract writes them',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'eventDate' and f ->> 'value' = '05/03/2027')
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'price'
+                      and f ->> 'value' = to_char(q.final_price, 'FM999,999,990') || ' ₪ (כולל מע״מ)')
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'paymentTerms'
+                      and f ->> 'value' = 'מקדמה 30% בהזמנה, היתרה ביום האירוע') $q$, 1);
+select pg_temp.assert_rows('contract: the appendix is the quote as it stood',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and c.content #>> '{appendix,quote_number}' = 'RLS-TEST-CT'
+        and c.content #> '{appendix,content}' = q.content
+        and (c.content #>> '{appendix,final_price}')::numeric = q.final_price
+        and (c.content #>> '{appendix,deposit_pct}')::numeric = 30 $q$, 1);
+
+-- the owner's edit of one contract
+select pg_temp.assert_raises('contract text: a contract that does not exist is refused',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000ef', '[]', '[]') $q$, 'ההסכם לא נמצא');
+select pg_temp.assert_raises('contract text: no clauses is refused',
+  $q$ select quotes.save_contract_text(id, '[]', '[]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'בין סעיף אחד ל-60');
+select pg_temp.assert_raises('contract text: a line the quote fills cannot be edited',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"customer","value":"someone else","note":""}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_raises('contract text: ...nor a line the contract does not hold',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"nope","value":"1","note":""}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_raises('contract text: ...nor a line''s name or origin',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"cap","value":"1","note":"","src":"quote"}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_ok('manager: marks the contract sent',
+  $q$ update quotes.contracts set status = 'sent' where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: edits the contract''s clauses and a template line',
+  $q$ select quotes.save_contract_text(id,
+        '[{"id":"a","title":"T1","text":"X1 edited"},{"id":"new","title":"T3","text":"X3"}]',
+        '[{"key":"cap","value":"45","note":"agreed"}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_rows('contract text: stored, the other lines untouched, and a sent contract is a draft again',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and status = 'draft' and sent_date is null
+        and content #>> '{clauses,0,text}' = 'X1 edited' and content #>> '{clauses,1,id}' = 'new'
+        and jsonb_array_length(content -> 'facts') = 10
+        and content #> '{facts,9}' = '{"key":"cap","label":"תקרה","value":"45","note":"agreed","src":"template"}'
+        and content #>> '{facts,0,value}' = 'rls-test contract' $q$, 1);
+
+-- the quote changed: refresh what it fills, keep the text
+select pg_temp.assert_ok('manager: the quote changes',
+  $q$ update quotes.quotes set customer_name = 'rls-test contract renamed', guests = ''
+      where id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: marks the contract sent again',
+  $q$ update quotes.contracts set status = 'sent' where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: refreshes the contract from the quote, keeping its text',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'refresh') $q$);
+select pg_temp.assert_rows('contract: the quote''s lines and the appendix follow the quote; the edited text stays; a draft again',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and status = 'draft' and sent_date is null
+        and content ->> 'customer' = 'rls-test contract renamed'
+        and content #>> '{facts,0,value}' = 'rls-test contract renamed'
+        and content #>> '{appendix,customer_name}' = 'rls-test contract renamed'
+        and not exists (select 1 from jsonb_array_elements(content -> 'facts') f where f ->> 'key' = 'guests')
+        and content #>> '{clauses,0,text}' = 'X1 edited'
+        and content #> '{facts,8}' = '{"key":"cap","label":"תקרה","value":"45","note":"agreed","src":"template"}' $q$, 1);
+select pg_temp.assert_ok('manager: builds it again from the template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'rebuild') $q$);
+select pg_temp.assert_rows('contract: built again, the template''s text is back, and there is still one contract',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and content #>> '{clauses,0,text}' = 'X1' and jsonb_array_length(content -> 'clauses') = 2
+        and content #>> '{facts,8,value}' = '30' $q$, 1);
+
+-- a contract the old client wrote
+select pg_temp.assert_raises('old contract: its text cannot be edited here',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4',
+        '[{"id":"a","title":"T1","text":"X1"}]', '[]') $q$, 'בתבנית הקודמת');
+select pg_temp.assert_raises('old contract: ...nor refreshed keeping its text',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e2', 'refresh') $q$, 'בתבנית הקודמת');
+select pg_temp.assert_ok('manager: builds the old contract again, from the template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e2', 'rebuild') $q$);
+select pg_temp.assert_rows('old contract: now version 2, same row, same number',
+  $q$ select 1 from quotes.contracts
+      where id = 'cccccccc-0000-0000-0000-0000000000e4' and contract_number = 'C-RLS-TEST-CT-OLD'
+        and content -> 'v' = '2' and not content ? 'data' and not content ? 'fields' $q$, 1);
+
+-- a signed contract (the seed's) is closed to both doors
+select pg_temp.assert_raises('signed contract: cannot be built again',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000001', 'rebuild') $q$, 'هذه الاتفاقية موقّعة');
+select pg_temp.assert_raises('signed contract: ...nor refreshed',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000001', 'refresh') $q$, 'هذه الاتفاقية موقّعة');
+select pg_temp.assert_raises('signed contract: ...nor its text edited',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-000000000002',
+        '[{"id":"a","title":"T1","text":"X1"}]', '[]') $q$, 'هذه الاتفاقية موقّعة');
+
+-- an empty template is stored, and nothing is built from it
+select pg_temp.assert_ok('manager: empties the template',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+select pg_temp.assert_raises('contract: nothing is built from an empty template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e3') $q$, 'תבנית ההסכם ריקה');
+select pg_temp.assert_rows('contract: ...and no row was left behind',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e3' $q$, 0);
+select pg_temp.assert_ok('contract: a refresh that keeps the text needs no template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'refresh') $q$);
+reset role;
+rollback to savepoint quotes_contract;
+
 -- a custom role with quotes.view only: reads the lists, cannot change them.
 -- Savepoint: the extra user/role must not change counts asserted later.
 reset role;
@@ -1536,6 +1906,36 @@ select pg_temp.assert_denied('quotes reader: cannot add a lead source (needs quo
   $q$ insert into quotes.lead_sources (label) values ('rls-test nope') $q$);
 select pg_temp.assert_noop('quotes reader: cannot rename a saved item',
   $q$ update quotes.catalog_items set name = 'x' where name = 'rls-test item 2' $q$);
+select pg_temp.assert_rows('quotes reader: reads the contract template',
+  $q$ select 1 from quotes.settings where contract_template <> '{}' $q$, 1);
+select pg_temp.assert_noop('quotes reader: cannot change the contract template (needs quotes.settings)',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+select pg_temp.assert_raises('quotes reader: cannot build a contract (needs quotes.contracts)',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000b1') $q$, '(quotes.contracts)');
+-- the other way round: contracts without quotes.view must not read a quote through its contract
+reset role;
+delete from core.role_permissions
+where role_id = (select id from core.roles where key = 'rls-quotes-reader');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts'
+where r.key = 'rls-quotes-reader';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000007');
+select pg_temp.assert_raises('contracts without quotes.view: cannot build a contract, which reads the whole quote',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000003'::uuid) $q$, '(quotes.view)');
+select pg_temp.assert_rows('contracts without quotes.view: reads no contract (the write policies grant no SELECT)',
+  $q$ select 1 from quotes.contracts $q$, 0);
+do $$
+declare got jsonb;
+begin
+  -- an update that reads a column needs the select policy too: it reaches no row, so returns nothing
+  update quotes.contracts set status = status where id = 'cccccccc-0000-0000-0000-000000000002' returning content into got;
+  if got is not null then
+    raise exception 'FAIL: contracts without quotes.view: an update returned a contract';
+  end if;
+  raise notice 'ok: contracts without quotes.view: ...nor through an update that returns it';
+end $$;
+select pg_temp.assert_raises('contracts without quotes.view: cannot edit a contract''s text, which returns it whole',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-000000000002'::uuid, '[]', '[]') $q$, '(quotes.view)');
 reset role;
 rollback to savepoint quotes_reader;
 

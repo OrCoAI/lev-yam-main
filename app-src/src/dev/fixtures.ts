@@ -4,11 +4,9 @@
 import type { AdminUser } from '../types'
 import { VERTICALS } from '../modules/quotes/types'
 import type { CatalogItem, ContractRow, LeadSource, QuoteRow } from '../modules/quotes/types'
-import {
-  DEFAULT_CLAUSES,
-  DEFAULT_CONTRACT_DATA,
-  DEFAULT_DETAILS_FIELDS,
-} from '../modules/quotes/contract-defaults'
+import type { Template } from '../modules/quotes/contract'
+import { formatDate } from '../modules/quotes/format'
+import { showsVat } from '../modules/quotes/totals'
 
 const iso = (daysFromToday: number): string => {
   const d = new Date()
@@ -279,6 +277,58 @@ export const quotesFixture: QuoteRow[] = [
   }),
 ]
 
+// A made-up template for the preview: three short clauses and three lines, not the venue's terms.
+const templateFixture: Template = {
+  company: 'חברה לדוגמה בע״מ',
+  signer: 'שם לדוגמה',
+  declaration: 'קראתי את ההסכם, הבנתי אותו ואני מסכים/ה לתנאיו (נוסח לדוגמה).',
+  clauses: [
+    { id: 'k1', title: 'מטרת ההסכם', text: 'סעיף לדוגמה: ההסכם מסדיר את השימוש במתחם לאירוע אחד, כמפורט בעיקרי ההסכם.' },
+    { id: 'k2', title: 'מספר משתתפים', text: 'סעיף לדוגמה: מספר המשתתפים לא יעלה על התקרה שבעיקרי ההסכם, אלא באישור מראש ובכתב.' },
+    { id: 'k3', title: 'ניקיון ופינוי', text: 'סעיף לדוגמה: בסיום האירוע הלקוח משאיר את המתחם נקי ומסודר.' },
+  ],
+  facts: [
+    { key: 'guestsCap', label: 'תקרת משתתפים', value: '30', note: 'אלא אם אושר אחרת' },
+    { key: 'cleaningFee', label: 'דמי ניקיון חריג', value: '', note: '' },
+    { key: 'gracePeriod', label: 'זמן חסד לפינוי', value: '30 דקות', note: '' },
+  ],
+}
+
+/** what generate_contract writes (64_quotes_contract_template.sql), in the preview's words; the mock builds the same */
+export function contractContent(quote: QuoteRow, template: Template): Record<string, unknown> {
+  const amount = quote.final_price ?? quote.subtotal
+  const quoteFacts: [string, string, string][] = [
+    ['customer', 'שם הלקוח', quote.customer_name],
+    ['phone', 'טלפון', quote.phone],
+    ['email', 'דוא״ל', quote.email],
+    ['eventDate', 'תאריך האירוע', quote.event_date ? formatDate(quote.event_date) : ''],
+    ['hours', 'שעות האירוע', quote.hours],
+    ['eventType', 'סוג האירוע', quote.event_type],
+    ['guests', 'מספר משתתפים', quote.guests],
+    ['price', 'התמורה', amount ? `${amount.toLocaleString('en-US')} ₪ ${showsVat(quote.content) ? '(כולל מע״מ)' : '(לא כולל מע״מ)'}` : ''],
+    ['paymentTerms', 'תנאי תשלום', amount ? `מקדמה ${quote.deposit_pct ?? 30}% בהזמנה, היתרה ביום האירוע` : ''],
+  ]
+  return {
+    v: 2,
+    company: template.company,
+    customer: quote.customer_name,
+    signer: template.signer,
+    declaration: template.declaration,
+    clauses: template.clauses,
+    facts: [
+      ...quoteFacts.filter(([, , value]) => value).map(([key, label, value]) => ({ key, label, value, note: '', src: 'quote' })),
+      ...template.facts.map((f) => ({ ...f, src: 'template' })),
+    ],
+    appendix: {
+      quote_number: quote.quote_number, issue_date: quote.issue_date, customer_name: quote.customer_name,
+      contact_person: quote.contact_person, phone: quote.phone, email: quote.email, event_type: quote.event_type,
+      event_date: quote.event_date, hours: quote.hours, guests: quote.guests, content: quote.content,
+      subtotal: quote.subtotal, discount_pct: quote.discount_pct, final_price: quote.final_price,
+      vat_rate: quote.vat_rate, deposit_pct: quote.deposit_pct,
+    },
+  }
+}
+
 const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => ({
   id: uid(),
   quote_id: quote.id,
@@ -288,23 +338,7 @@ const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => (
   sent_date: null,
   signed_date: null,
   signed_name: null,
-  content: {
-    data: {
-      ...DEFAULT_CONTRACT_DATA,
-      signDate: ddmm(-2),
-      customerName: quote.customer_name,
-      phone: quote.phone,
-      email: quote.email,
-      eventDate: quote.event_date ? quote.event_date.split('-').reverse().join('/') : '',
-      hours: quote.hours,
-      eventType: quote.event_type,
-      guests: quote.guests,
-      price: quote.final_price ? `${quote.final_price.toLocaleString('en-US')} ₪ (כולל מע״מ)` : '',
-    },
-    clauses: DEFAULT_CLAUSES,
-    fields: DEFAULT_DETAILS_FIELDS,
-    ownerSignature: '',
-  },
+  content: contractContent(quote, templateFixture),
   ...over,
 })
 
@@ -315,7 +349,24 @@ const wix = quotesFixture[8]
 export const contractsFixture: ContractRow[] = [
   contract(intel, {}),
   contract(cohen, { status: 'signed', signed_date: iso(-10), signed_name: 'אבי כהן' }),
-  contract(wix, { status: 'signed', signed_date: iso(-30), signed_name: 'תום שגב' }),
+  // a contract the old page wrote: its own shape and words, shown read-only
+  contract(wix, {
+    status: 'signed',
+    signed_date: iso(-30),
+    signed_name: 'תום שגב',
+    content: {
+      data: { signDate: ddmm(-32), customerName: wix.customer_name, guests: wix.guests, signerName: 'שם לדוגמה' },
+      clauses: [
+        { title: 'מטרת ההסכם', text: 'סעיף לדוגמה בנוסח הישן: השוכר משתמש במתחם לאירוע אחד.' },
+        { title: 'ניקיון', text: 'סעיף לדוגמה בנוסח הישן: השוכר משאיר את המתחם נקי.' },
+      ],
+      fields: [
+        { key: 'customerName', label: 'שם השוכר', notes: '' },
+        { key: 'guests', label: 'מספר משתתפים', notes: 'עד 30' },
+      ],
+      ownerSignature: '',
+    },
+  }),
 ]
 
 export const settingsFixture = {
@@ -332,7 +383,7 @@ export const settingsFixture = {
     terms: 'תנאים לדוגמה: ההצעה תקפה לשבוע וכפופה לזמינות.',
     cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
   },
-  contract_template: {},
+  contract_template: templateFixture,
 }
 
 export const ownerSecretsFixture = {

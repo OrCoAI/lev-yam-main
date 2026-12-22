@@ -6,6 +6,7 @@ import {
   autoExpire,
   deleteQuote,
   generateContract,
+  getContractByQuote,
   loadAll,
   setQuoteArchived,
   setQuoteNotes,
@@ -506,8 +507,8 @@ export default function QuotesModule() {
                 const custBits = [q.contact_person, q.guests && `${q.guests} ${qt.guestsSuffix}`].filter(Boolean)
                 const showStrike =
                   (q.discount_pct ?? 0) > 0 && subtotal > 0 && q.final_price != null && subtotal !== q.final_price
-                // same tweaks read as contractDataFromQuote — a quote saved with
-                // the VAT toggle off must not claim its total includes VAT
+                // the VAT switch as the totals rule and the contract read it — a quote saved with
+                // it off must not claim its total includes VAT
                 const showVat = q.final_price != null && q.final_price > 0 && showsVat(q.content)
                 const done = q.prep_checklist.filter((it) => it.done).length
                 const clTotal = q.prep_checklist.length
@@ -578,7 +579,11 @@ export default function QuotesModule() {
                           onGenerate={(quoteId) =>
                             generateContract(quoteId)
                               .then(() => navigate(`/quotes/${quoteId}/contract`))
-                              .catch((e: Error) => alert(e.message))
+                              .catch(async (e: Error) => {
+                                alert(e.message)
+                                // refused because it was made already (another tab): open the one there is
+                                if (await getContractByQuote(quoteId).catch(() => null)) navigate(`/quotes/${quoteId}/contract`)
+                              })
                           }
                         />
                         {confirmed && (

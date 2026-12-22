@@ -13,6 +13,7 @@ import QuotesModule from './modules/quotes/QuotesModule'
 import QuoteEditor from './modules/quotes/QuoteEditor'
 import ContractPage from './modules/quotes/ContractPage'
 import SavedLists from './modules/quotes/SavedLists'
+import ContractTemplate from './modules/quotes/ContractTemplate'
 import EventsModule from './modules/events/EventsModule'
 import { PERM } from './lib/permissions'
 
@@ -70,6 +71,14 @@ export default function App() {
             element={
               <RequirePermission perm={PERM.quotesView}>
                 <SavedLists />
+              </RequirePermission>
+            }
+          />
+          <Route
+            path="quotes/template"
+            element={
+              <RequirePermission perm={PERM.quotesView}>
+                <ContractTemplate />
               </RequirePermission>
             }
           />

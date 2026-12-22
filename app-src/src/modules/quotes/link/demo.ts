@@ -1,7 +1,8 @@
 // The made-up quote behind `/quote/#demo*`. NOTHING here is a real customer or price:
 // the names are invented, the money is plainly made up (unit prices 1000 / 10 / 40, a subtotal
 // of exactly 5000 — this repo is public and carries no real price), the clauses are a copy of the
-// module's standing contract template (`../contract-defaults.ts`, which this page may not import),
+// standing contract clauses in their earlier wording (the template now lives in the database,
+// seeded by 64_quotes_contract_template.sql; stage 5 brings this copy into line),
 // and there is no ID number and no signature image. The page saves and sends nothing.
 import { enter } from './store'
 import { VAT_RATE } from './totals'

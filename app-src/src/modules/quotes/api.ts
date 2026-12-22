@@ -4,8 +4,7 @@
 import { quotes } from '../../lib/supabase'
 import { newContent, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
-import { showsVat } from './totals'
-import { formatDate } from './format'
+import type { Clause, Fact, Template } from './contract'
 import type {
   CatalogItem,
   ChecklistItem,
@@ -108,59 +107,27 @@ export async function deleteQuote(id: string): Promise<void> {
   assertWritten(data)
 }
 
-/** The contract fields that come straight from the quote (document-formatted).
- *  Used at generation AND by the contract page's "import from quote" action,
- *  so both paths always agree. Empty quote fields are skipped on re-import to
- *  never wipe values typed on the contract. */
-export function contractDataFromQuote(quote: QuoteRow): Record<string, string> {
-  const withVat = showsVat(quote.content) // the switch as the totals rule reads it; on by default
-  const amount = quote.final_price ?? quote.subtotal
-  const out: Record<string, string> = {
-    customerName: quote.customer_name,
-    phone: quote.phone,
-    email: quote.email,
-    eventDate: formatDate(quote.event_date),
-    hours: quote.hours,
-    eventType: quote.event_type,
-    guests: quote.guests,
-  }
-  // as the quote states them: a vertical quote's total is to the agora, its deposit percent to the hundredth
-  const exact = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2, minimumFractionDigits: Number.isInteger(n) ? 0 : 2 })
-  if (amount != null && amount > 0)
-    out.price = `${exact(amount)} ₪ ${withVat ? '(כולל מע״מ)' : '(לא כולל מע״מ)'}`
-  if (quote.deposit_pct != null && quote.deposit_pct > 0)
-    out.paymentTerms = `מקדמה ${Number(quote.deposit_pct)}% בהזמנה, היתרה ביום האירוע`
-  for (const k of Object.keys(out)) if (!out[k]) delete out[k]
-  return out
+// ── contracts (64_quotes_contract_template.sql) ─────────────────────────────
+// A contract is built in the database, from the template in the settings and the quote: the
+// browser sends ids, never the contract's text. Both functions need quotes.contracts and quotes.view.
+
+/** create: the quote's first contract (refused if it has one). rebuild: the template's text again.
+ *  refresh: keep the contract's clauses and the lines the template set, and refresh only what the
+ *  quote fills. A rebuilt or refreshed contract that was sent is a draft again. */
+export type BuildMode = 'create' | 'rebuild' | 'refresh'
+export async function generateContract(quoteId: string, mode: BuildMode = 'create'): Promise<ContractRow> {
+  const { data, error } = await quotes().rpc('generate_contract', { p_quote: quoteId, p_mode: mode })
+  if (error) throw new Error(error.message)
+  return data as ContractRow
 }
 
-export async function generateContract(quoteId: string): Promise<ContractRow> {
-  // Snapshot the template + quote data into contracts.content NOW — later edits
-  // to the master defaults must never change an existing contract.
-  const { DEFAULT_CLAUSES, DEFAULT_DETAILS_FIELDS, DEFAULT_CONTRACT_DATA } = await import('./contract-defaults')
-  const quote = await getQuote(quoteId)
-  let ownerSignature = ''
-  try {
-    ownerSignature = await getOwnerSignature() // needs quotes.settings; blank is fine
-  } catch {
-    /* signature stays blank — a line is printed instead */
-  }
-  const today = new Date()
-  const content = {
-    data: {
-      ...DEFAULT_CONTRACT_DATA,
-      signDate: `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}/${today.getFullYear()}`,
-      ...contractDataFromQuote(quote),
-    },
-    clauses: DEFAULT_CLAUSES,
-    fields: DEFAULT_DETAILS_FIELDS,
-    ownerSignature,
-  }
-  const { data, error } = await quotes()
-    .from('contracts')
-    .insert({ quote_id: quoteId, content })
-    .select()
-    .single()
+/** The owner's edit of one contract: its clauses, and the value and note of the lines the template set. */
+export async function saveContractText(
+  id: string,
+  clauses: Clause[],
+  facts: Pick<Fact, 'key' | 'value' | 'note'>[],
+): Promise<ContractRow> {
+  const { data, error } = await quotes().rpc('save_contract_text', { p_contract: id, p_clauses: clauses, p_facts: facts })
   if (error) throw new Error(error.message)
   return data as ContractRow
 }
@@ -171,17 +138,12 @@ export async function getContractByQuote(quoteId: string): Promise<ContractRow |
   return data as ContractRow | null
 }
 
-export async function updateContract(id: string, patch: Partial<ContractRow>): Promise<void> {
-  const { data, error } = await quotes().from('contracts').update(patch).eq('id', id).select('id')
+/** The contract as it now stands. status → 'signed' auto-confirms the event via the DB trigger. */
+export async function setContractStatus(id: string, status: ContractStatus): Promise<ContractRow> {
+  const { data, error } = await quotes().from('contracts').update({ status }).eq('id', id).select('*')
   if (error) throw new Error(error.message)
   assertWritten(data)
-}
-
-export async function setContractStatus(id: string, status: ContractStatus): Promise<void> {
-  // status → 'signed' auto-confirms the event via the DB trigger.
-  const { data, error } = await quotes().from('contracts').update({ status }).eq('id', id).select('id')
-  if (error) throw new Error(error.message)
-  assertWritten(data)
+  return data[0] as ContractRow
 }
 
 export async function getSettings(): Promise<QuoteSettings> {
@@ -197,6 +159,10 @@ async function updateSettings(patch: Partial<QuoteSettings>): Promise<void> {
 }
 
 export const saveDefaultChecklist = (items: string[]) => updateSettings({ default_prep_checklist: items })
+
+/** The contract template; the database refuses one that is not its shape (needs quotes.settings). */
+export const saveContractTemplate = (template: Template) =>
+  updateSettings({ contract_template: template as unknown as Record<string, unknown> })
 
 /** Writes the defaults a new quote starts with. The other keys of quote_defaults (the deposit's
  *  due days, read by the money plan) are kept: the row is read, merged and written back. */

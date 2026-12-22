@@ -66,7 +66,13 @@ const Heading = ({ icon, children }: { icon: string; children: string }) => (
   </h3>
 )
 
-export default function FlatSheet({ row }: { row: QuoteRow }) {
+/** the quote's columns the old sheet prints: a quote row, or the copy a contract keeps as its appendix */
+type FlatQuote = Pick<
+  QuoteRow,
+  'content' | 'quote_number' | 'issue_date' | 'customer_name' | 'contact_person' | 'phone' | 'email' | 'event_type' | 'guests' | 'event_date' | 'hours'
+>
+
+export default function FlatSheet({ row }: { row: FlatQuote }) {
   const d = useMemo<QuoteContent>(() => {
     const content = row.content as Partial<QuoteContent>
     return { ...EMPTY, ...content, tweaks: { ...EMPTY.tweaks, ...content.tweaks } }

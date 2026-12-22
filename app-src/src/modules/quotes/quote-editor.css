@@ -48,6 +48,7 @@
 .qe .btn-ghost.qe-sm { border-color: var(--sea-dark); }
 .qe .btn-ghost.qe-danger { border-color: var(--danger); color: var(--danger-dark); margin-inline-start: auto; }
 .qe-cbtn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--cell); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 0.88rem; font-weight: 600; color: var(--sea-dark); min-height: 36px; cursor: pointer; flex: none; }
+.qe-cbtn:disabled { opacity: 0.4; cursor: default; }
 .qe-cbtn svg, .qe-pen svg { width: 16px; height: 16px; }
 .qe-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
 .qe-field input, .qe-fact.editing input, .qe-fact.editing select, .qe textarea:not(.lq-sheet *) {
