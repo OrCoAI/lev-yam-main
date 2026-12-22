@@ -58,9 +58,22 @@ function parseObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-/** The address the platform's own proxy appended: the last hop of
- *  X-Forwarded-For. Earlier hops are whatever the caller sent. */
-function clientAddress(req: Request): string {
+/** The caller's address as the platform saw it. On a deployed tier that is
+ *  `sb-forwarded-for`, which Supabase's edge sets from the connection itself and
+ *  overwrites when a caller sends one; the last X-Forwarded-For hop there is the
+ *  platform's own load balancer, one of a handful shared by every customer
+ *  (measured on staging, 2026-12-22). The local stack sends no such header:
+ *  there the last X-Forwarded-For hop is Kong's. A deployed tier without the
+ *  header gives '' — not counted per caller, never one shared caller — and one
+ *  holding more than one address gives null, said in the log as `multiple`: should the edge ever append to a
+ *  caller's value instead of overwriting it, the first would be the caller's. */
+function clientAddress(req: Request): string | null {
+  if (!LOCAL) {
+    const v = (req.headers.get('sb-forwarded-for') ?? '').trim()
+    if (!v.includes(',')) return v
+    console.warn('quote-link: caller address multiple')
+    return null
+  }
   const hops = (req.headers.get('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean)
   return hops.at(-1) ?? ''
 }
@@ -106,7 +119,8 @@ function isPrivate(v4: number[] | null, v6: number[] | null): boolean {
  *  fresh caller per ask — and an IPv4 address inside IPv6 notation as that IPv4 address. null for
  *  an address that cannot be read: such asks are counted by the address asked for alone, never
  *  as one caller shared by all of them. The log names the kind, never the value. */
-function callerKey(raw: string): string | null {
+function callerKey(raw: string | null): string | null {
+  if (raw === null) return null
   const a = raw.trim().toLowerCase()
   const v4 = /^([\d.]+)(?::\d{1,5})?$/.exec(a)
   let octets: number[] | null = v4 && isV4(v4[1]) ? v4[1].split('.').map(Number) : null
