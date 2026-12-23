@@ -59,6 +59,8 @@ export interface LinkContextValue {
   canApprove: boolean
   /** the contract was signed (deposit due, or deposit received) */
   isSigned: boolean
+  /** an approval or a signature was not taken because the quote had changed, and the page loaded what it is now */
+  updated: boolean
   /** the document on screen is the contract, not the quote / its appendix */
   isContractDoc: boolean
   /** the name of the line or clause a thread hangs on, by its anchor */

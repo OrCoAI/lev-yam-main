@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { generateContract, getContractByQuote } from './api'
 import { stageOfStatus } from './board'
-import { statusesFor } from './content'
+import { statusesFor, type StatusFacts } from './content'
 import { eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
 import { NewPill, StepLine } from './StagePills'
@@ -143,7 +143,7 @@ function StatusBadge({
 }: {
   quote: QuoteRow
   stage: Stage
-  has: { signed: boolean; published: boolean }
+  has: StatusFacts
   canEdit: boolean
   onUpdate: (id: string, s: QuoteStatus) => void
 }) {
@@ -339,7 +339,7 @@ export default function QuotesTable({
                 </td>
                 <td className="q-cell-status" onClick={(e) => e.stopPropagation()}>
                   <StatusBadge
-                    has={{ signed: contracts[q.id]?.status === 'signed', published: next.version !== null }}
+                    has={{ signed: contracts[q.id]?.status === 'signed', published: next.version !== null, agreed: next.agreed }}
                     quote={q}
                     stage={next.stage}
                     canEdit={canManage}

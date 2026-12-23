@@ -59,7 +59,9 @@ own schema, RLS policies that call `core.has_permission('<module>.<action>')`.
   redefined, so the later ones follow it again. `73_quotes_lockdown.sql` is last always, and just before
   the client that needs it is deployed. **The way back:** `undo/73_quotes_lockdown_undo.sql` reopens the
   direct writes for a client reverted to the one before it (a file run by hand, never by a build); then
-  reload the schema, and expect the grant audit to report those writes until `73` is applied again.
+  reload the schema. The commit that brings the old client back reverts `app-src/` alone, removes
+  `supabase/schema/73_quotes_lockdown.sql` and regenerates the baseline: with 73 still in the repo the deploy's
+  grant audit reports the reopened writes and fails. To close it again, restore the file and apply it.
   Never `psql -f` against a tier — it autocommits statement by statement (locally, `psql -1 -f`).
 
 ## Local development (Docker stack)

@@ -200,7 +200,7 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('id', 'k15', 'title', 'צילום ותיעוד האירוע',
         'text', 'הלקוח מאשר כי לב ים ו/או מי מטעמה רשאית לצלם ולתעד במהלך האירוע (צילום סטילס ו/או וידאו), לרבות את המתחם, האווירה, והמשתתפים, והכול בהתאם לדין. הלקוח נותן ללב ים אישור בלתי חוזר לעשות שימוש בצילומים לצרכי פרסום, שיווק וקידום עסקי של לב ים, לרבות באתר אינטרנט, רשתות חברתיות, חומרי פרסום והצגת תיק עבודות, ללא תמורה ללקוח. ככל שהלקוח מבקש שלא ייעשה שימוש בצילומים הכוללים צילום תקריב של אורחים מזוהים, עליו להודיע ללב ים בכתב מראש, ולב ים תפעל במידת האפשר לכבד בקשה זו.'),
       jsonb_build_object('id', 'k16', 'title', 'ביטול ודחייה',
-        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה. במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
+        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳). במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
       jsonb_build_object('id', 'k17', 'title', 'הפסקת האירוע',
         'text', 'לב ים רשאית להפסיק את האירוע באופן מיידי במקרה של הפרה יסודית, לרבות (אך לא רק): אלכוהול, אלימות/ריב, פגיעה בדייגים/ברכוש, חריגה משמעותית ממספר המשתתפים, רעש חריג, אי-ציות להנחיות בטיחות. לב ים רשאית להתנות את המשך קיום האירוע בכך שהאירוע מתנהל באופן סביר, שקט ובטוח, ובהתאם להנחיותיה בזמן אמת. במקרה של הפסקת האירוע, הלקוח לא יהיה זכאי להחזר כספי, ולב ים תהיה רשאית לדרוש פינוי מיידי של המתחם.'),
       jsonb_build_object('id', 'k18', 'title', 'שונות',
@@ -215,6 +215,14 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('key', 'lateFee', 'label', 'דמי איחור בפינוי', 'value', '', 'note', 'לכל חצי שעה או חלק ממנה')
     ))
 where id and contract_template = '{}'::jsonb;
+
+-- One cancellation rule, the quote's (ADR 0096): a template seeded before that decision still states
+-- one of its own. Only that sentence, as it was seeded; a wording the owner changed stays.
+update quotes.settings
+set contract_template = replace(contract_template::text,
+      'ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.',
+      'דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳).')::jsonb
+where id and contract_template::text like '%ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.%';
 
 -- ---------------------------------------------------------------------
 --  3) What a contract takes from its quote
@@ -264,6 +272,23 @@ as $$
     'content', q.content,
     'subtotal', q.subtotal, 'discount_pct', q.discount_pct, 'final_price', q.final_price,
     'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct)
+$$;
+
+-- The template's lines as a contract takes them, from the template or from a contract that has them
+-- (there beside the quote's own, which are left out). The guest limit is never under the guests the
+-- quote is for (ADR 0096): the two stand side by side in what the customer signs.
+create or replace function quotes.contract_template_facts(p_facts jsonb, p_guests text)
+returns jsonb language sql immutable
+set search_path = pg_catalog
+as $$
+  select coalesce(jsonb_agg(f || '{"src": "template"}'::jsonb
+           || case when f ->> 'key' = 'guestsCap'
+                    and case when btrim(f ->> 'value') ~ '^[0-9]{1,6}$' and btrim(p_guests) ~ '^[0-9]{1,6}$'
+                             then btrim(p_guests)::integer > btrim(f ->> 'value')::integer else false end
+                   then jsonb_build_object('value', btrim(p_guests)) else '{}'::jsonb end
+           order by ord), '[]'::jsonb)
+  from jsonb_array_elements(p_facts) with ordinality as e(f, ord)
+  where coalesce(f ->> 'src', 'template') = 'template'
 $$;
 
 -- What a contract takes from its quote: the quote as it is stored. 67 redefines
@@ -328,9 +353,7 @@ begin
     end if;
     made := c.content || jsonb_build_object(
       'customer', b.customer_name,
-      'facts', quotes.contract_quote_facts(b) || coalesce(
-        (select jsonb_agg(f order by ord) from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)
-         where f ->> 'src' = 'template'), '[]'::jsonb),
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(c.content -> 'facts', b.guests),
       'appendix', quotes.contract_appendix(b));
   else
     select s.contract_template into t from quotes.settings s where s.id;
@@ -342,9 +365,7 @@ begin
       'company', t -> 'company', 'customer', b.customer_name,
       'signer', t -> 'signer', 'declaration', t -> 'declaration',
       'clauses', t -> 'clauses',
-      'facts', quotes.contract_quote_facts(b) || coalesce(
-        (select jsonb_agg(f || '{"src": "template"}'::jsonb order by ord)
-         from jsonb_array_elements(t -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb),
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(t -> 'facts', b.guests),
       'appendix', quotes.contract_appendix(b));
   end if;
 
@@ -441,6 +462,7 @@ revoke all on function quotes.assert_contract_template(jsonb) from public, anon,
 revoke all on function quotes.check_contract_template() from public, anon, authenticated;
 revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.contract_template_facts(jsonb, text) from public, anon, authenticated;
 revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 

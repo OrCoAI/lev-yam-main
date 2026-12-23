@@ -45,6 +45,7 @@ declare
   signed   boolean;
   sharing  boolean := (select s.sharing_enabled from quotes.settings s where s.id);
   ver      integer := quotes.latest_version(q.id);
+  agreed   boolean := quotes.is_agreed(q.id);
   link     quotes.share_links;
   no_link  boolean;
   us       boolean;
@@ -106,7 +107,8 @@ begin
     if dep > 0 and got = 0 then
       step := 'deposit'; amount := dep;
       day := quotes.deposit_due(q.id);
-      late := day < today;
+      -- a plan made before 63 may be due after the event itself
+      late := day < today or q.event_date < today;
     else
       -- the balance is Lev Yam's from the event day, and late from the day after
       amount := q.final_price - got; day := q.event_date;
@@ -127,7 +129,7 @@ begin
   elsif stage = 'agreed' then
     if c.id is null then
       step := 'contract';
-    elsif ver is not null and not quotes.is_agreed(q.id) then
+    elsif ver is not null and not agreed then
       -- no door leads here (67); sign_blocker would raise, and take every other quote's answer with it
       step := 'approve';
     elsif ver is not null and (not lines or quotes.unpublished_changes(q.id)) then
@@ -170,7 +172,9 @@ begin
   end if;
 
   return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
-                            'day', day, 'amount', case when p_money then amount end, 'version', ver);
+                            'day', day, 'amount', case when p_money then amount end, 'version', ver,
+                            -- both sides approved it: the statuses offered by hand follow (67)
+                            'agreed', agreed);
 end
 $$;
 

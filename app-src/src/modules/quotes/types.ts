@@ -295,4 +295,6 @@ export interface NextStep {
   /** what to collect; null without finance.view */
   amount: number | null
   version: number | null
+  /** both sides approved the latest version */
+  agreed: boolean
 }

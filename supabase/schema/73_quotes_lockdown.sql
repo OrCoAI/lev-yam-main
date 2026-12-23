@@ -85,6 +85,9 @@ end
 $$;
 revoke all on function quotes.signed_has_record() from public, anon, authenticated;
 drop trigger if exists quotes_contracts_signed_has_record on quotes.contracts;
+-- what the undo script leaves in this file's place
+drop trigger if exists quotes_contracts_built on quotes.contracts;
+drop function if exists quotes.built_contract_kept();
 create trigger quotes_contracts_signed_has_record
   before update of status on quotes.contracts
   for each row when (new.status = 'signed' and old.status is distinct from 'signed')

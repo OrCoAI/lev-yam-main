@@ -3416,7 +3416,13 @@ select pg_temp.assert_rows('...which deleted the unsigned contract',
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
 select pg_temp.assert_ok('manage + view, no contracts: records the customer''s approval',
   $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7, 'rls phone') $q$);
-select pg_temp.assert_ok('manage + view, no contracts: ...and approves',
+select pg_temp.assert_raises('manage + view, no contracts: ...and does not commit Lev Yam to a contract',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7) $q$, '(quotes.contracts)');
+reset role;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts' where r.key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('manage + view + contracts: approves for Lev Yam',
   $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7) $q$);
 reset role;
 select pg_temp.assert_rows('...and the agreement built the contract',
@@ -4057,13 +4063,14 @@ reset role;
 select pg_temp.assert_rows('payment: ...is paid, with no balance expected',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid'
       and (pg_temp.exp(id, 'balance')).status = 'cancelled' $q$, 1);
--- the owner corrected the entry in finance (56): the void takes back what the books hold
+-- a payment is corrected on its quote alone, or the books and the quote would part
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
-select finance.post_correction((select id from finance.entries where amount = 118 and source_module = 'quotes' and note like '%RLS-TEST-SG)%'), 100, 'rls');
-select pg_temp.assert_ok('void: a payment the owner corrected in finance',
+select pg_temp.assert_raises('payment: the owner''s correction in finance is refused, and says where to make it',
+  $q$ select finance.post_correction((select id from finance.entries where amount = 118 and source_module = 'quotes' and note like '%RLS-TEST-SG)%'), 100, 'rls') $q$, 'מתקנים במסך ההצעה');
+select pg_temp.assert_ok('void: that payment',
   $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$);
 reset role;
-select pg_temp.assert_num('void: ...nets to nothing with its correction', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+select pg_temp.assert_num('void: ...nets to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
 select pg_temp.assert_rows('void: ...and the balance is expected again',
   $q$ select 1 where (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).status = 'open'
       and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 82.60 $q$, 1);
@@ -4793,6 +4800,145 @@ select pg_temp.assert_rows('sign blocker: ...refreshed, it can be signed',
   $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
 reset role;
 rollback to savepoint quotes_lockdown;
+
+-- =====================================================================
+--  QUOTES: ACROSS THE STAGES — what the review of the whole shared quote found
+--  where one file meets another (62–73).
+-- =====================================================================
+savepoint quotes_seams;
+select pg_temp.seed_actor();
+create function pg_temp.sm(n text) returns uuid language sql stable as $$
+  select id from quotes.quotes where quote_number = 'RLS-SM-' || n $$;
+create function pg_temp.smtok(n text) returns text language sql stable as $$
+  select token from quotes.share_links where quote_id = pg_temp.sm(n) $$;
+create function pg_temp.smv(n text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.smtok(n), null) $$;
+create function pg_temp.smday(d integer) returns date language sql stable as $$ select quotes.local_today() + d $$;
+insert into quotes.quotes (created_by, quote_number, customer_name, event_date, guests, content)
+select 'aaaaaaaa-0000-0000-0000-000000000001', 'RLS-SM-' || n, 'rls seams', pg_temp.smday(d), g,
+       '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"rls","desc":"","qty":1,"price":100}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+from (values ('A', 2, '40'), ('B', 30, '20'), ('C', 5, '10')) v(n, d, g);
+update quotes.settings set sharing_enabled = true, validity_days = 14,
+  contract_template = jsonb_set(contract_template, '{facts}', '[{"key":"guestsCap","label":"cap","value":"30","note":""},{"key":"cleaningFee","label":"fee c","value":" ","note":""},{"key":"lateFee","label":"fee l","value":"5","note":""},{"key":"deposit","label":"d","value":"","note":""}]');
+update quotes.owner_secrets set owner_signature = '';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version(id, 0, ''), quotes.set_share_link(id, 'create') from quotes.quotes where quote_number like 'RLS-SM-%';
+
+-- what a contract will lack, said to whoever reads quotes
+select pg_temp.assert_rows('gaps: the fee with no amount, and no signature saved',
+  $q$ select 1 where quotes.contract_gaps() = '{"fees":["fee c"],"signature":true}' $q$, 1);
+reset role;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('gaps: ...a saved signature is none',
+  $q$ select 1 where (quotes.contract_gaps() ->> 'signature')::boolean is false $q$, 1);
+reset role;
+select pg_temp.assert_rows('gaps: closed to anon and to the Edge Function',
+  $q$ select 1 where has_function_privilege('anon', 'quotes.contract_gaps()', 'execute') or has_function_privilege('service_role', 'quotes.contract_gaps()', 'execute') $q$, 0);
+
+-- a message sent again after a lost answer is one message; another one is another
+delete from quotes.link_rate;
+select quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'hello', 'dana'), quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', ' hello ', 'dana');
+select pg_temp.assert_rows('comment: sent twice is stored once', $q$ select 1 from quotes.comments where quote_id = pg_temp.sm('B') $q$, 1);
+select quotes.link_comment(pg_temp.smtok('B'), null, 1, 'line:s1', 'hello', 'dana'), quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'more', 'dana'),
+       quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'hello', 'dana');
+select pg_temp.assert_rows('comment: ...elsewhere, or after another, it is its own', $q$ select 1 from quotes.comments where quote_id = pg_temp.sm('B') $q$, 4);
+
+-- a request the new version makes is granted; one it does not make still waits
+delete from quotes.link_rate;
+select quotes.link_request(pg_temp.smtok('B'), null, 1, 'guests', '25', ''), quotes.link_request(pg_temp.smtok('B'), null, 1, 'hours', '10:00', '12:00'),
+       quotes.link_request(pg_temp.smtok('B'), null, 1, 'type', 'party', '');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+update quotes.quotes set guests = '25', hours = '10:00–12:00' where id = pg_temp.sm('B');
+select quotes.publish_version(pg_temp.sm('B'), 1, '');
+reset role;
+select pg_temp.assert_rows('request: what the version makes waits no more, by whoever published',
+  $q$ select 1 from quotes.change_requests where quote_id = pg_temp.sm('B') and status = 'accepted' and field in ('guests', 'hours')
+        and decided_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 2);
+select pg_temp.assert_rows('request: ...the other does, and the page promises no further change',
+  $q$ select 1 where pg_temp.smv('B') -> 'talk' -> 'requests' = '[{"a":"party","b":"","field":"type"}]' and not (pg_temp.smv('B') -> 'talk' ->> 'changed')::boolean $q$, 1);
+
+-- a version whose event's day has passed is approved by nobody; the working copy's day says nothing
+update quotes.quotes set event_date = pg_temp.smday(-1) where id = pg_temp.sm('C');
+select pg_temp.assert_rows('approve: a past day not published yet closes nothing on the link',
+  $q$ select 1 where (pg_temp.smv('C') -> 'agreement' ->> 'canApprove')::boolean $q$, 1);
+set local session_replication_role = replica;
+update quotes.quote_versions set doc = jsonb_set(doc, '{date}', to_jsonb(pg_temp.smday(-1))) where quote_id = pg_temp.sm('C');
+set local session_replication_role = origin;
+select pg_temp.assert_rows('approve: an event already past is not approved on the link',
+  $q$ select 1 where not (pg_temp.smv('C') -> 'agreement' ->> 'canApprove')::boolean and quotes.link_approve(pg_temp.smtok('C'), null, 1, 'dana') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: ...nor by Lev Yam', $q$ select quotes.approve_version(pg_temp.sm('C'), 1) $q$, 'תאריך האירוע עבר');
+
+-- the guest limit beside the guests
+select quotes.approve_version(pg_temp.sm(n), v), quotes.approve_version(pg_temp.sm(n), v, 'phone') from (values ('A', 1), ('B', 2)) x(n, v);
+select pg_temp.assert_rows('contract: the guest limit is raised to the quote''s guests, never lowered',
+  $q$ select 1 where (select f ->> 'value' from quotes.contracts c, jsonb_array_elements(c.content -> 'facts') f where c.quote_id = pg_temp.sm('A') and f ->> 'key' = 'guestsCap' and f ->> 'src' = 'template') = '40'
+        and (select f ->> 'value' from quotes.contracts c, jsonb_array_elements(c.content -> 'facts') f where c.quote_id = pg_temp.sm('B') and f ->> 'key' = 'guestsCap') = '30' $q$, 1);
+select pg_temp.assert_rows('board: says both sides approved',
+  $q$ select 1 from jsonb_array_elements(quotes.board()) b where b ->> 'id' in (pg_temp.sm('A')::text, pg_temp.sm('B')::text) and (b ->> 'agreed')::boolean $q$, 2);
+reset role;
+select pg_temp.assert_rows('contract: a guest number that is no number, or a limit in words, changes nothing',
+  $q$ select 1 where quotes.contract_template_facts('[{"key":"guestsCap","value":"30"}]', '40-50') -> 0 ->> 'value' = '30'
+        and quotes.contract_template_facts('[{"key":"guestsCap","value":"עד 30"}]', '40') -> 0 ->> 'value' = 'עד 30'
+        and quotes.contract_template_facts('[{"key":"guestsCap","value":"30"}]', null) -> 0 ->> 'value' = '30'
+        and quotes.contract_template_facts('[]', '40') = '[]' $q$, 1);
+
+-- a quote that is off, or in the archive, is not signed on paper
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+insert into storage.objects (bucket_id, name) select 'quotes-docs', pg_temp.sm(n) || '/signed-1766400000000.pdf' from unnest(array['A', 'B']) n;
+update quotes.quotes set archived = true where id = pg_temp.sm('B');
+select pg_temp.assert_raises('paper: an archived quote is not signed',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, c.quote_id || '/signed-1766400000000.pdf', 'dana') from quotes.contracts c where c.quote_id = pg_temp.sm('B') $q$, 'אינה נחתמת');
+update quotes.quotes set archived = false, status = 'declined' where id = pg_temp.sm('B');
+select pg_temp.assert_rows('paper: ...nor a declined one, and the contract screen says so',
+  $q$ select 1 from quotes.contracts c where c.quote_id = pg_temp.sm('B') and quotes.contract_sign_blocker(c.id) like '%אינה נחתמת%' $q$, 1);
+
+-- an event sooner than the week the deposit is given
+select pg_temp.assert_ok('plan: a quote two days ahead is signed',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, c.quote_id || '/signed-1766400000000.pdf', 'dana') from quotes.contracts c where c.quote_id = pg_temp.sm('A') $q$);
+reset role;
+select pg_temp.assert_rows('plan: ...its deposit is due by the event''s day, with the balance',
+  $q$ select 1 from finance.expected where source_ref in (pg_temp.sm('A') || ':deposit', pg_temp.sm('A') || ':balance') and due_date = pg_temp.smday(2) $q$, 2);
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set due_date = pg_temp.smday(5) where source_ref = pg_temp.sm('A') || ':deposit';
+select set_config('levyam.finance_posting', '', true);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set event_date = pg_temp.smday(-1) where id = pg_temp.sm('A');
+alter table quotes.quotes enable trigger user;
+select pg_temp.assert_rows('board: an unpaid deposit is late once the event is over, whatever day it was given',
+  $q$ select 1 from quotes.quotes q where q.id = pg_temp.sm('A') and quotes.next_step(q, true) @> '{"step":"deposit","late":true}' $q$, 1);
+
+-- the backfill plans no money for a quote that let go of its date
+select pg_temp.sign_by_hand(pg_temp.sm('B'));
+select set_config('levyam.finance_posting', 'on', true);
+delete from finance.expected where source_ref like pg_temp.sm('B') || ':%';
+select set_config('levyam.finance_posting', '', true);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set status = 'declined', event_confirmed = true where id = pg_temp.sm('B');
+alter table quotes.quotes enable trigger user;
+select quotes.backfill_events();
+select pg_temp.assert_rows('backfill: a declined quote with a signed contract gets no plan',
+  $q$ select 1 from finance.expected where source_ref like pg_temp.sm('B') || ':%' $q$, 0);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set status = 'approved' where id = pg_temp.sm('B');
+alter table quotes.quotes enable trigger user;
+select quotes.backfill_events();
+select pg_temp.assert_rows('backfill: ...one that holds its date does',
+  $q$ select 1 from finance.expected where source_ref like pg_temp.sm('B') || ':%' and status = 'open' $q$, 2);
+
+-- a correction goes where its entry goes
+insert into finance.entries (id, kind, category, amount, payment_method, entry_date, note)
+select 'dddddddd-0000-0000-0000-0000000000a1', 'expense', c.key, 100, 'cash', current_date, 'rls seams' from finance.categories c
+where c.kind = 'expense' and c.active and c.owned_by_module is null order by c.key limit 1;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select finance.post_correction('dddddddd-0000-0000-0000-0000000000a1', 60, 'rls');
+reset role;
+update finance.entries set event_id = quotes.event_of(pg_temp.sm('B')) where id = 'dddddddd-0000-0000-0000-0000000000a1';
+select pg_temp.assert_rows('books: a correction joins the event of the entry it corrects',
+  $q$ select 1 from finance.entries where source_ref like 'override:entry:dddddddd-0000-0000-0000-0000000000a1:c%' and amount = -40 and event_id = quotes.event_of(pg_temp.sm('B')) $q$, 1);
+rollback to savepoint quotes_seams;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

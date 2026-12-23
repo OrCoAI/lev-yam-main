@@ -243,6 +243,13 @@ $$;
 --     permissions themselves; they take nothing from the client but ids,
 --     a date and a note.
 -- ---------------------------------------------------------------------
+-- The default terms named a validity of their own (a week), against the date the customer's page
+-- shows. Only that sentence, as 62 first seeded it, for the quotes made from now on.
+update quotes.settings
+set quote_defaults = jsonb_set(quote_defaults, '{terms}', to_jsonb(replace(quote_defaults ->> 'terms',
+      'ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות', 'ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות')))
+where id and quote_defaults ->> 'terms' like '%ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות%';
+
 -- Publishing: the database copies the quote as it is stored now into the
 -- next version. p_expect is the version the owner's screen last saw (0 when
 -- none): a screen that missed a newer one is refused, not overwritten.

@@ -36,6 +36,10 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
   `63_quotes_spine.sql`). Declining or expiring cancels the open deposit and balance and marks them
   (`finance.expected.let_go`); approving the quote again reopens those rows as they were, in the audit log.
   A row finance cancelled, or an amount it corrected, stays as finance left it.
+- **2026-12-23 — a live quote payment is corrected on the quote only** (on the branch, the whole-branch review,
+  `71_quotes_money.sql`, `63_quotes_spine.sql`). A correction posted in finance would have left the quote
+  saying another sum: it is refused and says where. A correction of any entry now follows that entry when it
+  moves to another event, so an event's profit counts both. A deposit is never due after the event itself.
 - **2026-12-23 — a shared quote's payments and expenses reach the books from the quote screen** (on the
   branch `quotes-shared-quote`, stage 7 of [the shared quote](../plans/quotes-shared-document.md),
   `71_quotes_money.sql`). Three expense categories owned by the quotes module (event: venue, food,

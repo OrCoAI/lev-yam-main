@@ -186,7 +186,7 @@ function Editor({ id }: { id: string }) {
       <TextBlock label={qt.notesTitle} text={row.notes} empty={qt.notesEmpty} max={NOTES_MAX} canEdit={canManage} onSave={(notes) => save({ notes })} />
     </section>
   )
-  const statuses = statusesFor(row, { signed: loaded.contract?.status === 'signed', published: next !== null && next.version !== null })
+  const statuses = statusesFor(row, { signed: loaded.contract?.status === 'signed', published: next !== null && next.version !== null, agreed: next?.agreed ?? false })
   const stage = next?.stage ?? stageOfStatus(row.status)
   const tabs: Tab[] = ['edit', 'talk', ...(canManage ? (['share'] as const) : []), 'doc', ...(canSeeMoney ? (['money'] as const) : [])]
   const vertical = body.kind === 'vertical'
@@ -350,6 +350,7 @@ function Editor({ id }: { id: string }) {
             <ShareTab
               row={row}
               hasLines={body.content.items.length > 0}
+              hasCancellation={body.content.cancellation.trim() !== ''}
               ready={!saving.pending && !saving.saveError?.kept}
               locked={lockNote !== '' || row.archived || row.status === 'declined'}
               sharingOn={loaded.sharingOn}
@@ -357,7 +358,9 @@ function Editor({ id }: { id: string }) {
               onRow={setRow}
               contract={loaded.contract}
               onContract={(contract) => setLoaded((l) => l && { ...l, contract })}
+              onPublished={() => setTalkAsk((n) => n + 1)}
               books={books}
+              canContracts={canContracts}
               canSeeMoney={canSeeMoney}
               canWriteMoney={canWriteMoney}
             />

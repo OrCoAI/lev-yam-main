@@ -267,7 +267,8 @@ as $$
 $$;
 
 -- Why a contract cannot be signed now, in Lev
--- Yam's words, or null: the quote holds changes not published (an edit, a
+-- Yam's words, or null: the quote is off or already paid (signing would bring
+-- it, its event and its money back), it holds changes not published (an edit, a
 -- change request accepted), or the contract's appendix (נספח א׳) is not the
 -- version both sides agreed to — the money signing plans, and the appendix
 -- the signed copy prints, are the agreed ones or nothing is signed. A quote
@@ -278,6 +279,8 @@ returns text language sql stable
 set search_path = pg_catalog, quotes
 as $$
   select case
+    when exists (select 1 from quotes.quotes q where q.id = c.quote_id and (q.archived or q.status in ('declined', 'paid'))) then
+      'הצעה שנדחתה, שולמה או הועברה לארכיון אינה נחתמת — שנו קודם את מצב ההצעה / لا يُوقَّع عرض مرفوض أو مدفوع أو مؤرشف — غيّروا حالة العرض أولًا'
     when quotes.unpublished_changes(c.quote_id) then
       'בהצעה יש שינויים שלא פורסמו — פרסמו ואשרו אותם, או בטלו אותם, לפני החתימה / في العرض تغييرات غير منشورة — انشروها ووافقوا عليها، أو ألغوها، قبل التوقيع'
     when c.content ->> 'v' = '2'
@@ -307,6 +310,24 @@ begin
     return null;
   end if;
   return quotes.sign_blocker(c);
+end
+$$;
+
+-- What the contracts made from now on will lack, for the screens to say before Lev Yam approves
+-- (it stops nothing — ADR 0096): the template's fees its clauses charge "as set in the key facts"
+-- and that hold no amount, and Lev Yam's own signature, which signing on the link adds.
+create or replace function quotes.contract_gaps()
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.view');
+  return (select jsonb_build_object(
+    'fees', coalesce((select jsonb_agg(f ->> 'label' order by o)
+                      from jsonb_array_elements(coalesce(s.contract_template -> 'facts', '[]')) with ordinality e(f, o)
+                      where f ->> 'key' in ('cleaningFee', 'lateFee') and btrim(coalesce(f ->> 'value', '')) = ''), '[]'::jsonb),
+    'signature', not exists (select 1 from quotes.owner_secrets o where o.id and quotes.owner_signature_ok(o.owner_signature)))
+    from quotes.settings s where s.id);
 end
 $$;
 
@@ -513,6 +534,8 @@ revoke all on function quotes.owner_signature_ok(text) from public, anon, authen
 revoke all on function quotes.money_rules() from public, anon, authenticated;
 revoke all on function quotes.unpublished_changes(uuid) from public, anon, authenticated;
 revoke all on function quotes.sign_blocker(quotes.contracts) from public, anon, authenticated;
+revoke all on function quotes.contract_gaps() from public, anon, authenticated;
+grant execute on function quotes.contract_gaps() to authenticated;
 revoke all on function quotes.contract_sign_blocker(uuid) from public, anon, authenticated;
 grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
 revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;

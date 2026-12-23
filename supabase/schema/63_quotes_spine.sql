@@ -2,7 +2,7 @@
 --  63_quotes_spine.sql — an agreed quote holds its date in the events spine
 --  (stage 8 of docs/plans/quotes-shared-document.md).
 --
---  Redefines quotes.project_quote and quotes.project_event of 40 (which stays
+--  Redefines project_quote, project_event, plan_money_for_quote and backfill_events of 40 (which stays
 --  as it is: re-applying 40 brings back its forms, so 63 follows it again).
 --  Re-runnable. It calls helpers of 71 when a quote changes, so on a tier it is
 --  applied after 71.
@@ -18,6 +18,9 @@
 --      (finance.expected.let_go). What finance cancelled or corrected stays.
 --    * A signed quote is agreed, paid or declined and nothing else, and a published
 --      one is no draft again: every step after such a change would lead nowhere.
+--    * The deposit is due by the event's day at the latest, counted from the day in
+--      Israel. (40 gave it a week from signing: an event sooner than that had its
+--      deposit due after its balance.)
 --    * An event made late (the quote had no date) takes the money already
 --      written for the quote.
 --
@@ -32,8 +35,10 @@
 --  and the signed quotes it would let go of (the old sweep could expire one):
 --    select count(*) from quotes.quotes q join quotes.contracts c on c.quote_id = q.id
 --    where c.status = 'signed' and q.status = 'expired';
---  The backfill moves events only: money still expected of a quote declined long
---  ago stays open in the books, for finance to cancel.
+--  The backfill moves events, and plans the money of a signed quote whose event is
+--  still ahead and that has no plan yet — never of one that let go of its date.
+--  Money still expected of a quote declined long ago stays open in the books, for
+--  finance to cancel.
 -- =====================================================================
 
 -- A planned row cancelled because its quote let go of its date: the one kind that comes back by
@@ -154,6 +159,89 @@ begin
   return new;
 end; $$;
 
+-- 40's, with the deposit due by the event's day.
+create or replace function quotes.plan_money_for_quote(p_quote uuid)
+returns void language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  q         quotes.quotes%rowtype;
+  v_event   uuid;
+  v_deposit numeric(12,2);
+  v_days    int;
+  v_today   date := quotes.local_today();
+begin
+  if auth.uid() is not null and not core.has_permission('quotes.contracts') then
+    raise exception 'permission denied';
+  end if;
+
+  select * into q from quotes.quotes where id = p_quote;
+  if not found or q.final_price is null or q.final_price <= 0 then
+    return;                                          -- no price, no money plan
+  end if;
+
+  v_event   := quotes.event_of(q.id);
+  v_days    := coalesce((select (s.quote_defaults->>'deposit_due_days')::int
+                         from quotes.settings s where s.id), 7);
+  v_deposit := quotes.planned_deposit(q);
+
+  -- Declare this a posting function for the duration of the two inserts, the
+  -- same contract finance.record_payment() and pos.post_day() follow. Required
+  -- since 54's finance.expected_guard(): 'events' is a quotes-OWNED category,
+  -- so a write to it is only legitimate from here — and the guard must decide
+  -- that from the GUC, never from the row's own source_module, which any
+  -- finance.manage holder could set to 'quotes' themselves.
+  perform set_config('levyam.finance_posting', 'on', true);
+
+  if v_deposit > 0 then
+    insert into finance.expected
+      (direction, category, amount, due_date, reason, event_id, source_module, source_ref)
+    values ('in', 'events', v_deposit, greatest(v_today, least(v_today + v_days, q.event_date)), 'deposit',
+            v_event, 'quotes', q.id::text || ':deposit')
+    on conflict (source_module, source_ref) where source_module is not null do nothing;
+  end if;
+
+  if q.final_price - v_deposit > 0 then
+    insert into finance.expected
+      (direction, category, amount, due_date, reason, event_id, source_module, source_ref)
+    values ('in', 'events', q.final_price - v_deposit, q.event_date, 'balance',
+            v_event, 'quotes', q.id::text || ':balance')
+    on conflict (source_module, source_ref) where source_module is not null do nothing;
+  end if;
+
+  -- back off immediately: the GUC is transaction-local, and leaving it on would
+  -- hand the rest of this transaction a free pass through both money guards
+  perform set_config('levyam.finance_posting', '', true);
+end; $$;
+
+-- 40's, for the quotes that hold their date.
+create or replace function quotes.backfill_events()
+returns jsonb language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  q           quotes.quotes%rowtype;
+  v_projected int := 0;
+  v_planned   int := 0;
+begin
+  if auth.uid() is not null and not core.has_permission('events.manage') then
+    raise exception 'permission denied';
+  end if;
+
+  for q in select * from quotes.quotes loop
+    perform quotes.project_quote(q);
+    v_projected := v_projected + 1;
+
+    if q.event_confirmed and quotes.holds_date(q) and q.status <> 'paid'
+       and q.event_date >= quotes.local_today() and quotes.is_signed(q.id) then
+      perform quotes.plan_money_for_quote(q.id);
+      v_planned := v_planned + 1;
+    end if;
+  end loop;
+
+  return jsonb_build_object('projected', v_projected, 'money_planned', v_planned);
+end; $$;
+
 -- A status set by hand that the quote's own history rules out.
 create or replace function quotes.status_fits()
 returns trigger language plpgsql security definer
@@ -184,6 +272,7 @@ create trigger quotes_quotes_status_fits
 
 revoke all on function quotes.status_fits() from public, anon, authenticated;
 revoke all on function quotes.expected_let_go() from public, anon, authenticated;
+revoke all on function quotes.plan_money_for_quote(uuid) from public, anon, authenticated;
 revoke all on function quotes.backfill_events() from public, anon, authenticated;
 revoke all on function quotes.holds_date(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.project_quote(quotes.quotes) from public, anon, authenticated;

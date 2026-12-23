@@ -58,8 +58,9 @@ diff that size would be weak; and production gets one large go-live. Five closed
   spine, `64` contract template, `65` share, `66` comments, `67` agreement, `68` signing, `71` money,
   `72` board (it reads everything before it), `73` lockdown.
 - Production's go-live is one event at a quiet hour: files 62–72, the function, sharing confirmed off, the
-  lockdown, the grant audit, then the merge. For the minutes between the lockdown and the client's deploy
-  the old page cannot create or sign a contract. The lockdown ships with a tested undo script, because a
+  lockdown, the grant audit, then the merge. From `68` until the client's
+  deploy the old page cannot save a signed quote, and from the lockdown it can save no quote's details or lines and
+  no contract. The lockdown ships with a tested undo script, because a
   reverted client needs contracts writable again; every other file is additive.
 - The weekly review sees one long-lived branch and no quotes PRs until the end; the plan file's stage
   table is where progress is read.

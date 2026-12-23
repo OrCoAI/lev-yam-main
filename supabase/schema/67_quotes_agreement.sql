@@ -72,7 +72,8 @@ create trigger quotes_approvals_immutable
   for each row execute function quotes.approval_immutable();
 
 -- Publishing keeps the copy a contract would take, and drops a contract not
--- yet signed. publish_version (65) is the only writer and holds the quote's lock.
+-- yet signed. A change the customer asked for, and this version makes, is granted:
+-- it waits no more. publish_version (65) is the only writer and holds the quote's lock.
 -- SECURITY DEFINER: the copy and the contract are written whoever publishes.
 create or replace function quotes.version_published()
 returns trigger language plpgsql security definer
@@ -81,6 +82,12 @@ as $$
 begin
   new.appendix := (select quotes.contract_appendix(q) from quotes.quotes q where q.id = new.quote_id);
   delete from quotes.contracts where quote_id = new.quote_id and status <> 'signed';
+  update quotes.change_requests r
+  set status = 'accepted', decided_at = clock_timestamp(), decided_by = auth.uid()
+  where r.quote_id = new.quote_id and r.status = 'pending'
+    and quotes.request_value(r.field, r.value_a, r.value_b) = btrim(coalesce(new.doc ->> r.field, ''));
+  -- published after what it grants: link_talk's "changed" is for what the next version will show
+  new.published_at := clock_timestamp();
   return new;
 end
 $$;
@@ -136,7 +143,7 @@ $$;
 
 -- Why the latest version cannot be approved now, in Lev Yam's words, or null:
 -- the version on screen is not the latest, the quote is not waiting for an
--- answer (sent, within its validity), or the contract it would make cannot be
+-- answer (sent, within its validity), its event's day has passed, or the contract it would make cannot be
 -- made (an empty template; a version published before this file kept no copy).
 -- The caller has checked that the quote is open (quotes.share_closed).
 create or replace function quotes.approve_problem(q quotes.quotes, p_version integer)
@@ -148,6 +155,9 @@ as $$
       then 'גרסה חדשה יותר כבר פורסמה — טענו את ההצעה מחדש / نُشرت نسخة أحدث — أعيدوا تحميل العرض'
     when q.status <> 'sent' or q.valid_until < quotes.local_today()
       then 'אפשר לאשר רק הצעה שממתינה לתשובה ועוד בתוקף / يمكن الموافقة فقط على عرض ينتظر ردًّا وما زال ساريًا'
+    -- the day the version says: the working copy may hold another, not published yet
+    when (select (v.doc ->> 'date')::date from quotes.quote_versions v where v.quote_id = q.id and v.version = p_version) < quotes.local_today()
+      then 'תאריך האירוע עבר — עדכנו אותו ופרסמו גרסה חדשה לפני האישור / مرّ تاريخ المناسبة — حدّثوه وانشروا نسخة جديدة قبل الموافقة'
     when coalesce((select s.contract_template from quotes.settings s where s.id), '{}'::jsonb) = '{}'::jsonb
       then 'תבנית ההסכם ריקה — מלאו אותה בהגדרות לפני האישור / قالب الاتفاقية فارغ — املؤوه في الإعدادات قبل الموافقة'
     when (select v.appendix from quotes.quote_versions v where v.quote_id = q.id and v.version = p_version) is null
@@ -205,8 +215,10 @@ create trigger quotes_quotes_agreed_status
   for each row execute function quotes.check_agreed_status();
 
 -- ---------------------------------------------------------------------
---  3) Lev Yam's side: approving needs quotes.manage and quotes.view; what
---     stands in its way is read with quotes.view.
+--  3) Lev Yam's side: approving needs quotes.manage, quotes.view and — as it
+--     commits Lev Yam to the contract, and lets its saved signature onto it —
+--     quotes.contracts. Recording the customer's approval needs the first two;
+--     what stands in the way is read with quotes.view.
 -- ---------------------------------------------------------------------
 -- Why Lev Yam cannot approve a version now — or record the customer's approval
 -- of it — in their words; null when they can. The quote is closed or signed, the
@@ -255,6 +267,9 @@ declare
 begin
   perform core.require('quotes.manage');
   perform core.require('quotes.view');
+  if p_note is null then
+    perform core.require('quotes.contracts');
+  end if;
   select * into q from quotes.quotes where id = p_quote for update;
   if not found then
     raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';

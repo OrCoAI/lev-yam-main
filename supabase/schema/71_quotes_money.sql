@@ -171,7 +171,7 @@ begin
 end
 $$;
 
--- The deposit as signing plans it (40, plan_money_for_quote).
+-- The deposit as signing plans it (63, plan_money_for_quote).
 create or replace function quotes.planned_deposit(q quotes.quotes)
 returns numeric language sql stable
 set search_path = pg_catalog
@@ -419,7 +419,9 @@ end
 $$;
 
 -- What was taken back is settled: a correction (56) of it, or of the reversal,
--- would count money the books no longer hold.
+-- would count money the books no longer hold. And a payment is corrected on its
+-- quote alone — taken back there and recorded again — or the quote, the plan and
+-- the customer's page would go on saying the old amount.
 create or replace function quotes.voided_correction_guard()
 returns trigger language plpgsql security definer
 set search_path = pg_catalog, quotes, finance
@@ -434,6 +436,9 @@ begin
           or exists (select 1 from quotes.expenses x where x.entry_id = e.id and x.voided_at is not null)) then
     raise exception 'הרישום הזה בוטל בהצעה — אין מה לתקן / أُلغي هذا التسجيل في العرض — لا شيء لتصحيحه';
   end if;
+  if exists (select 1 from quotes.payments p where p.entry_id = e.id) then
+    raise exception 'תשלום של הצעה מתקנים במסך ההצעה, בלשונית שיתוף: מבטלים את הרישום ורושמים אותו מחדש / تُصحَّح دفعة العرض في شاشة العرض، في تبويب المشاركة: يُلغى التسجيل ويُسجَّل من جديد';
+  end if;
   return new;
 end
 $$;
@@ -442,6 +447,28 @@ create trigger finance_entries_voided_correction
   before insert on finance.entries
   for each row when (new.source_module = 'override' and new.source_ref like 'override:entry:%')
   execute function quotes.voided_correction_guard();
+
+-- The corrections of an entry (56) belong to the event it belongs to: a quote's
+-- event is made late (take_money), and an attached expense takes and leaves one.
+create or replace function quotes.corrections_follow()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, finance
+as $$
+declare
+  flag text := coalesce(current_setting('levyam.finance_posting', true), '');
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  update finance.entries o set event_id = new.event_id
+  where o.source_module = 'override' and o.source_ref like 'override:entry:' || new.id || ':c%';
+  perform set_config('levyam.finance_posting', flag, true);
+  return null;
+end
+$$;
+drop trigger if exists finance_entries_corrections_follow on finance.entries;
+create trigger finance_entries_corrections_follow
+  after update of event_id on finance.entries
+  for each row when (new.event_id is distinct from old.event_id and new.source_module is distinct from 'override')
+  execute function quotes.corrections_follow();
 
 -- The next reference of a payment on this expectation (21's grammar).
 create or replace function quotes.payment_ref(p_expected uuid)
@@ -843,6 +870,7 @@ revoke all on function quotes.layout_stays() from public, anon, authenticated;
 revoke all on function quotes.paid_when_free() from public, anon, authenticated;
 revoke all on function quotes.money_keeps_quote() from public, anon, authenticated;
 revoke all on function quotes.voided_correction_guard() from public, anon, authenticated;
+revoke all on function quotes.corrections_follow() from public, anon, authenticated;
 revoke all on function quotes.reverse_entry(uuid, text, text) from public, anon, authenticated;
 revoke all on function quotes.payment_ref(uuid) from public, anon, authenticated;
 revoke all on function quotes.expense_turn(uuid, text) from public, anon, authenticated;

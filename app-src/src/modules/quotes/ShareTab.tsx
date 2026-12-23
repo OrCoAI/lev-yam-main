@@ -41,6 +41,8 @@ interface Props {
   row: QuoteRow
   /** the quote has at least one line */
   hasLines: boolean
+  /** it has a cancellation policy: the contract's clause points at it */
+  hasCancellation: boolean
   /** nothing on the screen is waiting to be saved, and no form is open */
   ready: boolean
   /** signed, paid, declined or archived: nothing is published any more */
@@ -52,13 +54,17 @@ interface Props {
   /** the quote's contract, if any: the agreement builds it, a new version deletes one not signed */
   contract: ContractRow | null
   onContract: (c: ContractRow | null) => void
+  /** a new version was published: it may have granted what the customer asked for */
+  onPublished: () => void
+  /** Lev Yam's own approval puts its name to a contract: quotes.contracts too */
+  canContracts: boolean
   /** the payments show to whoever sees the books, and are recorded with finance.manage too */
   books: Money
   canSeeMoney: boolean
   canWriteMoney: boolean
 }
 
-export default function ShareTab({ row, hasLines, ready, locked, sharingOn, validityDays, onRow, contract, onContract, books, canSeeMoney, canWriteMoney }: Props) {
+export default function ShareTab({ row, hasLines, hasCancellation, ready, locked, sharingOn, validityDays, onRow, contract, onContract, onPublished, books, canContracts, canSeeMoney, canWriteMoney }: Props) {
   const qt = useQT()
   const { lang } = useI18n()
   const today = useIsraelToday()
@@ -105,16 +111,26 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
     setBusy(false)
   }
 
-  const { latest, link, approvals, blocker } = sharing
+  const { latest, link, approvals, blocker, gaps } = sharing
   const next = (latest?.version ?? 0) + 1
   const ours = approvals.find((a) => a.side === 'owner')
   const theirs = approvals.find((a) => a.side === 'customer')
   const unsigned = contract && contract.status !== 'signed'
+  // what the contract would lack, said before it is agreed; it stops nothing (ADR 0096)
+  const missing =
+    locked || (ours && theirs)
+      ? []
+      : [
+          gaps.fees.length > 0 && qt.apGapFees(gaps.fees.join(', ')),
+          !hasCancellation && qt.apGapCancellation,
+          gaps.signature && qt.apGapSignature,
+        ].filter((m) => m !== false)
   const publish = () => {
     // what the new version undoes, said before it is done
     if ((approvals.length > 0 || unsigned) && !confirm(qt.apPublishConfirm)) return
     return run(async () => {
       await publishVersion(row.id, latest?.version ?? 0, note)
+      onPublished()
       setNote('')
       setHow(null)
       // publishing sets the validity on the first version
@@ -182,12 +198,15 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
         <section className="qe-card qe-stack">
           <h2 className="qe-h">{qt.apTitle(latest.version)}</h2>
           {blocker && !(ours && theirs) && <p className="qe-note">{whyIn(lang, blocker)}</p>}
+          {missing.map((m) => (
+            <p key={m} className="qe-note">{m}</p>
+          ))}
           <div className="qe-ap-row">
             <span className="qe-ap-who">{qt.apUs}</span>
             {ours ? (
               <span className="qe-ap-ok">{qt.apUsDone(when(ours.created_at))}</span>
             ) : (
-              <button type="button" className="btn-primary qe-sm" disabled={!canApprove} onClick={() => approve(null)}>
+              <button type="button" className="btn-primary qe-sm" disabled={!canApprove || !canContracts} onClick={() => approve(null)}>
                 {qt.apUsBtn}
               </button>
             )}
@@ -202,6 +221,7 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
               <span className="qe-hint">{qt.apWaiting}</span>
             )}
           </div>
+          {!ours && !canContracts && <p className="qe-hint">{qt.apUsPerm}</p>}
           {theirs?.note && <p className="qe-hint">{qt.apHowShown(theirs.note)}</p>}
           {!theirs &&
             (how === null ? (
@@ -318,7 +338,7 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
               <button
                 type="button"
                 className="btn-ghost qe-sm"
-                disabled={!idle || !until || until < today || until > yearOn || until === row.valid_until}
+                disabled={!idle || !until || until < today || until > yearOn || (until === row.valid_until && row.status !== 'expired')}
                 onClick={extend}
               >
                 {qt.shValidSet}

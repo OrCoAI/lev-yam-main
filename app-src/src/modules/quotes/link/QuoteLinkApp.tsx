@@ -44,18 +44,19 @@ const nextSeq = (threads: LinkState['threads']): number => Math.max(0, ...Object
 const clearNew = (s: LinkState, id: string): LinkState['threads'] =>
   s.threads[id] ? { ...s.threads, [id]: s.threads[id].map((m) => ({ ...m, isNew: false })) } : s.threads
 
-/** A write's answer marks "new" from the customer's last visit; a reply opened since stays read. */
-const keepRead = (was: LinkState['threads'], now: LinkState['threads']): LinkState['threads'] => {
-  const read = new Set(Object.values(was).flatMap((list) => list.filter((m) => !m.isNew).map((m) => m.seq)))
+/** An answer marks "new" from the customer's last visit, which this page's own load was: a message
+ *  already on the page stays as it was, read or not yet. */
+const keepNew = (was: LinkState['threads'], now: LinkState['threads']): LinkState['threads'] => {
+  const seen = new Map(Object.values(was).flatMap((list) => list.map((m) => [m.seq, m.isNew] as const)))
   // without a prototype, like the answer's own (read.ts)
-  return Object.assign(Object.create(null) as LinkState['threads'], Object.fromEntries(Object.entries(now).map(([id, list]) => [id, list.map((m) => (m.isNew && read.has(m.seq) ? { ...m, isNew: false } : m))])))
+  return Object.assign(Object.create(null) as LinkState['threads'], Object.fromEntries(Object.entries(now).map(([id, list]) => [id, list.map((m) => ({ ...m, isNew: seen.get(m.seq) ?? m.isNew }))])))
 }
 
 /** A write's answer on the page: the conversation, and — when it sends them — the agreement and the
  *  contract, which also decide the view (the contract opens once both sides agreed, the signed view
  *  once it is signed). */
 function applyMore(p: LinkState, more: More): LinkState {
-  const next: LinkState = { ...p, ...more.talk, threads: keepRead(p.threads, more.talk.threads), agreement: more.agreement ?? p.agreement }
+  const next: LinkState = { ...p, ...more.talk, threads: keepNew(p.threads, more.talk.threads), agreement: more.agreement ?? p.agreement }
   if (!more.deal) return next
   const { contract: c, payment } = more.deal
   const shown = { ...withContract(next, c), payment }
@@ -75,6 +76,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
   const [loaded, setLoaded] = useState<Loaded | null>(() => (sealed || token ? null : loadDemo(window.location.hash)))
   const [card, setCard] = useState<CardKind>(token ? 'loading' : 'closed')
   const [attempt, setAttempt] = useState(0)
+  // an approval or a signature met a newer quote: said on the card once the page has loaded it
+  const [updated, setUpdated] = useState<null | 'due' | 'shown'>(null)
   const s = loaded?.state ?? null
   const isDemo = loaded?.isDemo ?? false
   const hasQuote = s !== null
@@ -89,7 +92,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       if (stop.signal.aborted) return
       if (answer.kind === 'open') {
         // a reload of the same link (a newer version, "try again") keeps the name given, the open
-        // form and the open thread, so what was typed is still there to send again
+        // form and the open thread, so what was typed is still there to send again. The signer's name
+        // and ID stay too, unless it is signed by now; what is signed is read and signed anew
         setLoaded((prev) =>
           prev
             ? {
@@ -99,11 +103,13 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
                   custName: prev.state.custName,
                   editing: prev.state.editing,
                   open: prev.state.open,
-                  threads: keepRead(prev.state.threads, answer.loaded.state.threads),
+                  threads: keepNew(prev.state.threads, answer.loaded.state.threads),
+                  sg: isSignedView(answer.loaded.state.view) ? answer.loaded.state.sg : { ...prev.state.sg, read: false },
                 },
               }
             : answer.loaded,
         )
+        setUpdated((u) => u && 'shown')
         reportSeen(token, answer.loaded.state.quote.version)
       } else {
         // a link that closed while its page was open takes the quote off the screen; a failed
@@ -123,6 +129,19 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [token])
+  // The customer approved and waits for Lev Yam: coming back to the page asks again, so the contract
+  // is there once Lev Yam has approved too. Not over a message being written: the contract's page
+  // has other forms, and what was typed would go.
+  const waiting = s?.view === 'quote' && s.agreement.you
+  useEffect(() => {
+    if (!token || !waiting) return
+    const onShow = () => {
+      const typing = [...document.querySelectorAll('textarea')].some((el) => el.value.trim())
+      if (document.visibilityState === 'visible' && !typing) setAttempt((n) => n + 1)
+    }
+    document.addEventListener('visibilitychange', onShow)
+    return () => document.removeEventListener('visibilitychange', onShow)
+  }, [token, waiting])
   // the scroll the last action asked for; a new object each time, so the effect below runs once per ask
   const [scrollAsk, setScrollAsk] = useState<{ want: Scroll } | null>(null)
 
@@ -136,6 +155,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       if (!token) return 'sendFailed'
       const answer = await sendWrite(token, body)
       if (answer.kind === 'ok') {
+        setUpdated(null)
         update((p) => {
           const next = applyMore(p, answer.more)
           return { ...next, ...after(next) }
@@ -144,6 +164,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       }
       if (answer.kind === 'busy') return 'sendBusy'
       if (answer.kind === 'stale' || answer.kind === 'closed') {
+        if (body.action === 'approve' || body.action === 'sign') setUpdated('due')
         setAttempt((n) => n + 1)
         return answer.kind === 'stale' ? 'sendStale' : 'sendClosed'
       }
@@ -395,6 +416,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       canEdit: s.view === 'quote' && (isDemo || s.canRequest),
       canApprove: s.view === 'quote' && s.agreement.canApprove,
       isSigned: isSignedView(s.view),
+      updated: updated === 'shown',
       isContractDoc: hasContract(s.view) && s.sub === 'contract',
       label: (anchor) => {
         const clause = clauseOf(anchor)
@@ -404,7 +426,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       },
       act,
     }
-  }, [s, isDemo, demoAct, act, lang, totals])
+  }, [s, isDemo, demoAct, act, lang, totals, updated])
 
   const t = (key: Parameters<typeof translate>[1]) => translate(lang, key)
 

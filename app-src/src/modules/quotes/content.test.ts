@@ -304,7 +304,7 @@ describe('strictNum, the mirror of quotes.strict_num', () => {
 })
 
 describe('statusesFor', () => {
-  const none = { signed: false, published: false }
+  const none = { signed: false, published: false, agreed: false }
   const lines = { items: [{ qty: '1', price: '10' }] }
   it('an old quote that kept only its totals does not go back to an empty draft', () => {
     expect(statusesFor({ content: {}, status: 'sent', final_price: 5000 }, none)).not.toContain('draft')
@@ -315,7 +315,12 @@ describe('statusesFor', () => {
   })
   it('a published quote is no draft again, and a signed one neither waits nor expires', () => {
     const q = { content: { layout: 'verticals', items: [] }, status: 'approved', final_price: 100 } as const
-    expect(statusesFor(q, { signed: false, published: true })).not.toContain('draft')
-    expect(statusesFor(q, { signed: true, published: true })).toEqual(['approved', 'declined'])
+    expect(statusesFor(q, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
+    expect(statusesFor(q, { signed: true, published: true, agreed: true })).toEqual(['approved', 'declined'])
+  })
+  it('a published quote is agreed by both approvals and expires by its date, never by hand', () => {
+    const q = { content: { layout: 'verticals', items: [] }, status: 'sent', final_price: 100 } as const
+    expect(statusesFor(q, { signed: false, published: true, agreed: false })).toEqual(['sent', 'declined'])
+    expect(statusesFor({ ...q, status: 'declined' }, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
   })
 })

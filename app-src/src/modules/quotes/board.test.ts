@@ -4,7 +4,7 @@ import { quotesStrings } from './i18n'
 import type { NextStep, QuoteRow, StepKey } from './types'
 
 const next = (id: string, o: Partial<NextStep> = {}): NextStep => ({
-  id, stage: 'sent', who: 'us', step: 'send', late: false, on: false, unseen: 0, day: null, amount: null, version: 1, ...o,
+  id, stage: 'sent', who: 'us', step: 'send', late: false, on: false, unseen: 0, day: null, amount: null, version: 1, agreed: false, ...o,
 })
 const quote = (id: string, event_date: string | null) => ({ id, event_date }) as QuoteRow
 const board = (...n: NextStep[]) => Object.fromEntries(n.map((x) => [x.id, x]))

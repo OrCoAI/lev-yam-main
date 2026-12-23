@@ -113,12 +113,16 @@ const NOW_QUOTE: Record<QuoteStep, readonly [title: DictKey, body: DictKey]> = {
 
 export function ActionCard() {
   const { t, tn } = useT()
-  const { s, q, tot, canWrite, canApprove, label, act } = useLink()
+  const { s, q, tot, isDemo, canWrite, canApprove, isSigned, updated, label, act } = useLink()
   const due = useDue()
   const steps = useSteps()
   const v = s.view
   const { us, you } = s.agreement
-  const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)] : v === 'deposit' && !hasDeposit(tot) ? (['nowFullT', 'nowFullB'] as const) : NOW[v]
+  const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)]
+    : v === 'deposit' && !hasDeposit(tot) ? (['nowFullT', 'nowFullB'] as const)
+    : v === 'expired' && you ? (['nowExpiredT', 'nowExpiredYouB'] as const) : NOW[v]
+  // Lev Yam's signature joins the customer's only if one was saved then; a paper copy carries both
+  const bothSigned = isDemo || s.signed?.method === 'paper' || !!s.signed?.us
 
   const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
   const pending = Object.keys(s.requests) as FactKey[]
@@ -128,7 +132,13 @@ export function ActionCard() {
       <div className="now-top">
         <span className="eyebrow">{v === 'paid' ? t('stepsDone') : t('stepOf', { n: steps.now + 1, m: steps.labels.length })}</span>
         <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
-        <p>{t(body)}</p>
+        <p>{t(body)}{isSigned && ` ${t('signedKeep')}`}</p>
+        {updated && canWrite && (
+          <div className="notice" role="status">
+            <span className="dot" />
+            <span>{t('updatedNote')}</span>
+          </div>
+        )}
         {v === 'quote' && q.validUntil && <p className="small soft valid">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
         {fresh.map((id) => (
           <button key={id} className="notice" type="button" onClick={() => act.gotoThread(id)}>
@@ -164,13 +174,13 @@ export function ActionCard() {
         </div>
         {/* Before the quote is agreed the ticks say who has approved it, as the function's answer has it,
             in either order. Publishing is not an approval. */}
-        {((v === 'quote' && (canApprove || us || you)) || (v !== 'quote' && v !== 'expired')) && (
+        {(isSigned || v === 'contract' || canApprove || you || (us && v === 'quote')) && (
           <ul className="oks">
             {v === 'contract' ? (
               <Ok>{t('bothOk')}</Ok>
-            ) : v !== 'quote' ? (
+            ) : isSigned ? (
               <>
-                <Ok>{t('bothSigned')}</Ok>
+                <Ok>{t(bothSigned ? 'bothSigned' : 'youSigned')}</Ok>
                 {v === 'paid' ? <Ok>{t('paidOk')}</Ok> : v === 'deposit' && hasDeposit(tot) && <Ok>{t('depositOk')}</Ok>}
               </>
             ) : (

@@ -87,7 +87,9 @@ holds a Supabase client or key.
   is granted nothing on `quotes`, and one Edge Function is the only door (ADR 0083): it runs as
   `service_role`, which in this schema may run the `link_*` functions and nothing else (the RLS matrix
   and the grant audit both hold it to that). It is off everywhere at once with
-  `quotes.settings.sharing_enabled`. The page
+  `quotes.settings.sharing_enabled`. **Accepted risk:** whoever holds the link can also act as the
+  customer: write, approve and sign. What answers it is the record (name, ID number, time, address, device),
+  and that the link can be replaced or switched off per quote. The page
   carries no analytics tag and a Content-Security-Policy written at build. Inside another site's
   frame it opens no quote and shows the closed card — it never navigates the top window.
 - **What robots.txt is not.** `/app` and `pos.html` are excluded from crawlers, but

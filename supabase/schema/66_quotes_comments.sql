@@ -144,6 +144,14 @@ $$;
 -- (stage 4's first draft had quotes.doc_fact here; a re-applied file drops it)
 drop function if exists quotes.doc_fact(jsonb, text);
 
+-- A request's value as the quote writes it: hours are 'from–to' (the editor's joinHours).
+create or replace function quotes.request_value(p_field text, a text, b text)
+returns text language sql immutable
+set search_path = pg_catalog
+as $$
+  select case when p_field = 'hours' then a || '–' || b else a end
+$$;
+
 -- A change request's value, checked as the customer's form allows it. Returns
 -- the bilingual reason it may not be asked for, or null.
 create or replace function quotes.request_problem(p_field text, a text, b text)
@@ -347,7 +355,7 @@ begin
       contact_person = case when r.field = 'contact'  then r.value_a else contact_person end,
       event_type     = case when r.field = 'type'     then r.value_a else event_type end,
       event_date     = case when r.field = 'date'     then r.value_a::date else event_date end,
-      hours          = case when r.field = 'hours'    then r.value_a || '–' || r.value_b else hours end,
+      hours          = case when r.field = 'hours'    then quotes.request_value(r.field, r.value_a, r.value_b) else hours end,
       guests         = case when r.field = 'guests'   then r.value_a else guests end
     where id = q.id
     returning * into q;
@@ -491,6 +499,13 @@ begin
       from quotes.comments where quote_id = qid) then
     return jsonb_build_object('error', 'invalid', 'why', 'השיחה בהצעה הזאת מלאה / المحادثة في هذا العرض ممتلئة');
   end if;
+  -- the same message again, as the last word of its thread: sent twice because the first answer was
+  -- lost on the way. It is answered as it stands
+  if exists (select 1 from (select * from quotes.comments where quote_id = qid and anchor = p_anchor order by id desc limit 1) c
+             where c.side = 'customer' and c.version = p_version and c.body = quotes.talk_trim(p_body)
+               and c.author_name = quotes.talk_trim(p_name) and c.created_at > clock_timestamp() - interval '10 minutes') then
+    return jsonb_build_object('talk', quotes.link_talk(qid, p_version, true));
+  end if;
   insert into quotes.comments (quote_id, anchor, side, author_name, body, version, created_at)
   values (qid, p_anchor, 'customer', quotes.talk_trim(p_name), quotes.talk_trim(p_body), p_version, clock_timestamp());
   -- a new question reopens a thread Lev Yam marked handled
@@ -541,8 +556,8 @@ begin
     end if;
   end if;
   wanted := p_a is not null
-    -- the value the version shows, as a request states it ('hours' as 'from–to', the editor's joinHours)
-    and (case when p_field = 'hours' then a || '–' || b else a end) is distinct from btrim(coalesce(shown ->> p_field, ''));
+    -- the value the version shows
+    and quotes.request_value(p_field, a, b) is distinct from btrim(coalesce(shown ->> p_field, ''));
   if not (wanted and exists (select 1 from quotes.change_requests
                              where quote_id = qid and field = p_field and status = 'pending'
                                and value_a = a and value_b = b)) then
@@ -586,6 +601,7 @@ grant select on quotes.comment_threads to authenticated;
 grant select on quotes.change_requests to authenticated;
 
 revoke all on function quotes.talk_trim(text) from public, anon, authenticated;
+revoke all on function quotes.request_value(text, text, text) from public, anon, authenticated;
 revoke all on function quotes.talk_text_problem(text, integer, boolean) from public, anon, authenticated;
 revoke all on function quotes.link_name_problem(text) from public, anon, authenticated;
 revoke all on function quotes.anchor_shown(uuid, jsonb, text) from public, anon, authenticated;

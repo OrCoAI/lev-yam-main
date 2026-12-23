@@ -100,7 +100,7 @@ function mockStep(row: Row): NextStep {
   const past = q.event_date !== null && q.event_date < today
   const stage: Stage = ['draft', 'sent', 'approved'].includes(q.status) && contract?.status === 'signed' ? 'signed' : stageOfStatus(q.status)
   const say = (who: Turn, step: StepKey, more: Partial<NextStep> = {}): NextStep =>
-    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, ...more })
+    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status), ...more })
   if (q.archived) return say('none', 'archived')
   if (stage === 'declined') return say('none', 'declined')
   if (stage === 'paid') return old ? say('done', 'done') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
@@ -411,6 +411,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       quote.status = 'sent'
       return json(v)
     }
+    if (rpc[1] === 'contract_gaps') return json({ fees: ['דמי ניקיון חריג'], signature: false })
     if (rpc[1] === 'set_share_link') {
       const body = (await req.json()) as { p_quote: string; p_action: string }
       const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))

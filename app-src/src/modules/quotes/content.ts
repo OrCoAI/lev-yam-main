@@ -144,18 +144,32 @@ export type Body =
 /** Built in the vertical editor (quotes.is_vertical, 71_quotes_money.sql). */
 export const isVertical = (content: unknown): content is Record<string, unknown> => isObject(content) && content.layout === 'verticals'
 
+export interface StatusFacts {
+  signed: boolean
+  published: boolean
+  /** both sides approved the latest version */
+  agreed: boolean
+}
+
 /** The statuses set by hand on a quote. A vertical quote is 'paid' when its
  *  payments are recorded and until one is taken back, never by hand; an old one, and a signed one that
  *  comes to 0 (no payment to record or take back), keep the manual step. A signed quote is not put
- *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). */
-export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price'>, has: { signed: boolean; published: boolean }): QuoteStatus[] {
-  const byHand = !isVertical(q.content) || (q.final_price === 0 && has.signed)
+ *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). A
+ *  published quote is agreed only by both approvals, and an agreed one waits no more (67_quotes_agreement.sql);
+ *  what makes a published quote expire is its validity date. */
+export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
+  const byHand = !isVertical(q.content) || (q.final_price === 0 && signed)
   if (q.status === 'paid' && !byHand) return ['paid']
-  return STATUSES.filter(
-    (s) =>
-      s === q.status ||
-      !((s === 'paid' && !byHand) || (has.signed && ['draft', 'sent', 'expired'].includes(s)) || (s === 'draft' && (has.published || (!isVertical(q.content) && !hasLines(q.content) && q.final_price !== null)))),
-  )
+  const totalsOnly = !isVertical(q.content) && !hasLines(q.content) && q.final_price !== null
+  const refused: Record<QuoteStatus, boolean> = {
+    draft: signed || published || totalsOnly,
+    sent: signed || agreed,
+    expired: signed || published,
+    approved: published && !agreed && !signed,
+    paid: !byHand,
+    declined: false,
+  }
+  return STATUSES.filter((s) => s === q.status || !refused[s])
 }
 
 export const hasLines = (content: unknown): boolean => isObject(content) && Array.isArray(content.items) && content.items.length > 0

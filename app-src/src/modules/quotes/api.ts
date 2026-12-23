@@ -222,10 +222,12 @@ export interface Sharing {
   approvals: ApprovalRow[]
   /** why that version cannot be approved now, in the database's words (quotes.approve_blocker); null when it can */
   blocker: string | null
+  /** what a contract made now would lack (quotes.contract_gaps): said before approving, stops nothing */
+  gaps: { fees: string[]; signature: boolean }
 }
 
 export async function getSharing(quoteId: string): Promise<Sharing> {
-  const [v, l, a, u] = await Promise.all([
+  const [v, l, a, u, g] = await Promise.all([
     quotes()
       .from('quote_versions')
       .select('id, quote_id, version, change_note, published_at')
@@ -235,6 +237,7 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
     quotes().from('share_links').select('*').eq('quote_id', quoteId).maybeSingle(),
     quotes().from('approvals').select('version, side, method, name, note, created_at').eq('quote_id', quoteId),
     quotes().rpc('approve_blocker', { p_quote: quoteId }),
+    quotes().rpc('contract_gaps'),
   ])
   for (const res of [v, l, a, u]) if (res.error) throw new Error(res.error.message)
   const latest = (v.data?.[0] as QuoteVersionRow | undefined) ?? null
@@ -243,6 +246,8 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
     link: (l.data as ShareLinkRow | null) ?? null,
     approvals: ((a.data ?? []) as ApprovalRow[]).filter((r) => r.version === latest?.version),
     blocker: typeof u.data === 'string' ? u.data : null,
+    // advice only: without it the tab still works
+    gaps: (g.data as Sharing['gaps'] | null) ?? { fees: [], signature: false },
   }
 }
 

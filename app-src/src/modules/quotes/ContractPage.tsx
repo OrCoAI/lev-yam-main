@@ -109,8 +109,8 @@ function Facts({
         ) : (
           <div key={f.key} className="qe-fact">
             <span className="qe-fact-l">{f.label}</span>
-            <span className="qe-fact-v" dir="auto">
-              {f.value || <span className="ce-blank">{qt.ctNoValue}</span>}
+            <span className="qe-fact-v">
+              {f.value ? <bdi>{f.value}</bdi> : <span className="ce-blank">{qt.ctNoValue}</span>}
             </span>
             {f.note && <span className="qe-hint">{f.note}</span>}
             {f.src === 'quote' ? (
