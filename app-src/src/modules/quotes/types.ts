@@ -1,6 +1,5 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
 import type { FinancePaymentMethod } from '../../types'
-import { todayDbDate } from './format'
 import type { FactKey as RequestField, Stroke, VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
@@ -265,24 +264,35 @@ export interface QuoteSettings {
   validity_days: number
 }
 
-/** Confirmed event: approved/paid, explicitly confirmed on the quote, or its contract is
- *  signed. `event_confirmed` only gets set by the in-app contract-sign trigger — staff
- *  routinely approve quotes without ever generating/signing a contract in the app, so
- *  `status` is the real-world signal and must be checked directly (2026-07-13: verified
- *  0 of 2 production 'approved' quotes had event_confirmed set). Declined/expired always
- *  lose confirmed status even if a stale event_confirmed/signed-contract flag lingers
- *  from before the quote was declined. */
-export function isConfirmed(quote: QuoteRow, contract?: ContractRow): boolean {
-  if (['declined', 'expired'].includes(quote.status)) return false
-  return ['approved', 'paid'].includes(quote.status) || quote.event_confirmed || contract?.status === 'signed'
-}
+/** what the home shows of a contract */
+export type ContractHead = Pick<ContractRow, 'quote_id' | 'status' | 'contract_number'>
 
-/** Confirmed event whose date has already passed but payment hasn't landed yet.
- *  Excludes dead-end statuses too — event_confirmed isn't cleared when a quote is
- *  later declined/expired, so a once-confirmed-then-declined quote must not still
- *  read as "waiting for payment". */
-export function isWaitingPayment(quote: QuoteRow, contract?: ContractRow): boolean {
-  if (['paid', 'declined', 'expired'].includes(quote.status)) return false
-  if (!quote.event_date || !isConfirmed(quote, contract)) return false
-  return quote.event_date < todayDbDate()
+/** Where a quote stands, as the board answers it (72_quotes_board.sql): 'signed' and 'deposit' are
+ *  read from the contract and the payments; the rest are the stored statuses, 'approved' as 'agreed'. */
+export type Stage = 'draft' | 'sent' | 'agreed' | 'signed' | 'deposit' | 'paid' | 'declined' | 'expired'
+export const STAGES: Stage[] = ['draft', 'sent', 'agreed', 'signed', 'deposit', 'paid', 'declined', 'expired']
+/** whose turn it is; 'later': nobody's now, it comes back by itself on a day */
+export type Turn = 'us' | 'customer' | 'later' | 'done' | 'none'
+export type StepKey =
+  | 'build' | 'publish' | 'publish_update' | 'link' | 'send' | 'approve' | 'approve_last' | 'approve_customer'
+  | 'answer' | 'date_change' | 'extend' | 'date_passed' | 'contract' | 'contract_fix' | 'sign' | 'sign_now'
+  | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'done' | 'declined' | 'archived'
+  | 'old_draft' | 'old_sent' | 'collect_old' | 'expired_old'
+
+/** One quote's place and next step (quotes.board). No screen works these out for itself. */
+export interface NextStep {
+  id: string
+  stage: Stage
+  who: Turn
+  step: StepKey
+  late: boolean
+  /** the event is on: the preparations list is open for it */
+  on: boolean
+  /** what the customer wrote or asked for that is not dealt with */
+  unseen: number
+  /** the day the step speaks of: a due date, the event, the end of the validity */
+  day: string | null
+  /** what to collect; null without finance.view */
+  amount: number | null
+  version: number | null
 }

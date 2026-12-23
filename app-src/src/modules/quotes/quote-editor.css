@@ -32,6 +32,34 @@
 .qe-note { background: var(--amber-tint); color: var(--orange-ink); border-radius: var(--radius); padding: 10px 14px; font-size: 0.94rem; font-weight: 600; }
 .qe-note.ok { background: var(--ok-tint); color: var(--ok-dark); }
 
+/* ── the next step (NextCard.tsx): one card that says whose turn it is and what to do ── */
+.qe-next { --edge: var(--orange); --dot: var(--orange); --said: var(--orange-ink); --fill: var(--amber-tint);
+  display: grid; gap: 12px; align-items: center; border: 2px solid var(--edge); background: var(--fill); border-radius: var(--radius); padding: 16px 18px; }
+.qe-next:is([data-w='customer'], [data-w='later']) { --edge: var(--sea-tint); --dot: var(--sea); --said: var(--sea-dark); --fill: var(--sea-tint); }
+.qe-next[data-w='done'] { --edge: var(--ok-tint); --dot: var(--ok); --said: var(--ok-dark); --fill: var(--ok-tint); }
+.qe-next[data-w='none'] { --edge: #ebeff1; --dot: #8aa0aa; --said: #46606c; --fill: #ebeff1; }
+.qe-next[data-late] { --edge: var(--danger); --dot: var(--danger); --said: var(--danger-dark); --fill: #fae8e6; }
+.qe-next-l { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 700; color: var(--said); }
+.qe-next-l::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); }
+.qe-next h2 { font: 800 1.4rem/1.2 var(--font-display); color: var(--ink); margin-top: 2px; text-wrap: balance; }
+.qe-next p { font-size: 0.94rem; color: #4d626c; margin-top: 2px; }
+.qe-next :is(.btn-primary, .btn-ghost) { min-height: 48px; padding-inline: 24px; font-size: 1rem; font-weight: 700; }
+.qe-next .btn-primary { background: var(--orange); border-color: var(--orange); color: var(--ink); }
+@media (min-width: 640px) { .qe-next { grid-template-columns: minmax(0, 1fr) auto; } }
+.qe-tabs { scroll-margin-top: 80px; }
+
+/* where the customer stands */
+.qe-track { display: grid; gap: 10px; padding-block: 14px; }
+.qe-track ol { display: flex; list-style: none; margin: 0; padding: 0; }
+.qe-track li { position: relative; flex: 1; min-width: 0; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; font-size: 0.8rem; line-height: 1.25; color: var(--muted); }
+.qe-track li + li::before { content: ''; position: absolute; top: 13px; inset-inline-start: calc(-50% + 18px); width: calc(100% - 36px); height: 2px; background: var(--line); }
+.qe-track li + li:is([data-s='done'], [data-s='now'])::before { background: var(--ok); }
+.qe-track-n { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line); background: #fff; font-weight: 700; }
+.qe-track-n svg { width: 15px; height: 15px; }
+.qe-track li[data-s='done'] .qe-track-n { background: var(--ok); border-color: var(--ok); color: #fff; }
+.qe-track li[data-s='now'] { color: var(--ink); font-weight: 700; }
+.qe-track li[data-s='now'] .qe-track-n { border-color: var(--orange); background: var(--orange); color: var(--ink); }
+
 /* ── shared pieces ── */
 .qe-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
 .qe-stack { display: flex; flex-direction: column; gap: 12px; }

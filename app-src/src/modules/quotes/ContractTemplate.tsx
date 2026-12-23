@@ -13,6 +13,7 @@ import { LIMITS, blankTemplate, readTemplate, templateProblem } from './contract
 import type { Template } from './contract'
 import { liveOpen } from './EditList'
 import FactList, { factKey } from './FactList'
+import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import { IMG } from './link/icons'
 import { useLeaveGuard } from './useSaveQueue'
@@ -89,7 +90,7 @@ export default function ContractTemplate() {
     <div className="qe">
       <div className="qe-top">
         <Link
-          to="/quotes"
+          to={`/quotes${homePlace.search}`}
           className="ql-back"
           onClick={(e) => {
             if (dirty && !window.confirm(qt.edLeaveUnsaved)) e.preventDefault()

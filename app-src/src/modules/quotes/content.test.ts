@@ -53,6 +53,9 @@ describe('how a stored body opens', () => {
   it('a body with no lines starts as a new vertical quote', () => {
     for (const empty of [{}, { items: [] }, null, 'x']) expect(openBody(empty, D)).toEqual({ kind: 'vertical', content: newContent(D) })
   })
+  it('an old quote that kept only its totals is not opened as a new one', () => {
+    expect(openBody({}, D, 'paid')).toEqual({ kind: 'flat' })
+  })
   it('a body with lines and no layout is an old flat quote, never read as an empty one', () => {
     expect(openBody({ items: [{ desc: 'x', qty: '1', price: '' }] }, D)).toEqual({ kind: 'flat' })
     expect(openBody({ layout: 'classic', items: [{ desc: 'x' }] }, D)).toEqual({ kind: 'flat' })

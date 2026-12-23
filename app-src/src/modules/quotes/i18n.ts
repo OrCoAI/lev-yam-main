@@ -4,10 +4,25 @@
 import { useI18n } from '../../lib/i18n'
 import { LIMITS } from './contract'
 import type { TemplateProblem } from './contract'
-import type { ContractStatus, QuoteStatus, Vertical } from './types'
+import type { ContractStatus, Stage, StepKey, Turn, Vertical } from './types'
 
 // the contract's limits as the strings print them (8,000): the numbers are the database's own
 const L = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, v.toLocaleString('en-US')])) as Record<keyof typeof LIMITS, string>
+
+/** What a step's line may speak of, already written as text and isolated for the direction of the line. */
+export interface StepFacts {
+  n: number
+  day: string
+  /** '' without finance.view */
+  amount: string
+  version: string
+}
+export interface StepText {
+  title: string
+  sub: (f: StepFacts) => string
+  /** the button's words, where the step has one */
+  go?: string
+}
 
 const he = {
   title: 'ניהול הצעות מחיר',
@@ -41,7 +56,7 @@ const he = {
   deleteTitle: 'מחק הצעה',
   deleteConfirm: 'למחוק את הצעה',
   emptyArchive: 'אין הצעות מחיר בארכיון',
-  emptyHappy: 'עדיין אין לקוחות מרוצים. כשהזמנה מאושרת תהפוך ל״שולם״ — היא תגיע לכאן.',
+  emptyHappy: 'עדיין אין לקוחות מרוצים. הצעה ששולמה במלואה תגיע לכאן.',
   emptyLive: 'אין הצעות מחיר',
   emptyInStatus: 'בסטטוס',
   emptySearch: 'לא נמצאו הצעות מחיר התואמות את החיפוש',
@@ -51,10 +66,6 @@ const he = {
   inDays: (n: number) => `בעוד ${n} ימים`,
   daysAgo: (n: number) => `לפני ${n} ימים`,
   dayPrefix: 'יום',
-  confirmedOnly: 'מאושרים בלבד',
-  confirmedEvent: 'אירוע מאושר',
-  waitingPayment: 'ממתין לתשלום',
-  prepProgress: 'הכנות',
   checklistTitle: 'הכנות לאירוע —',
   checklistDone: 'הושלמו',
   checklistAddPlaceholder: 'הוסף משימת הכנה...',
@@ -125,6 +136,7 @@ const he = {
   edLockedPerm: 'כדי לשנות הצעה צריך הרשאת עריכה.',
   edUnreadable: 'אי אפשר לפתוח את ההצעה לעריכה: יש בה שורה, כמות, מחיר או אחוז שהמסך לא יודע לקרוא. הסטטוס וההערות נשארים זמינים.',
   edOldQuote: 'ההצעה הזאת נבנתה במבנה הקודם. אפשר לצפות בה, להדפיס אותה ולעדכן סטטוס והערות. שינוי בשורות או במחירים הוא הצעה חדשה.',
+  edOldTotals: (sum: string) => `מההצעה הזאת, מהמבנה הקודם, נשמר רק הסכום: ${sum}. אפשר לעדכן כאן סטטוס והערות.`,
   edDetails: 'פרטי האירוע',
   edBreakdown: 'פירוט ההצעה',
   // ── the conversation tab (TalkTab) ──
@@ -391,14 +403,100 @@ const he = {
     tooManyFacts: `בעיקרי ההסכם עד ${L.facts} שורות.`,
     fact: 'יש שורה בלי שם, או ארוכה מדי.',
   } satisfies Record<TemplateProblem, string>,
-  status: {
+  // ── the home and the next step (72_quotes_board.sql) ──
+  stage: {
     draft: 'טיוטה',
-    sent: 'נשלח',
-    approved: 'אושר',
-    declined: 'נדחה',
+    sent: 'נשלחה',
+    agreed: 'סוכמה',
+    signed: 'נחתמה',
+    deposit: 'מקדמה שולמה',
+    paid: 'שולמה במלואה',
+    declined: 'נדחתה',
     expired: 'פג תוקף',
-    paid: 'שולם',
-  } as Record<QuoteStatus, string>,
+  } as Record<Stage, string>,
+  turn: { us: 'תורך', customer: 'ממתין ללקוח', later: 'בהמשך', done: 'סגור', none: 'לא פעילה' } as Record<Turn, string>,
+  turnCard: {
+    us: 'הצעד הבא שלך',
+    customer: 'ממתין ללקוח · אין לך מה לעשות כרגע',
+    later: 'אין לך מה לעשות כרגע',
+    done: 'אין צעד נוסף',
+    none: 'לא פעילה',
+  } as Record<Turn, string>,
+  late: 'באיחור',
+  step: {
+    build: { title: 'לבנות את ההצעה', sub: () => 'עוד אין שורות במקום, אוכל ותוכן.', go: 'לעריכה' },
+    publish: { title: 'לפרסם ולשתף עם הלקוח', sub: () => 'ההצעה עדיין טיוטה. הלקוח לא רואה אותה.', go: 'לפרסום' },
+    publish_update: { title: 'לפרסם את העדכון', sub: () => 'יש שינויים שהלקוח עוד לא רואה.', go: 'לפרסום' },
+    link: { title: 'להפעיל את הקישור ולשלוח ללקוח', sub: () => 'אין קישור פעיל, והלקוח לא יכול לפתוח את ההצעה.', go: 'לקישור' },
+    send: { title: 'לשלוח את הקישור ללקוח', sub: (f) => `הלקוח עוד לא פתח את גרסה ${f.version}.`, go: 'לשליחה' },
+    approve: { title: 'לאשר את ההצעה מצדנו', sub: (f) => `האישור שלך אומר ללקוח שגרסה ${f.version} היא ההצעה הסופית.`, go: 'לאישור' },
+    approve_last: { title: 'לאשר את ההצעה מצדנו', sub: () => 'הלקוח כבר אישר. חסר רק האישור שלך.', go: 'לאישור' },
+    approve_customer: {
+      title: 'הלקוח צריך לאשר את ההצעה',
+      sub: (f) => `אישרת את גרסה ${f.version}.${f.day && ` בתוקף עד ${f.day}.`}`,
+    },
+    answer: { title: 'לענות ללקוח', sub: (f) => (f.n === 1 ? 'דבר אחד חדש מהלקוח.' : `${f.n} דברים חדשים מהלקוח: הודעות ובקשות שינוי.`), go: 'לשיחה' },
+    date_change: { title: 'לעדכן את התאריך או לסגור את ההצעה', sub: (f) => `תאריך האירוע, ${f.day}, כבר עבר.`, go: 'לעריכה' },
+    extend: { title: 'להאריך את התוקף או לסגור את ההצעה', sub: (f) => `התוקף עבר${f.day && ` ב־${f.day}`}. הלקוח לא יכול לאשר.`, go: 'להארכת תוקף' },
+    date_passed: { title: 'ההצעה לא נסגרה והתאריך עבר', sub: () => 'אפשר להעביר אותה לארכיון.' },
+    contract: { title: 'להכין את ההסכם', sub: () => 'ההצעה סוכמה, ועוד אין לה הסכם.', go: 'להסכם' },
+    contract_fix: { title: 'לתקן את ההסכם', sub: () => 'ההסכם לא תואם להצעה שאושרה, והלקוח לא יכול לחתום עליו.', go: 'להסכם' },
+    sign: { title: 'הלקוח צריך לחתום על ההסכם', sub: () => 'ההצעה סוכמה וההסכם מחכה לחתימה.' },
+    sign_now: {
+      title: 'להשלים את החתימה על ההסכם',
+      sub: (f) => `תאריך האירוע: ${f.day}, וההסכם עוד לא נחתם. תשלום נרשם רק אחרי חתימה: בקישור, או על נייר.`,
+      go: 'להסכם',
+    },
+    deposit: {
+      title: 'לגבות את המקדמה',
+      sub: (f) => `ההסכם נחתם.${f.amount && ` מקדמה לגבייה: ${f.amount}.`}${f.day && ` לתשלום עד ${f.day}.`}`,
+      go: 'לרישום התשלום',
+    },
+    collect_later: { title: 'היתרה תיגבה ביום האירוע', sub: (f) => `${f.amount && `יתרה לגבייה: ${f.amount}. `}תחזור לרשימה שלך ב־${f.day}.` },
+    balance: {
+      title: 'לגבות את היתרה',
+      sub: (f) => `${f.amount && `יתרה לגבייה: ${f.amount}. `}${f.day ? `תאריך האירוע: ${f.day}.` : 'להצעה אין תאריך אירוע.'}`,
+      go: 'לרישום התשלום',
+    },
+    expenses: { title: 'להזין את הוצאות האירוע', sub: () => 'כל התשלום התקבל. בלי הוצאות אין רווח על ההצעה.', go: 'להוצאות' },
+    expenses_later: { title: 'להזין הוצאות אחרי האירוע', sub: (f) => `כל התשלום התקבל. תחזור לרשימה שלך ב־${f.day}.` },
+    done: { title: 'הכול סגור', sub: () => 'כל התשלום התקבל, ואין מה להוסיף.' },
+    declined: { title: 'ההצעה נדחתה', sub: () => 'אפשר לפתוח אותה מחדש בשינוי הסטטוס למעלה.' },
+    archived: { title: 'ההצעה בארכיון', sub: () => 'אפשר לשחזר אותה מהטבלה.' },
+    old_draft: { title: 'לשלוח את ההצעה, או לבנות אותה מחדש', sub: () => 'ההצעה נבנתה במבנה הקודם: אפשר להדפיס ולשלוח אותה, ולעדכן כאן את הסטטוס.' },
+    old_sent: { title: 'הלקוח צריך לענות', sub: () => 'ההצעה נבנתה במבנה הקודם. כשהלקוח עונה, מעדכנים כאן את הסטטוס.' },
+    collect_old: {
+      title: 'לגבות את התשלום',
+      sub: (f) => `${f.amount && `סכום ההצעה: ${f.amount}. `}כשהכול שולם, מסמנים כאן שההצעה שולמה.`,
+    },
+    expired_old: { title: 'תוקף ההצעה עבר', sub: () => 'אפשר להעביר אותה לארכיון, או לבנות ללקוח הצעה חדשה.' },
+  } as Record<StepKey, StepText>,
+  remind: 'תזכורת בוואטסאפ',
+  remindApprove: (name: string, url: string) => `שלום${name ? ` ${name}` : ''}, הצעת המחיר מלב ים מחכה לאישור שלך כאן: ${url}`,
+  remindSign: (name: string, url: string) => `שלום${name ? ` ${name}` : ''}, ההסכם עם לב ים מחכה לחתימה שלך כאן: ${url}`,
+  track: 'איפה הלקוח עומד',
+  trackBefore: 'הלקוח עוד לא קיבל את ההצעה. אלה השלבים שיראה',
+  trackAll: 'הלקוח סיים את כל השלבים',
+  viewTable: 'טבלה',
+  viewAria: 'תצוגה',
+  todoTitle: 'מה עליך לעשות עכשיו',
+  todoEmpty: 'אין לך מה לעשות כרגע. כל ההצעות הפתוחות ממתינות ללקוחות.',
+  todoOpen: 'פתיחה',
+  todoClose: 'סגירה',
+  todoMore: (n: number) => `עוד ${n}`,
+  openIt: 'לפתיחה',
+  filterAria: 'סינון לפי שלב',
+  allStages: 'כל השלבים',
+  newFrom: (n: number) => `${n} חדש`,
+  dayAria: (day: string, n: number) => `${day}, ${n === 0 ? 'אין הצעות' : n === 1 ? 'הצעה אחת' : `${n} הצעות`}`,
+  prevMonth: 'החודש הקודם',
+  nextMonth: 'החודש הבא',
+  newOnDay: '+ הצעה ליום הזה',
+  dayShared: (n: number) => (n === 2 ? 'שתי הצעות על אותו יום.' : `${n} הצעות על אותו יום.`),
+  dayEmpty: 'אין הצעות ביום הזה.',
+  upcoming: 'האירועים הקרובים',
+  upcomingEmpty: 'אין אירועים קרובים.',
+  undated: (n: number) => (n === 1 ? 'הצעה אחת ללא תאריך, בטבלה' : `${n} הצעות ללא תאריך, בטבלה`),
   contractStatus: {
     draft: 'טיוטה',
     sent: 'נשלח',
@@ -442,7 +540,7 @@ const ar: QuotesStrings = {
   deleteTitle: 'حذف العرض',
   deleteConfirm: 'حذف العرض',
   emptyArchive: 'لا توجد عروض أسعار في الأرشيف',
-  emptyHappy: 'لا يوجد زبائن راضون بعد. عندما يتحوّل حجز مؤكّد إلى "مدفوع" — سيظهر هنا.',
+  emptyHappy: 'لا يوجد زبائن راضون بعد. العرض المدفوع بالكامل سيظهر هنا.',
   emptyLive: 'لا توجد عروض أسعار',
   emptyInStatus: 'بحالة',
   emptySearch: 'لم يتم العثور على عروض أسعار مطابقة للبحث',
@@ -452,10 +550,6 @@ const ar: QuotesStrings = {
   inDays: (n: number) => `بعد ${n} أيام`,
   daysAgo: (n: number) => `قبل ${n} أيام`,
   dayPrefix: 'يوم',
-  confirmedOnly: 'المؤكّدة فقط',
-  confirmedEvent: 'فعالية مؤكّدة',
-  waitingPayment: 'بانتظار الدفع',
-  prepProgress: 'تحضيرات',
   checklistTitle: 'تحضيرات الفعالية —',
   checklistDone: 'أُنجزت',
   checklistAddPlaceholder: 'أضف مهمة تحضير...',
@@ -526,6 +620,7 @@ const ar: QuotesStrings = {
   edLockedPerm: 'لتعديل عرض تحتاجون صلاحية التحرير.',
   edUnreadable: 'لا يمكن فتح العرض للتعديل: فيه بند أو كمية أو سعر أو نسبة لا تستطيع الشاشة قراءتها. الحالة والملاحظات تبقى متاحة.',
   edOldQuote: 'هذا العرض بُني بالشكل السابق. يمكن عرضه وطباعته وتحديث الحالة والملاحظات. أي تغيير في البنود أو الأسعار هو عرض جديد.',
+  edOldTotals: (sum: string) => `من هذا العرض، من الشكل السابق، حُفظ المبلغ فقط: ${sum}. يمكن هنا تحديث الحالة والملاحظات.`,
   edDetails: 'تفاصيل الفعالية',
   edBreakdown: 'تفصيل العرض',
   // ── the conversation tab (TalkTab) ──
@@ -791,14 +886,100 @@ const ar: QuotesStrings = {
     tooManyFacts: `في أهم ما في الاتفاقية حتى ${L.facts} سطرًا.`,
     fact: 'هناك سطر بلا اسم، أو طويل جدًا.',
   },
-  status: {
+  // ── the home and the next step (72_quotes_board.sql) ──
+  stage: {
     draft: 'مسودة',
     sent: 'أُرسل',
-    approved: 'مقبول',
+    agreed: 'متفق عليه',
+    signed: 'موقّع',
+    deposit: 'العربون مدفوع',
+    paid: 'مدفوع بالكامل',
     declined: 'مرفوض',
     expired: 'منتهي الصلاحية',
-    paid: 'مدفوع',
   },
+  turn: { us: 'دورك', customer: 'بانتظار الزبون', later: 'لاحقًا', done: 'مغلق', none: 'غير نشط' },
+  turnCard: {
+    us: 'خطوتك التالية',
+    customer: 'بانتظار الزبون · لا شيء عليك الآن',
+    later: 'لا شيء عليك الآن',
+    done: 'لا خطوة أخرى',
+    none: 'غير نشط',
+  },
+  late: 'متأخر',
+  step: {
+    build: { title: 'بناء العرض', sub: () => 'لا توجد بنود بعد في المكان والطعام والمحتوى.', go: 'إلى التحرير' },
+    publish: { title: 'نشر العرض ومشاركته مع الزبون', sub: () => 'العرض ما زال مسودة. الزبون لا يراه.', go: 'إلى النشر' },
+    publish_update: { title: 'نشر التحديث', sub: () => 'هناك تغييرات لم يرها الزبون بعد.', go: 'إلى النشر' },
+    link: { title: 'تشغيل الرابط وإرساله للزبون', sub: () => 'لا يوجد رابط فعّال، والزبون لا يستطيع فتح العرض.', go: 'إلى الرابط' },
+    send: { title: 'إرسال الرابط للزبون', sub: (f) => `الزبون لم يفتح النسخة ${f.version} بعد.`, go: 'إلى الإرسال' },
+    approve: { title: 'الموافقة على العرض من طرفنا', sub: (f) => `موافقتنا تقول للزبون إن النسخة ${f.version} هي العرض النهائي.`, go: 'إلى الموافقة' },
+    approve_last: { title: 'الموافقة على العرض من طرفنا', sub: () => 'الزبون وافق. تنقص موافقتنا فقط.', go: 'إلى الموافقة' },
+    approve_customer: {
+      title: 'على الزبون أن يوافق على العرض',
+      sub: (f) => `تمت موافقتنا على النسخة ${f.version}.${f.day && ` سارٍ حتى ${f.day}.`}`,
+    },
+    answer: { title: 'الرد على الزبون', sub: (f) => (f.n === 1 ? 'أمر جديد واحد من الزبون.' : `أمور جديدة من الزبون: ${f.n}، رسائل وطلبات تغيير.`), go: 'إلى المحادثة' },
+    date_change: { title: 'تحديث التاريخ أو إغلاق العرض', sub: (f) => `تاريخ الفعالية، ${f.day}، قد مضى.`, go: 'إلى التحرير' },
+    extend: { title: 'تمديد الصلاحية أو إغلاق العرض', sub: (f) => `انتهت الصلاحية${f.day && ` في ${f.day}`}. الزبون لا يستطيع الموافقة.`, go: 'إلى التمديد' },
+    date_passed: { title: 'العرض لم يُغلق والتاريخ مضى', sub: () => 'يمكن نقله إلى الأرشيف.' },
+    contract: { title: 'تحضير الاتفاقية', sub: () => 'تم الاتفاق على العرض، ولا توجد له اتفاقية بعد.', go: 'إلى الاتفاقية' },
+    contract_fix: { title: 'تصحيح الاتفاقية', sub: () => 'الاتفاقية لا تطابق العرض الذي تمت الموافقة عليه، والزبون لا يستطيع توقيعها.', go: 'إلى الاتفاقية' },
+    sign: { title: 'على الزبون أن يوقّع الاتفاقية', sub: () => 'تم الاتفاق على العرض والاتفاقية بانتظار التوقيع.' },
+    sign_now: {
+      title: 'إكمال توقيع الاتفاقية',
+      sub: (f) => `تاريخ الفعالية: ${f.day}، والاتفاقية لم تُوقَّع بعد. تُسجَّل الدفعة بعد التوقيع فقط: في الرابط أو على الورق.`,
+      go: 'إلى الاتفاقية',
+    },
+    deposit: {
+      title: 'تحصيل العربون',
+      sub: (f) => `وُقّعت الاتفاقية.${f.amount && ` العربون للتحصيل: ${f.amount}.`}${f.day && ` للدفع حتى ${f.day}.`}`,
+      go: 'إلى تسجيل الدفعة',
+    },
+    collect_later: { title: 'الرصيد يُحصَّل يوم الفعالية', sub: (f) => `${f.amount && `الرصيد للتحصيل: ${f.amount}. `}يعود إلى قائمتك في ${f.day}.` },
+    balance: {
+      title: 'تحصيل الرصيد',
+      sub: (f) => `${f.amount && `الرصيد للتحصيل: ${f.amount}. `}${f.day ? `تاريخ الفعالية: ${f.day}.` : 'لا تاريخ فعالية لهذا العرض.'}`,
+      go: 'إلى تسجيل الدفعة',
+    },
+    expenses: { title: 'إدخال مصاريف الفعالية', sub: () => 'وصل كامل المبلغ. من دون المصاريف لا يظهر ربح للعرض.', go: 'إلى المصاريف' },
+    expenses_later: { title: 'إدخال المصاريف بعد الفعالية', sub: (f) => `وصل كامل المبلغ. يعود إلى قائمتك في ${f.day}.` },
+    done: { title: 'كل شيء مغلق', sub: () => 'وصل كامل المبلغ، ولا شيء يُضاف.' },
+    declined: { title: 'العرض مرفوض', sub: () => 'يمكن فتحه من جديد بتغيير الحالة في الأعلى.' },
+    archived: { title: 'العرض في الأرشيف', sub: () => 'يمكن استرجاعه من الجدول.' },
+    old_draft: { title: 'إرسال العرض، أو بناؤه من جديد', sub: () => 'بُني العرض بالمبنى السابق: يمكن طباعته وإرساله، وتحديث حالته هنا.' },
+    old_sent: { title: 'على الزبون أن يرد', sub: () => 'بُني العرض بالمبنى السابق. عندما يرد الزبون، تُحدَّث الحالة هنا.' },
+    collect_old: {
+      title: 'تحصيل المبلغ',
+      sub: (f) => `${f.amount && `مبلغ العرض: ${f.amount}. `}عند دفع كل المبلغ، يُحدَّد هنا أن العرض مدفوع.`,
+    },
+    expired_old: { title: 'انتهت صلاحية العرض', sub: () => 'يمكن نقله إلى الأرشيف، أو بناء عرض جديد للزبون.' },
+  },
+  remind: 'تذكير في واتساب',
+  remindApprove: (name: string, url: string) => `مرحبا${name ? ` ${name}` : ''}، عرض السعر من ليف يام بانتظار موافقتك هنا: ${url}`,
+  remindSign: (name: string, url: string) => `مرحبا${name ? ` ${name}` : ''}، الاتفاقية مع ليف يام بانتظار توقيعك هنا: ${url}`,
+  track: 'أين يقف الزبون',
+  trackBefore: 'الزبون لم يستلم العرض بعد. هذه المراحل التي سيراها',
+  trackAll: 'أنهى الزبون كل المراحل',
+  viewTable: 'جدول',
+  viewAria: 'العرض على الشاشة',
+  todoTitle: 'ما عليك فعله الآن',
+  todoEmpty: 'لا شيء عليك الآن. كل العروض المفتوحة بانتظار الزبائن.',
+  todoOpen: 'فتح',
+  todoClose: 'إغلاق',
+  todoMore: (n: number) => `${n} إضافية`,
+  openIt: 'فتح',
+  filterAria: 'تصفية حسب المرحلة',
+  allStages: 'كل المراحل',
+  newFrom: (n: number) => `${n} جديد`,
+  dayAria: (day: string, n: number) => `${day}، ${n === 0 ? 'لا عروض' : n === 1 ? 'عرض واحد' : `عدد العروض ${n}`}`,
+  prevMonth: 'الشهر السابق',
+  nextMonth: 'الشهر التالي',
+  newOnDay: '+ عرض لهذا اليوم',
+  dayShared: (n: number) => (n === 2 ? 'عرضان في اليوم نفسه.' : `عدد العروض في اليوم نفسه: ${n}.`),
+  dayEmpty: 'لا عروض في هذا اليوم.',
+  upcoming: 'الفعاليات القريبة',
+  upcomingEmpty: 'لا فعاليات قريبة.',
+  undated: (n: number) => (n === 1 ? 'عرض واحد بدون تاريخ، في الجدول' : `عروض بدون تاريخ: ${n}، في الجدول`),
   contractStatus: {
     draft: 'مسودة',
     sent: 'أُرسل',

@@ -15,6 +15,7 @@ import { useI18n } from '../../lib/i18n'
 import { useQT } from './i18n'
 import { whyIn } from './link/store'
 import PaymentsCard from './PaymentsCard'
+import { linkUrl, waUrl } from './share-url'
 import type { Money } from './useMoney'
 import type { ContractRow, LinkAction, QuoteRow } from './types'
 import { useIsraelToday } from './useToday'
@@ -22,15 +23,6 @@ import { useIsraelToday } from './useToday'
 const NOTE_MAX = 300
 /** how the customer approved outside the link, as Lev Yam records it (quotes.approvals.note) */
 const HOW_MAX = 140
-
-// the customer's page: its own dev server locally, the same site as /app on a tier
-const LINK_BASE = import.meta.env.DEV ? 'http://localhost:5174/quote/' : `${window.location.origin}/quote/`
-
-/** A phone number as wa.me takes it: digits, with Israel's code for a local 0… number; '' for none. */
-const waPhone = (phone: string): string => {
-  const d = phone.replace(/\D/g, '')
-  return d.startsWith('0') ? `972${d.slice(1)}` : d
-}
 
 /** 365 days after a YYYY-MM-DD date: the furthest validity extend_validity accepts */
 const yearAfter = (day: string): string => {
@@ -145,8 +137,8 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
       await extendValidity(row.id, until)
     })
 
-  const url = link ? `${LINK_BASE}#${link.token}` : ''
-  const waHref = `https://wa.me/${waPhone(row.phone)}?text=${encodeURIComponent(qt.shWaText(row.contact_person.trim(), url))}`
+  const url = link ? linkUrl(link.token) : ''
+  const waHref = waUrl(row.phone, qt.shWaText(row.contact_person.trim(), url))
   const yearOn = yearAfter(today)
   const idle = ready && !busy
   // the database says what stands in the way (quotes.approve_blocker); the buttons wait for it and for the screen's saves

@@ -2,10 +2,11 @@
 // fetch to the Supabase URL, answering from in-memory fixtures. Lets anyone
 // run and *see* the authed UI (dashboard, documents) with realistic data and
 // zero network. Loaded by main.tsx before any app module, never in prod.
-import { FACT_COL } from '../modules/quotes/content'
+import { stageOfStatus } from '../modules/quotes/board'
+import { FACT_COL, isVertical } from '../modules/quotes/content'
 import type { Template } from '../modules/quotes/contract'
 import { contentTotals } from '../modules/quotes/totals'
-import type { QuoteRow } from '../modules/quotes/types'
+import type { NextStep, QuoteRow, Stage, StepKey, Turn } from '../modules/quotes/types'
 import {
   adminUsersFixture,
   catalogFixture,
@@ -86,6 +87,32 @@ const db: Record<string, Row[]> = {
   comments: [],
   comment_threads: [],
   change_requests: [],
+}
+/** where a quote stands in the preview (quotes.next_step, 72_quotes_board.sql, in short) */
+function mockStep(row: Row): NextStep {
+  const q = row as unknown as QuoteRow
+  const today = new Date().toLocaleDateString('en-CA')
+  const old = !isVertical(q.content) && (Array.isArray((q.content as unknown as Row).items) || q.status !== 'draft')
+  const contract = db.contracts.find((c) => c.quote_id === q.id)
+  const version = db.quote_versions.filter((v) => v.quote_id === q.id).reduce((m, v) => Math.max(m, Number(v.version)), 0) || null
+  const link = db.share_links.find((l) => l.quote_id === q.id)
+  const ahead = q.event_date !== null && q.event_date > today
+  const past = q.event_date !== null && q.event_date < today
+  const stage: Stage = ['draft', 'sent', 'approved'].includes(q.status) && contract?.status === 'signed' ? 'signed' : stageOfStatus(q.status)
+  const say = (who: Turn, step: StepKey, more: Partial<NextStep> = {}): NextStep =>
+    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, ...more })
+  if (q.archived) return say('none', 'archived')
+  if (stage === 'declined') return say('none', 'declined')
+  if (stage === 'paid') return old ? say('done', 'done') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
+  if (stage === 'expired') return old ? say('none', 'expired_old') : say('us', 'extend', { day: q.valid_until })
+  if (stage === 'signed' || (old && stage === 'agreed'))
+    return ahead ? say('later', 'collect_later', { amount: q.final_price }) : say('us', old ? 'collect_old' : 'balance', { amount: q.final_price, late: past })
+  if (stage === 'agreed') return contract ? (ahead || q.event_date === null ? say('customer', 'sign') : say('us', 'sign_now', { late: past })) : say('us', 'contract')
+  if (old) return stage === 'sent' ? say('customer', 'old_sent') : past ? say('none', 'date_passed') : say('us', 'old_draft')
+  if (past) return say('us', 'date_change')
+  if (version === null) return say('us', isVertical(q.content) && (q.content as unknown as { items: unknown[] }).items.length > 0 ? 'publish' : 'build')
+  if (!link?.enabled) return say('us', 'link')
+  return say('us', 'send')
 }
 let seq = 100
 
@@ -362,6 +389,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       }
       db.contracts.push(row)
       return json(row)
+    }
+    // a stand-in for 72_quotes_board.sql: enough of the rule to see every kind of step; the rule itself
+    // is the local stack's to check (rls_matrix.sql)
+    if (rpc[1] === 'board') {
+      const body = (await req.json()) as { p_quote?: string }
+      return json(db.quotes.filter((q) => !body.p_quote || q.id === body.p_quote).map(mockStep))
     }
     // stand-ins for 65_quotes_share.sql's three doors: the happy path and a few refusals only —
     // the rules themselves are checked on the local stack (rls_matrix.sql), never here

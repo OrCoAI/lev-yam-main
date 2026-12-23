@@ -146,17 +146,28 @@ export const isVertical = (content: unknown): content is Record<string, unknown>
 
 /** The statuses set by hand on a quote. A vertical quote is 'paid' when its
  *  payments are recorded and until one is taken back, never by hand; an old one, and a signed one that
- *  comes to 0 (no payment to record or take back), keep the manual step. */
-export const statusesFor = (q: Pick<QuoteRow, 'content' | 'status' | 'final_price' | 'event_confirmed'>): QuoteStatus[] =>
-  !isVertical(q.content) || (q.final_price === 0 && q.event_confirmed) ? STATUSES : q.status === 'paid' ? ['paid'] : STATUSES.filter((s) => s !== 'paid')
+ *  comes to 0 (no payment to record or take back), keep the manual step. A signed quote is not put
+ *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). */
+export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price'>, has: { signed: boolean; published: boolean }): QuoteStatus[] {
+  const byHand = !isVertical(q.content) || (q.final_price === 0 && has.signed)
+  if (q.status === 'paid' && !byHand) return ['paid']
+  return STATUSES.filter(
+    (s) =>
+      s === q.status ||
+      !((s === 'paid' && !byHand) || (has.signed && ['draft', 'sent', 'expired'].includes(s)) || (has.published && s === 'draft')),
+  )
+}
 
-export function openBody(content: unknown, d: QuoteDefaults): Body {
+export const hasLines = (content: unknown): boolean => isObject(content) && Array.isArray(content.items) && content.items.length > 0
+
+export function openBody(content: unknown, d: QuoteDefaults, status: QuoteStatus = 'draft'): Body {
   if (isVertical(content)) {
     const read = readVertical(content)
     return read ? { kind: 'vertical', content: read } : { kind: 'unreadable' }
   }
-  // nothing was ever built in it — no lines at all: it starts as a vertical quote
-  const blank = !isObject(content) || !Array.isArray(content.items) || content.items.length === 0
+  // nothing was ever built in it — a draft with no lines at all: it starts as a vertical quote. Past
+  // a draft it is an old quote that kept only its totals (as quotes.next_step reads it).
+  const blank = status === 'draft' && !hasLines(content)
   return blank ? { kind: 'vertical', content: newContent(d) } : { kind: 'flat' }
 }
 

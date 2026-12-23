@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { createQuote, listLeadSources } from './api'
+import { wanting } from './board'
 import { useQT } from './i18n'
 import type { QuotesStrings } from './i18n'
-import type { LeadSource, QuoteRow } from './types'
+import type { LeadSource, NextStep, QuoteRow } from './types'
 
 const EMPTY = {
   customer_name: '',
@@ -29,16 +30,21 @@ const FIELDS: { key: keyof FormState; label: keyof QuotesStrings; type?: string;
 ]
 
 export default function NewQuoteModal({
+  day,
   onClose,
   onCreated,
   existingQuotes,
+  board,
 }: {
+  /** the event day it opens with, '' for none */
+  day: string
   onClose: () => void
   onCreated: (id: string) => void
   existingQuotes: QuoteRow[]
+  board: Record<string, NextStep>
 }) {
   const qt = useQT()
-  const [form, setForm] = useState<FormState>(EMPTY)
+  const [form, setForm] = useState<FormState>({ ...EMPTY, event_date: day })
   const [saving, setSaving] = useState(false)
   const [leads, setLeads] = useState<LeadSource[] | null>(null)
 
@@ -54,8 +60,8 @@ export default function NewQuoteModal({
 
   const submit = async () => {
     if (form.event_date) {
-      const conflict = existingQuotes.find((q) => q.event_date === form.event_date)
-      if (conflict && !confirm(qt.dateConflictConfirm(conflict.customer_name, qt.status[conflict.status]))) return
+      const conflict = wanting(existingQuotes, board, form.event_date)[0]
+      if (conflict && !confirm(qt.dateConflictConfirm(conflict.customer_name, qt.stage[board[conflict.id].stage]))) return
     }
     setSaving(true)
     try {

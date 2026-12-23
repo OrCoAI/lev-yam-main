@@ -120,6 +120,47 @@ as $$
   select e.id from events.events e where e.source_module = 'quotes' and e.source_id = p_quote
 $$;
 
+-- The day the deposit is due, as signing planned it.
+create or replace function quotes.deposit_due(p_quote uuid)
+returns date language sql stable
+set search_path = pg_catalog, finance
+as $$
+  select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = p_quote || ':deposit'
+$$;
+
+-- A quote's event was made after money was written for the quote (it had no date): the event takes
+-- the plan, what was posted for it, and the expenses attached from finance — those are let go of
+-- again when they are taken back (void_expense).
+create or replace function quotes.take_money(p_quote uuid, p_event uuid)
+returns void language plpgsql
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  flag text := coalesce(current_setting('levyam.finance_posting', true), '');
+  plan uuid[] := array(select x.id from finance.expected x
+                       where x.source_module = 'quotes' and x.source_ref in (p_quote || ':deposit', p_quote || ':balance'));
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  -- a balance is due on the event's day, which the plan of a quote with no date could not say
+  update finance.expected x
+  set event_id = p_event,
+      due_date = coalesce(x.due_date, case when x.source_ref = p_quote || ':balance' then (select e.event_date from events.events e where e.id = p_event) end)
+  where x.id = any (plan) and x.event_id is null;
+  update finance.entries n set event_id = p_event
+  where n.source_module = 'quotes' and n.event_id is null
+    and (n.source_ref like p_quote || ':expense:%'
+         or exists (select 1 from unnest(plan) e where n.source_ref like 'expected:' || e || '%'));
+  with held as (
+    update finance.entries n set event_id = p_event
+    from quotes.expenses x
+    where x.quote_id = p_quote and x.what is null and x.voided_at is null and n.id = x.entry_id and n.event_id is null
+    returning n.id)
+  update quotes.expenses x set gave_event = true
+  from held where x.entry_id = held.id and x.voided_at is null;
+  perform set_config('levyam.finance_posting', flag, true);
+end
+$$;
+
 -- The deposit as signing plans it (40, plan_money_for_quote).
 create or replace function quotes.planned_deposit(q quotes.quotes)
 returns numeric language sql stable
@@ -188,9 +229,13 @@ declare
   dep   quotes.payments;
   bal   quotes.payments;
   due   numeric;
+  -- a payment taken back on a quote that was declined: nothing more is expected of it, unless it is
+  -- approved again (63)
+  held  boolean;
   r     record;
 begin
   select * into q from quotes.quotes where id = p_quote;
+  held := quotes.holds_date(q);
   select * into dep from quotes.payments where quote_id = q.id and kind = 'deposit' and voided_at is null;
   select * into bal from quotes.payments where quote_id = q.id and kind = 'balance' and voided_at is null;
   due := coalesce(dep.amount, quotes.planned_deposit(q));
@@ -203,16 +248,20 @@ begin
                  ('balance', q.final_price - due, q.event_date, bal.amount, bal.entry_id)) as k(kind, amount, day, paid, entry)
   loop
     if r.amount > 0 then
-      insert into finance.expected
+      perform set_config('levyam.quote_lets_go', case when held then '' else 'on' end, true);
+      insert into finance.expected as x
         (direction, category, amount, paid_amount, status, fulfilled_by, due_date, reason, event_id, source_module, source_ref)
-      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is null then 'open' else 'fulfilled' end, r.entry,
+      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is not null then 'fulfilled' when held then 'open' else 'cancelled' end, r.entry,
               r.day, r.kind, quotes.event_of(q.id), 'quotes', q.id || ':' || r.kind)
       on conflict (source_module, source_ref) where source_module is not null do update
-      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by;
+      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by
+      -- of a declined quote, a row finance cancelled itself stays its own
+      where held or x.status <> 'cancelled' or x.let_go;
+      perform set_config('levyam.quote_lets_go', '', true);
     else
-      -- nothing left to expect: the deposit took it all
+      -- nothing left to expect: the deposit took it all. A row let go of is settled too, or it would come back
       update finance.expected set status = 'cancelled'
-      where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and status = 'open';
+      where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and (status = 'open' or let_go);
     end if;
   end loop;
 end
@@ -409,7 +458,7 @@ begin
   perform quotes.require_money(true);
   select * into q from quotes.quotes where id = p_quote for update;
   if not found or not quotes.is_vertical(q.content) or q.status not in ('approved', 'paid') or not quotes.is_signed(q.id) then
-    raise exception 'תשלום נרשם להצעה שמסומנת ״אושרה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «موافَق عليه» ووُقّعت اتفاقيته';
+    raise exception 'תשלום נרשם להצעה שמסומנת ״סוכמה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «متفق عليه» ووُقّعت اتفاقيته';
   end if;
   perform quotes.check_money(p_amount, p_day, p_method);
   if ref <> '' and quotes.talk_text_problem(ref, 40, true) is not null then
@@ -703,7 +752,7 @@ as $$
     'got',     quotes.received(q.id),
     'left',    coalesce(q.final_price, 0) - quotes.received(q.id),
     'deposit', quotes.planned_deposit(q),
-    'depositDue', (select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':deposit'),
+    'depositDue', quotes.deposit_due(q.id),
     'payments', coalesce((
       select jsonb_agg(jsonb_build_object('id', p.id, 'kind', p.kind, 'amount', p.amount, 'date', p.received_on,
                                           'method', p.method, 'reference', p.reference) order by p.kind desc)
@@ -741,7 +790,7 @@ set search_path = pg_catalog, quotes, finance
 as $$
   select jsonb_build_object(
     'deposit',    coalesce(p.deposit, quotes.planned_deposit(q)),
-    'depositDue', (select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':deposit'),
+    'depositDue', quotes.deposit_due(q.id),
     'got',        p.got,
     'left',       coalesce(q.final_price, 0) - p.got)
   from quotes.quotes q, lateral (
@@ -771,6 +820,8 @@ revoke all on function quotes.is_signed(uuid) from public, anon, authenticated;
 revoke all on function quotes.received(uuid, text) from public, anon, authenticated;
 revoke all on function quotes.event_of(uuid) from public, anon, authenticated;
 revoke all on function quotes.planned_deposit(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.deposit_due(uuid) from public, anon, authenticated;
+revoke all on function quotes.take_money(uuid, uuid) from public, anon, authenticated;
 revoke all on function quotes.book_amount(uuid) from public, anon, authenticated;
 revoke all on function quotes.require_money(boolean) from public, anon, authenticated;
 revoke all on function quotes.check_money(numeric, date, text) from public, anon, authenticated;

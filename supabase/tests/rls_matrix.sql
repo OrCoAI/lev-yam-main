@@ -3828,7 +3828,7 @@ reset role;
 do $$
 declare
   helpers text[] := array['quotes.is_vertical(jsonb)', 'quotes.event_of(uuid)', 'quotes.is_signed(uuid)', 'quotes.received(uuid,text)',
-                          'quotes.planned_deposit(quotes.quotes)', 'quotes.book_amount(uuid)', 'quotes.require_money(boolean)',
+                          'quotes.planned_deposit(quotes.quotes)', 'quotes.deposit_due(uuid)', 'quotes.take_money(uuid,uuid)', 'quotes.book_amount(uuid)', 'quotes.require_money(boolean)',
                           'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
                           'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
                           'quotes.expense_turn(uuid,text)', 'quotes.attached_entry_guard()', 'quotes.profit(quotes.quotes)',
@@ -4168,6 +4168,417 @@ select quotes.void_expense((quotes.quote_money((select id from quotes.quotes whe
 select pg_temp.assert_ok('delete: ...one that let go of it is deleted', $q$ delete from quotes.quotes where quote_number = 'RLS-TEST-UN' $q$);
 reset role;
 rollback to savepoint quotes_sign;
+
+-- =====================================================================
+--  QUOTES: THE BOARD AND THE DATE (63_quotes_spine.sql, 72_quotes_board.sql):
+--  one quote walked through its whole life, its stage and next step read at
+--  every stop; then the old quotes, and the date held in the events spine.
+-- =====================================================================
+savepoint quotes_board;
+do $$
+declare bad text;
+begin
+  select string_agg(r || ':' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r,
+       unnest(array['quotes.unseen(uuid)', 'quotes.next_step(quotes.quotes,boolean)', 'quotes.board(uuid)',
+                    'quotes.holds_date(quotes.quotes)', 'quotes.project_quote(quotes.quotes)', 'quotes.project_event()',
+                    'quotes.expected_let_go()', 'quotes.status_fits()', 'quotes.backfill_events()']) f
+  where has_function_privilege(r, f, 'execute') and not (r = 'authenticated' and f = 'quotes.board(uuid)');
+  if bad is not null then raise exception 'FAIL: a board or spine function is open to: %', bad; end if;
+  if not has_function_privilege('authenticated', 'quotes.board(uuid)', 'execute') then
+    raise exception 'FAIL: the board is closed to a signed-in user';
+  end if;
+  raise notice 'ok: the board is a signed-in user''s; its helpers are nobody''s';
+end $$;
+
+create function pg_temp.tdy() returns date language sql as $$ select (now() at time zone 'Asia/Jerusalem')::date $$;
+create function pg_temp.nx(qid uuid) returns text language sql as $$
+  select concat_ws(' ', s ->> 'stage', s ->> 'who', s ->> 'step', case when (s ->> 'late')::boolean then 'late' end)
+  from quotes.quotes q, quotes.next_step(q, true) s where q.id = qid
+$$;
+create function pg_temp.is_next(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+begin
+  if pg_temp.nx(qid) is distinct from expected then
+    raise exception 'FAIL: next step, %: expected [%], got [%]', label, expected, pg_temp.nx(qid);
+  end if;
+  raise notice 'ok: next step, %: %', label, expected;
+end $$;
+create function pg_temp.ev(qid uuid) returns text language sql as $$
+  select coalesce((select status || ' ' || (event_date - pg_temp.tdy()) from events.events where source_module = 'quotes' and source_id = qid), 'none')
+$$;
+create function pg_temp.is_ev(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+begin
+  if pg_temp.ev(qid) is distinct from expected then
+    raise exception 'FAIL: the date, %: expected [%], got [%]', label, expected, pg_temp.ev(qid);
+  end if;
+  raise notice 'ok: the date, %: %', label, expected;
+end $$;
+create function pg_temp.owner() returns void language sql as $$ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002') $$;
+create function pg_temp.tok() returns text language sql as $$
+  delete from quotes.link_rate;
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000007b1'
+$$;
+create function pg_temp.lines() returns jsonb language sql as $$
+  select '{"layout":"verticals","vatRate":0.18,"discountPct":0,"depositPct":30,
+           "items":[{"id":"b1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}]}'::jsonb
+$$;
+
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b1', 'RLS-TEST-BD', 'rls-test board', pg_temp.tdy() + 20, pg_temp.lines() || '{"items":[]}');
+select pg_temp.is_next('a new quote', 'draft us build');
+select pg_temp.is_ev('a draft holds none', 'none');
+update quotes.quotes set content = pg_temp.lines() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('with lines', 'draft us publish');
+savepoint nx;
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('a draft past its validity', 'draft us extend');
+rollback to savepoint nx;
+select pg_temp.owner();
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000007b1', 0, '');
+reset role;
+select pg_temp.is_next('published, no link yet', 'sent us link');
+select pg_temp.is_ev('a sent quote is a tentative event', 'tentative 20');
+select pg_temp.owner();
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000007b1', 'create');
+reset role;
+select pg_temp.is_next('the link never opened', 'sent us send');
+select quotes.link_seen(pg_temp.tok(), gen_random_uuid()::text, 1);
+select pg_temp.is_next('opened: our approval is offered', 'sent us approve');
+update quotes.settings set sharing_enabled = false;
+update quotes.share_links set seen_version = null, enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('sharing off for everyone: the link is no step', 'sent us approve');
+update quotes.settings set sharing_enabled = true;
+select pg_temp.is_next('the link switched off', 'sent us link');
+update quotes.share_links set seen_version = 1, enabled = true where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+-- the customer first, then taken back to test the other order
+savepoint nx;
+select quotes.link_approve(pg_temp.tok(), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.is_next('the customer approved first', 'sent us approve_last');
+rollback to savepoint nx;
+select pg_temp.owner();
+select quotes.approve_version('cccccccc-0000-0000-0000-0000000007b1', 1);
+reset role;
+select pg_temp.is_next('we approved, the customer has not', 'sent customer approve_customer');
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'line:b1', 'rls question', 'דנה');
+select quotes.link_request(pg_temp.tok(), gen_random_uuid()::text, 1, 'guests', '45', '');
+select pg_temp.is_next('the customer wrote', 'sent us answer');
+select pg_temp.assert_num('board: a message and a request are two new things', quotes.unseen('cccccccc-0000-0000-0000-0000000007b1'), 2);
+select pg_temp.owner();
+select quotes.post_reply('cccccccc-0000-0000-0000-0000000007b1', 'line:b1', 'rls answer');
+reset role;
+-- one transaction has one now(): the answer is moved on, as a later moment would be
+update quotes.comment_threads set handled_at = handled_at + interval '1 second' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('answered, the request still waits', 'sent us answer');
+update quotes.change_requests set status = 'declined', decided_at = now() where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('both dealt with', 'sent customer approve_customer');
+update quotes.quotes set guests = '46' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('changed since it was published', 'sent us publish_update');
+update quotes.quotes set guests = '' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+-- time: the sweep has not run yet, and has; the event's day has gone
+savepoint nx;
+update quotes.quotes set valid_until = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the last day it holds', 'sent customer approve_customer');
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('past it, before the sweep', 'expired us extend');
+update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...and after it', 'expired us extend');
+select pg_temp.is_ev('an expired quote lets go of it', 'cancelled 20');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...with its event behind it', 'expired none date_passed');
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('sent, its event behind it', 'sent us date_change');
+rollback to savepoint nx;
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('archived', 'sent none archived');
+select pg_temp.is_ev('archived unsigned, let go of', 'cancelled 20');
+rollback to savepoint nx;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('declined', 'declined none declined');
+select pg_temp.assert_raises('published: opened again as sent, never as a draft',
+  $q$ update quotes.quotes set status = 'draft' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'כבר פורסמה');
+rollback to savepoint nx;
+
+select quotes.link_approve(pg_temp.tok(), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.is_next('both approved', 'agreed customer sign');
+select pg_temp.is_ev('an agreed quote holds its date', 'confirmed 20');
+savepoint nx;
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'general', 'rls again', 'דנה');
+select pg_temp.is_next('a message comes before the signature', 'agreed us answer');
+rollback to savepoint nx;
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, the link off', 'agreed us link');
+rollback to savepoint nx;
+update quotes.quotes set guests = '46' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed and changed', 'agreed us publish_update');
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...past its validity: publishing would be refused', 'agreed us extend');
+rollback to savepoint nx;
+update quotes.contracts set content = jsonb_set(content, '{appendix}', '{}') where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+do $$ begin
+  if (select quotes.sign_blocker(c) from quotes.contracts c where quote_id = 'cccccccc-0000-0000-0000-0000000007b1') is null then
+    raise exception 'FAIL: the contract was meant to be blocked here';
+  end if;
+end $$;
+select pg_temp.is_next('agreed, a contract that cannot be signed', 'agreed us contract_fix');
+rollback to savepoint nx;
+delete from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, no contract', 'agreed us contract');
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, its date moved', 'agreed us publish_update');
+rollback to savepoint nx;
+update quotes.quotes set content = content || '{"items":null}' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, a body that cannot be read: answered, not raised', 'agreed us publish_update');
+rollback to savepoint nx;
+alter table quotes.approvals disable trigger user;
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' and side = 'customer';
+alter table quotes.approvals enable trigger user;
+select pg_temp.is_next('approved with an approval missing: answered, not raised', 'agreed us approve');
+rollback to savepoint nx;
+
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('signed', 'signed us deposit');
+select pg_temp.assert_rows('board: ...the deposit''s amount and day are the plan''s',
+  $q$ select 1 from quotes.quotes q, quotes.next_step(q, true) s where q.id = 'cccccccc-0000-0000-0000-0000000007b1'
+      and (s ->> 'amount')::numeric = 35.40 and (s ->> 'day')::date = (select due_date from finance.expected where source_ref = q.id || ':deposit') $q$, 1);
+savepoint nx;
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set due_date = pg_temp.tdy() - 1 where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+select set_config('levyam.finance_posting', '', true);
+select pg_temp.is_next('the deposit is late', 'signed us deposit late');
+rollback to savepoint nx;
+select pg_temp.assert_raises('signed: not a draft again', $q$ update quotes.quotes set status = 'draft' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'שני הצדדים אישרו');
+-- declined after signing: the plan is let go of; approved again, it is back, and so is the date
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('declined after signing', 'cancelled 20');
+select pg_temp.assert_rows('spine: ...nothing is expected of it',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open' $q$, 0);
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('approved again', 'confirmed 20');
+select pg_temp.assert_rows('spine: ...and its plan is whole again',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open'
+      having count(*) = 2 and sum(amount) = 118 $q$, 1);
+select pg_temp.assert_rows('spine: ...and the books'' log has it: two let go of, two back',
+  $q$ select 1 from finance.audit_log l join finance.expected e on e.id = l.row_id
+      where e.source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' $q$, 4);
+-- what finance decided stands: a corrected amount, a row it cancelled before or after the decline
+savepoint nx;
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set amount = 20 where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+select set_config('levyam.finance_posting', '', true);
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:balance';
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: a corrected deposit comes back as corrected, a balance finance cancelled does not',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%'
+      having string_agg(reason || ' ' || status || ' ' || amount, ', ' order by reason desc) = 'deposit open 20.00, balance cancelled 82.60' $q$, 1);
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+savepoint again;
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...nor one finance cancelled over the quote''s own cancelling',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'cancelled' $q$, 1);
+rollback to savepoint again;
+update finance.expected set status = 'open' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set notes = 'rls' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: a row finance reopened stays open through an edit of the declined quote',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'open' $q$, 1);
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...nor one finance reopened and cancelled itself while it was declined',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'cancelled' $q$, 1);
+rollback to savepoint nx;
+
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b1', 'deposit', 35.4, pg_temp.tdy(), 'bank');
+reset role;
+select pg_temp.is_next('the deposit came: nobody''s turn until the event', 'deposit later collect_later');
+savepoint nx;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.owner();
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b1') -> 'payments') p limit 1));
+reset role;
+select pg_temp.assert_rows('spine: the deposit of a declined quote given back: nothing is expected of it',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'cancelled' $q$, 2);
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...approved again, all of it is',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open' having sum(amount) = 118 $q$, 1);
+rollback to savepoint nx;
+create function pg_temp.void_deposit(qid uuid) returns void language plpgsql as $$
+begin
+  perform pg_temp.owner();
+  perform quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(qid) -> 'payments') p limit 1));
+  perform set_config('role', 'postgres', true);
+end $$;
+savepoint nx;
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:balance';
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b1');
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...but a balance finance cancelled itself',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%'
+      having string_agg(reason || ' ' || status, ', ' order by reason desc) = 'deposit open, balance cancelled' $q$, 1);
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the event''s day: the balance is ours', 'deposit us balance');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the day after', 'deposit us balance late');
+rollback to savepoint nx;
+update quotes.quotes set event_date = null where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('no date at all: collect now', 'deposit us balance');
+rollback to savepoint nx;
+-- who may read what
+select pg_temp.owner();
+select pg_temp.assert_rows('board: a manager reads every quote, and one',
+  $q$ select 1 where jsonb_array_length(quotes.board()) = (select count(*) from quotes.quotes)
+      and jsonb_array_length(quotes.board('cccccccc-0000-0000-0000-0000000007b1')) = 1
+      and (quotes.board('cccccccc-0000-0000-0000-0000000007b1') -> 0 ->> 'amount')::numeric = 82.60 $q$, 1);
+select pg_temp.assert_rows('board: a quote that is not there is an empty list', $q$ select 1 where quotes.board(gen_random_uuid()) = '[]' $q$, 1);
+reset role;
+insert into core.roles (key, label_he, label_ar) values ('rls-board', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+  select r.id, p.id from core.roles r, core.permissions p where r.key = 'rls-board' and p.key = 'quotes.view';
+delete from core.user_roles where user_id = 'aaaaaaaa-0000-0000-0000-000000000003';
+insert into core.user_roles (user_id, role_id) select 'aaaaaaaa-0000-0000-0000-000000000003', id from core.roles where key = 'rls-board';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('board: quotes.view alone reads the step, not what was received',
+  $q$ select 1 where quotes.board('cccccccc-0000-0000-0000-0000000007b1') -> 0 @> '{"step":"collect_later","amount":null}' $q$, 1);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-board');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('board: without quotes.view there is none', $q$ select quotes.board() $q$, '(quotes.view)');
+reset role;
+
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b1', 'balance', 82.6, pg_temp.tdy(), 'bank');
+reset role;
+select pg_temp.is_next('all paid before the event', 'paid later expenses_later');
+select pg_temp.is_ev('a paid quote holds its date', 'confirmed 20');
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('...archived too', 'confirmed 20');
+update quotes.quotes set archived = false, event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the event''s day, all paid', 'paid us expenses');
+select pg_temp.owner();
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b1', gen_random_uuid(), 'venue', 'rls', 5, pg_temp.tdy(), 'cash');
+reset role;
+select pg_temp.is_next('its expenses in', 'paid done done');
+
+-- a quote with no deposit goes straight to the balance; one signed with no date gets its event late
+insert into quotes.quotes (id, quote_number, customer_name, status, content)
+values ('cccccccc-0000-0000-0000-0000000007b2', 'RLS-TEST-BN', 'rls-test nodep', 'approved', pg_temp.lines() || '{"depositPct":0}'),
+       ('cccccccc-0000-0000-0000-0000000007b3', 'RLS-TEST-BL', 'rls-test late', 'approved', pg_temp.lines());
+insert into quotes.contracts (quote_id, status, content)
+  select id, 'draft', '{"v":2}' from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.is_next('approved outside the link: the contract is offered to sign', 'agreed customer sign', 'cccccccc-0000-0000-0000-0000000007b2');
+savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('the event''s day, still unsigned: ours', 'agreed us sign_now', 'cccccccc-0000-0000-0000-0000000007b2');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('...and the day after', 'agreed us sign_now late', 'cccccccc-0000-0000-0000-0000000007b2');
+rollback to savepoint nx;
+update quotes.contracts set status = 'signed' where quote_id in ('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.is_next('no deposit, no date', 'signed us balance', 'cccccccc-0000-0000-0000-0000000007b2');
+update quotes.quotes set event_date = pg_temp.tdy() + 9 where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('no deposit, the event ahead', 'signed later collect_later', 'cccccccc-0000-0000-0000-0000000007b2');
+-- a deposit of the whole sum, received short: declined, given back, approved again
+insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b7', 'RLS-TEST-BW', 'rls-test whole', 'approved', pg_temp.tdy() + 9, pg_temp.lines() || '{"depositPct":100}');
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b7', 'draft', '{"v":2}');
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b7', 'deposit', 50, pg_temp.tdy(), 'bank');
+reset role;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b7');
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.assert_rows('spine: ...never more than the quote''s total is expected',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b7:%' and status = 'open' having sum(amount) = 118 $q$, 1);
+select pg_temp.is_ev('no date, no event', 'none', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.assert_raises('signed, never published: not sent by hand', $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000007b2' $q$, 'ההסכם של ההצעה נחתם');
+select pg_temp.assert_raises('...nor expired', $q$ update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000007b2' $q$, 'ההסכם של ההצעה נחתם');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 7, 'rls spine');
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b3', 'deposit', 35.4, pg_temp.tdy(), 'bank');
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b3', gen_random_uuid(), 'food', 'rls', 5, pg_temp.tdy(), 'cash');
+select quotes.attach_expense('cccccccc-0000-0000-0000-0000000007b3', 'venue', (select id from finance.entries where note = 'rls spine'));
+reset role;
+update quotes.quotes set event_date = pg_temp.tdy() + 9 where id = 'cccccccc-0000-0000-0000-0000000007b3';
+select pg_temp.assert_rows('spine: the late event takes the money already written: the deposit, both expenses, the plan',
+  $q$ select 1 from events.events e where e.source_id = 'cccccccc-0000-0000-0000-0000000007b3' and e.status = 'confirmed'
+      and (select count(*) = 3 and sum(case kind when 'income' then amount else -amount end) = 23.40 from finance.entries where event_id = e.id)
+      and (select count(*) from finance.expected where event_id = e.id) = 2
+      and (select due_date from finance.expected where source_ref = e.source_id || ':balance') = e.event_date $q$, 1);
+select pg_temp.owner();
+select quotes.void_expense(x.id) from (select (e ->> 'id')::uuid as id from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b3') -> 'expenses') e where (e ->> 'amount')::numeric = 7) x;
+reset role;
+select pg_temp.assert_rows('spine: ...and an attached expense taken back lets go of it',
+  $q$ select 1 from finance.entries where note = 'rls spine' and event_id is null $q$, 1);
+
+-- quotes built before the vertical editor
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b4', 'RLS-TEST-BO', 'rls-test old', pg_temp.tdy() + 9,
+        '{"items":[{"id":"m1","desc":"rls venue","qty":"1","price":"50"}],"vatRate":0.18,"depositPct":"30"}');
+create function pg_temp.old(st text, days integer) returns void language sql as $$
+  update quotes.quotes set status = st, event_date = pg_temp.tdy() + days where id = 'cccccccc-0000-0000-0000-0000000007b4'
+$$;
+select pg_temp.is_next('old draft', 'draft us old_draft', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('draft', -1);
+select pg_temp.is_next('old draft, its date gone', 'draft none date_passed', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('sent', 9);
+select pg_temp.is_next('old, sent', 'sent customer old_sent', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', 9);
+select pg_temp.assert_ok('old, unsigned: any status by hand', $q$ select pg_temp.old('draft', 9), pg_temp.old('approved', 9) $q$);
+select pg_temp.is_next('old, approved, the event ahead', 'agreed later collect_later', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.is_ev('approved by hand holds its date', 'confirmed 9', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', 0);
+select pg_temp.is_next('old, the event''s day', 'agreed us collect_old', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', -1);
+select pg_temp.is_next('old, the day after', 'agreed us collect_old late', 'cccccccc-0000-0000-0000-0000000007b4');
+savepoint nx;
+select pg_temp.old('sent', 9);
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b4', 'draft', '{}');
+alter table quotes.contracts disable trigger user;
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b4';
+alter table quotes.contracts enable trigger user;
+select pg_temp.is_next('old, signed while it still said sent', 'signed later collect_later', 'cccccccc-0000-0000-0000-0000000007b4');
+update quotes.quotes set sent_date = pg_temp.tdy() - 30 where id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.owner();
+select quotes.auto_expire();
+reset role;
+select pg_temp.assert_rows('spine: ...and the sweep leaves it alone',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000007b4' and status = 'sent' $q$, 1);
+rollback to savepoint nx;
+select pg_temp.old('expired', 9);
+select pg_temp.is_next('old, expired', 'expired none expired_old', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('paid', -1);
+select pg_temp.is_next('old, paid', 'paid done done', 'cccccccc-0000-0000-0000-0000000007b4');
+insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b5', 'RLS-TEST-BE', 'rls-test totals', 'paid', pg_temp.tdy() - 9, '{}'),
+       ('cccccccc-0000-0000-0000-0000000007b6', 'RLS-TEST-BF', 'rls-test empty', 'draft', pg_temp.tdy() + 9, '{}');
+select pg_temp.is_next('old, paid, only its totals kept', 'paid done done', 'cccccccc-0000-0000-0000-0000000007b5');
+select pg_temp.is_next('an empty draft is a new quote', 'draft us build', 'cccccccc-0000-0000-0000-0000000007b6');
+-- a finished event is not brought back to life
+update events.events set status = 'done' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';
+update quotes.quotes set hours = '10:00–14:00' where id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.is_ev('a done event stays done', 'done -1', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('declined', -1);
+select pg_temp.is_ev('...its quote declined too', 'done -1', 'cccccccc-0000-0000-0000-0000000007b4');
+-- an old signed quote, declined and then marked paid: the income is posted
+update events.events set status = 'confirmed' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.old('approved', 9);
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b4', 'draft', '{}');
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.old('declined', 9);
+select pg_temp.old('paid', 9);
+select pg_temp.assert_rows('spine: ...declined and then paid by hand: every planned row is income',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b4'
+      and q.final_price = (select sum(n.amount) from finance.entries n join finance.expected e on n.source_ref like 'expected:' || e.id || '%' where e.source_ref like q.id || ':%' and e.status = 'fulfilled') $q$, 1);
+rollback to savepoint quotes_board;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

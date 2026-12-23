@@ -13,10 +13,12 @@ import type {
   ChangeRequestRow,
   ChecklistItem,
   CommentRow,
+  ContractHead,
   ContractRow,
   SettableStatus,
   LeadSource,
   LinkAction,
+  NextStep,
   PaymentKind,
   QuoteMoney,
   QuoteRow,
@@ -31,7 +33,9 @@ import type {
 
 export interface AllData {
   quotes: QuoteRow[]
-  contracts: ContractRow[]
+  contracts: ContractHead[]
+  /** by quote id */
+  board: Record<string, NextStep>
 }
 
 // PostgREST answers 204 with error === null when RLS filters out every target
@@ -56,17 +60,33 @@ export async function autoExpire(): Promise<void> {
 }
 
 export async function loadAll(): Promise<AllData> {
-  const [q, c] = await Promise.all([
+  const [q, c, board] = await Promise.all([
     quotes()
       .from('quotes')
       .select('*')
       .order('issue_date', { ascending: false })
       .order('quote_number', { ascending: false }),
-    quotes().from('contracts').select('*'),
+    quotes().from('contracts').select('quote_id, status, contract_number'),
+    getBoard(),
   ])
   if (q.error) throw new Error(q.error.message)
   if (c.error) throw new Error(c.error.message)
-  return { quotes: (q.data as QuoteRow[]) ?? [], contracts: (c.data as ContractRow[]) ?? [] }
+  // a quote made between the two reads has no step yet; it shows on the next load
+  return { quotes: ((q.data as QuoteRow[]) ?? []).filter((r) => board[r.id]), contracts: (c.data as ContractHead[]) ?? [], board }
+}
+
+/** The stage and next step of every quote, or of one, by id (72_quotes_board.sql). */
+export async function getBoard(quoteId?: string): Promise<Record<string, NextStep>> {
+  const { data, error } = await quotes().rpc('board', quoteId ? { p_quote: quoteId } : {})
+  if (error) throw new Error(error.message)
+  return Object.fromEntries((data as NextStep[]).map((n) => [n.id, n]))
+}
+
+/** The quote's private link while it is on, for a holder of quotes.manage; null for anyone else. */
+export async function getOpenToken(quoteId: string): Promise<string | null> {
+  const { data, error } = await quotes().from('share_links').select('token').eq('quote_id', quoteId).eq('enabled', true).maybeSingle()
+  if (error) throw new Error(error.message)
+  return (data as Pick<ShareLinkRow, 'token'> | null)?.token ?? null
 }
 
 export async function getQuote(id: string): Promise<QuoteRow> {

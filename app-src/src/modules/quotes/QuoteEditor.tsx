@@ -7,30 +7,37 @@
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
 // notes; a change to its lines or prices is a new quote (ADR 0095).
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
-import { getContractByQuote, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
-import { FACT_COL, openBody, readDefaults, statusesFor, totalsOf } from './content'
+import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
+import { stageOfStatus, type Place } from './board'
+import { FACT_COL, hasLines, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
+import ChecklistModal from './ChecklistModal'
 import EditTab, { TextBlock } from './EditTab'
 import FlatSheet from './FlatSheet'
-import { formatDate } from './format'
+import { formatDate, ILS } from './format'
+import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import MoneyTab from './MoneyTab'
+import NextCard, { Track } from './NextCard'
 import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
+import { StagePill, TurnPill } from './StagePills'
 import ShareTab from './ShareTab'
 import { useMoney } from './useMoney'
 import { threadsOf, waitingCount } from './talk'
 import TalkTab from './TalkTab'
 import SaveLine from './SaveLine'
-import type { CatalogItem, ContractRow, LeadSource, QuoteRow, QuoteStatus } from './types'
+import type { CatalogItem, ContractRow, LeadSource, NextStep, QuoteRow, QuoteStatus } from './types'
 import './quotes.css'
 import './quote-doc.css' // the page rules of a printed document, the old sheet's and the new one's
 import './quote-editor.css'
+import { useIsraelToday } from './useToday'
+import { useWhenBack } from './useWhenBack'
 import { usePaperPage } from './usePaperPage'
 import { useSaveQueue } from './useSaveQueue'
 
@@ -57,6 +64,7 @@ export default function QuoteEditor() {
 function Editor({ id }: { id: string }) {
   const qt = useQT()
   const canManage = useCan(PERM.quotesManage)
+  const canContracts = useCan(PERM.quotesContracts)
   const canSeeMoney = useCan(PERM.financeView)
   const canWriteMoney = useCan(PERM.financeManage) && canManage && canSeeMoney
   const [row, setRow] = useState<QuoteRow | null>(null)
@@ -122,9 +130,44 @@ function Editor({ id }: { id: string }) {
     setRow,
   )
 
+  // The next step, read again after whatever may have moved it: the quote once it is stored, its
+  // contract, the conversation, the payments, the day. A failed read shows no step rather than an old one.
+  const [next, setNext] = useState<NextStep | null>(null)
+  const [token, setToken] = useState<string | null>(null)
+  const [prep, setPrep] = useState(false)
+  const [asks, setAsks] = useState({ n: 0, failed: false })
+  useWhenBack(
+    asks.failed,
+    useCallback(() => setAsks((a) => ({ n: a.n + 1, failed: false })), []),
+  )
+  const today = useIsraelToday()
+  const settled = row !== null && loaded !== null && !saving.pending
+  const contract = loaded?.contract
+  const canRemind = canManage && loaded?.sharingOn === true
+  useEffect(() => {
+    if (!settled) return
+    let alive = true
+    // one action often answers in several parts (the quote, then its contract): one read for them all
+    const wait = setTimeout(async () => {
+      let failed = false
+      const next = await getBoard(id).then((b) => b[id] ?? null, () => ((failed = true), null))
+      if (!alive) return
+      if (failed) setAsks((a) => ({ ...a, failed }))
+      setNext(next)
+      const token = canRemind && next?.who === 'customer' && next.version !== null ? await getOpenToken(id).catch(() => null) : null
+      if (alive) setToken(token)
+    }, 60)
+    return () => {
+      alive = false
+      clearTimeout(wait)
+    }
+  }, [id, settled, canRemind, row, contract, talk, books.money, today, asks.n])
+  const tabsRef = useRef<HTMLDivElement>(null)
+
   const stored = row?.content
+  const status = row?.status
   const defaults = loaded?.defaults
-  const body = useMemo(() => (defaults ? openBody(stored, defaults) : null), [stored, defaults])
+  const body = useMemo(() => (defaults ? openBody(stored, defaults, status) : null), [stored, defaults, status])
   const totals = useMemo(() => (body?.kind === 'vertical' ? totalsOf(body.content) : null), [body])
 
   const { save } = saving
@@ -143,8 +186,17 @@ function Editor({ id }: { id: string }) {
       <TextBlock label={qt.notesTitle} text={row.notes} empty={qt.notesEmpty} max={NOTES_MAX} canEdit={canManage} onSave={(notes) => save({ notes })} />
     </section>
   )
-  const statuses = statusesFor(row)
+  const statuses = statusesFor(row, { signed: loaded.contract?.status === 'signed', published: next !== null && next.version !== null })
+  const stage = next?.stage ?? stageOfStatus(row.status)
   const tabs: Tab[] = ['edit', 'talk', ...(canManage ? (['share'] as const) : []), 'doc', ...(canSeeMoney ? (['money'] as const) : [])]
+  const vertical = body.kind === 'vertical'
+  const can = (place: Place) =>
+    place === 'contract' ? canContracts : vertical && (place === 'pay' ? canManage && canSeeMoney : tabs.includes(place))
+  const go = (place: Exclude<Place, 'contract'>) => {
+    setFocus(null)
+    setTab(place === 'pay' ? 'share' : place)
+    tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
   const paper = (sheet: ReactNode) => (
     <>
       <div className="qe-row">
@@ -158,28 +210,27 @@ function Editor({ id }: { id: string }) {
 
   return (
     <div className="qe">
-      <SaveLine to="/quotes" back={qt.listsBack} state={saving} notSaved={qt.edNotSaved} saveFailed={qt.edSaveFailed} />
+      <SaveLine to={`/quotes${homePlace.search}`} back={qt.listsBack} state={saving} notSaved={qt.edNotSaved} saveFailed={qt.edSaveFailed} />
       <div className="qe-head">
         <h1>{row.customer_name}</h1>
         {canManage ? (
           <label className="qe-status">
-            <span className="q-pill" data-s={row.status}>
-              {qt.status[row.status]}
+            <span className="q-pill" data-s={stage}>
+              {qt.stage[stage]}
               {statuses.length > 1 && <ChevIcon />}
             </span>
             <select value={row.status} disabled={statuses.length === 1} aria-label={qt.docStatus} onChange={(e) => save({ status: e.target.value as QuoteStatus })}>
               {statuses.map((s) => (
                 <option key={s} value={s}>
-                  {qt.status[s]}
+                  {qt.stage[stageOfStatus(s)]}
                 </option>
               ))}
             </select>
           </label>
         ) : (
-          <span className="q-pill" data-s={row.status}>
-            {qt.status[row.status]}
-          </span>
+          <StagePill stage={stage} />
         )}
+        {next && <TurnPill next={next} />}
       </div>
       <div className="qe-meta">
         <Num>{row.quote_number}</Num>
@@ -192,9 +243,33 @@ function Editor({ id }: { id: string }) {
         )}
       </div>
 
+      {next && <NextCard row={row} next={next} can={can} onGo={go} token={token} />}
+      {next && totals && <Track next={next} hasDeposit={totals.deposit > 0} />}
+      {next?.on && (
+        <div className="qe-row">
+          <button type="button" className="btn-ghost qe-sm" onClick={() => setPrep(true)}>
+            {qt.prepBtn}
+            {row.prep_checklist.length > 0 && (
+              <>
+                {' '}
+                <Num>{`${row.prep_checklist.filter((i) => i.done).length}/${row.prep_checklist.length}`}</Num>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+      {prep && (
+        <ChecklistModal
+          quote={row}
+          readOnly={!canManage}
+          onClose={() => setPrep(false)}
+          onChanged={(prep_checklist) => setRow((r) => r && { ...r, prep_checklist })}
+        />
+      )}
+
       {body.kind === 'vertical' && totals ? (
         <>
-          <div className="qe-tabs" role="tablist">
+          <div className="qe-tabs" role="tablist" ref={tabsRef}>
             {tabs.map((k) => (
               <button
                 key={k}
@@ -294,8 +369,10 @@ function Editor({ id }: { id: string }) {
         </>
       ) : (
         <>
-          <div className="qe-note">{body.kind === 'flat' ? qt.edOldQuote : qt.edUnreadable}</div>
-          {body.kind === 'flat' && paper(<FlatSheet row={row} />)}
+          <div className="qe-note">
+            {body.kind === 'unreadable' ? qt.edUnreadable : hasLines(row.content) ? qt.edOldQuote : qt.edOldTotals(ILS(row.final_price ?? 0))}
+          </div>
+          {body.kind === 'flat' && hasLines(row.content) && paper(<FlatSheet row={row} />)}
           {notes}
         </>
       )}

@@ -30,7 +30,7 @@ import { whyIn } from './link/store'
 import { ChevIcon, IMG, PenIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
 import SaveLine from './SaveLine'
-import type { ContractRow, ContractStatus, SettableStatus, SignatureRow } from './types'
+import type { ContractRow, ContractStatus, SettableStatus, Stage, SignatureRow } from './types'
 import { usePaperPage } from './usePaperPage'
 import { useSaveQueue } from './useSaveQueue'
 import './quotes.css'
@@ -40,8 +40,8 @@ import './contract-doc.css'
 
 // what the select sets: signing is the customer's, or Lev Yam's record of a paper one (ContractSigning)
 const STATUSES: readonly SettableStatus[] = ['draft', 'sent']
-/** the status pill's colour, in the quote statuses' palette (quotes.css): signed reads as agreed */
-const PILL: Record<ContractStatus, string> = { draft: 'draft', sent: 'sent', signed: 'approved' }
+/** the status pill's colour, in the quotes' palette (quotes.css) */
+const PILL: Record<ContractStatus, Stage> = { draft: 'draft', sent: 'sent', signed: 'signed' }
 
 /** One screen per contract: a jump to another quote's contract starts afresh (QuoteEditor's rule). */
 export default function ContractPage() {

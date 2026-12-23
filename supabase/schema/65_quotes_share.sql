@@ -395,7 +395,8 @@ $$;
 
 -- The lazy sweep (30_quotes.sql), now aware of validity: a published quote
 -- expires the day after its valid-until date; a quote never published keeps
--- the old rule (seven days after it was sent). Re-running 30_quotes.sql alone
+-- the old rule (seven days after it was sent). A signed quote never runs out,
+-- even an old one still marked 'sent'. Re-running 30_quotes.sql alone
 -- brings the old rule back; run this file after it, as the file order does.
 create or replace function quotes.auto_expire()
 returns integer language plpgsql security definer
@@ -410,6 +411,7 @@ begin
   update quotes.quotes q
   set status = 'expired'
   where q.status = 'sent'
+    and not exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed')
     and case when q.valid_until is not null then q.valid_until < quotes.local_today()
              else coalesce(q.sent_date, q.issue_date) <= current_date - 7 end;
   get diagnostics expired_count = row_count;

@@ -7386,6 +7386,195 @@ set quote_defaults = jsonb_build_object(
 where id;
 
 -- =====================================================================
+-- schema/63_quotes_spine.sql
+-- =====================================================================
+-- =====================================================================
+--  63_quotes_spine.sql — an agreed quote holds its date in the events spine
+--  (stage 8 of docs/plans/quotes-shared-document.md).
+--
+--  Redefines quotes.project_quote and quotes.project_event of 40 (which stays
+--  as it is: re-applying 40 brings back its forms, so 63 follows it again).
+--  Re-runnable. It calls helpers of 71 when a quote changes, so on a tier it is
+--  applied after 71.
+--
+--    * WHAT CHANGED. 40 confirmed an event only by quotes.event_confirmed, which
+--      signing in the app sets. A quote both sides agreed to, or one approved
+--      outside the app, lost its date: approving it cancelled the tentative
+--      event. Now 'approved' and 'paid' confirm, and 'declined' and 'expired'
+--      let the date go whatever flag was left on (the rule the old screen
+--      followed since 2026-07-13).
+--    * A quote declined after signing and then approved again gets back the
+--      planned rows that declining cancelled, as they were
+--      (finance.expected.let_go). What finance cancelled or corrected stays.
+--    * A signed quote is agreed, paid or declined and nothing else, and a published
+--      one is no draft again: every step after such a change would lead nowhere.
+--    * An event made late (the quote had no date) takes the money already
+--      written for the quote.
+--
+--  Quotes already stored follow at their next change, or all at once with
+--  `select quotes.backfill_events()` (40), from here on for the database's own
+--  administrator only: no screen calls it. Before running that on a tier, count
+--  what it would change:
+--    select q.status, e.status as event_now, count(*)
+--    from quotes.quotes q
+--    left join events.events e on e.source_module = 'quotes' and e.source_id = q.id
+--    group by 1, 2 order by 1, 2;
+--  and the signed quotes it would let go of (the old sweep could expire one):
+--    select count(*) from quotes.quotes q join quotes.contracts c on c.quote_id = q.id
+--    where c.status = 'signed' and q.status = 'expired';
+--  The backfill moves events only: money still expected of a quote declined long
+--  ago stays open in the books, for finance to cancel.
+-- =====================================================================
+
+-- A planned row cancelled because its quote let go of its date: the one kind that comes back by
+-- itself. Written here alone, from the flag project_event (and lay_out_plan, 71) holds up while it
+-- cancels; any other write
+-- of the row's status clears it, so a decision of finance's stands.
+alter table finance.expected add column if not exists let_go boolean not null default false;
+
+create or replace function quotes.expected_let_go()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  new.let_go := new.status = 'cancelled' and coalesce(current_setting('levyam.quote_lets_go', true), '') = 'on';
+  return new;
+end
+$$;
+drop trigger if exists finance_expected_let_go on finance.expected;
+create trigger finance_expected_let_go
+  before update of status on finance.expected
+  for each row execute function quotes.expected_let_go();
+
+-- The event is on: agreed or approved outside the app, or confirmed by a signature; a quote
+-- declined or expired lets go of its date whatever was left on it.
+create or replace function quotes.holds_date(q quotes.quotes)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select q.status in ('approved', 'paid') or (q.event_confirmed and q.status not in ('declined', 'expired'))
+$$;
+
+create or replace function quotes.project_quote(q quotes.quotes)
+returns void language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  v_status text;
+  v_starts time;
+  v_ends   time;
+  v_event  uuid;
+  v_new    boolean;
+begin
+  if auth.uid() is not null and not core.has_permission('quotes.view') then
+    raise exception 'permission denied';
+  end if;
+
+  if quotes.holds_date(q) then
+    v_status := 'confirmed';               -- archiving history never cancels a confirmed event
+    update finance.expected set status = 'open'
+    where source_module = 'quotes'
+      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance')
+      and status = 'cancelled' and let_go;
+  elsif q.status = 'sent' and not q.archived then
+    v_status := 'tentative';               -- decision 2026-07-09: pipeline visible, internal
+  end if;
+
+  -- No date, or nothing calendar-worthy: cancel the projection. A finished event stays as it is.
+  if q.event_date is null or v_status is null then
+    update events.events set status = 'cancelled'
+    where source_module = 'quotes' and source_id = q.id and status not in ('cancelled', 'done', 'settled');
+    return;
+  end if;
+
+  v_starts := quotes.try_time(substring(q.hours from '^\s*(\d{1,2}[:.]\d{2})'));
+  v_ends   := quotes.try_time(substring(q.hours from '(\d{1,2}[:.]\d{2})\s*$'));
+  if v_ends is not distinct from v_starts then v_ends := null; end if;
+
+  insert into events.events as ev
+    (title, event_date, starts_at, ends_at, status, visibility, event_type,
+     source_module, source_id, owner_id)
+  values
+    (trim(q.customer_name ||
+       case when q.event_type <> '' then ' — ' || q.event_type else '' end),
+     q.event_date, v_starts, v_ends, v_status, 'internal',
+     coalesce(nullif(q.event_type, ''), 'אירוע'), 'quotes', q.id, q.created_by)
+  on conflict (source_module, source_id) where source_module is not null
+  do update set
+    title      = excluded.title,
+    event_date = excluded.event_date,
+    starts_at  = excluded.starts_at,
+    ends_at    = excluded.ends_at,
+    event_type = excluded.event_type,
+    -- never resurrect past manual lifecycle moves (done/settled), and never
+    -- touch visibility/notes/owner — those belong to the calendar side
+    status = case when ev.status in ('done','settled') then ev.status
+                  else excluded.status end
+  returning ev.id, ev.xmax = 0 into v_event, v_new;
+
+  if v_new then
+    perform quotes.take_money(q.id, v_event);
+  end if;
+end; $$;
+
+create or replace function quotes.project_event()
+returns trigger language plpgsql security definer
+set search_path = quotes, events, finance, public
+as $$
+begin
+  if tg_op = 'DELETE' then
+    -- an unsigned quote can be deleted; its projection goes with it entirely
+    delete from events.events where source_module = 'quotes' and source_id = old.id;
+    update finance.expected set status = 'cancelled'
+    where source_module = 'quotes'
+      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance')
+      and status = 'open';
+    return old;
+  end if;
+  perform quotes.project_quote(new);
+  -- only at the moment it lets go of its date: a row finance opens again after that is finance's
+  if tg_op = 'UPDATE' and quotes.holds_date(old) and not quotes.holds_date(new) then
+    perform set_config('levyam.quote_lets_go', 'on', true);
+    update finance.expected set status = 'cancelled'
+    where source_module = 'quotes'
+      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance')
+      and status = 'open';
+    perform set_config('levyam.quote_lets_go', '', true);
+  end if;
+  return new;
+end; $$;
+
+-- A status set by hand that the quote's own history rules out.
+create or replace function quotes.status_fits()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if new.status is not distinct from old.status then
+    return new;
+  end if;
+  if new.status in ('draft', 'sent', 'expired') and quotes.is_signed(new.id) then
+    raise exception 'ההסכם של ההצעה נחתם — אפשר לסמן אותה כסוכמה או כנדחתה / وُقّعت اتفاقية العرض — يمكن تعليمه كمتفق عليه أو كمرفوض';
+  end if;
+  if new.status = 'draft' and quotes.latest_version(new.id) is not null then
+    raise exception 'ההצעה כבר פורסמה ללקוח ולא חוזרת לטיוטה — אפשר לסמן אותה כנשלחה / نُشر العرض للزبون ولا يعود مسودة — يمكن تعليمه كمُرسَل';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_quotes_status_fits on quotes.quotes;
+create trigger quotes_quotes_status_fits
+  before update of status on quotes.quotes
+  for each row execute function quotes.status_fits();
+
+revoke all on function quotes.status_fits() from public, anon, authenticated;
+revoke all on function quotes.expected_let_go() from public, anon, authenticated;
+revoke all on function quotes.backfill_events() from public, anon, authenticated;
+revoke all on function quotes.holds_date(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.project_quote(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.project_event() from public, anon, authenticated;
+
+-- =====================================================================
 -- schema/64_quotes_contract_template.sql
 -- =====================================================================
 -- =====================================================================
@@ -8261,7 +8450,8 @@ $$;
 
 -- The lazy sweep (30_quotes.sql), now aware of validity: a published quote
 -- expires the day after its valid-until date; a quote never published keeps
--- the old rule (seven days after it was sent). Re-running 30_quotes.sql alone
+-- the old rule (seven days after it was sent). A signed quote never runs out,
+-- even an old one still marked 'sent'. Re-running 30_quotes.sql alone
 -- brings the old rule back; run this file after it, as the file order does.
 create or replace function quotes.auto_expire()
 returns integer language plpgsql security definer
@@ -8276,6 +8466,7 @@ begin
   update quotes.quotes q
   set status = 'expired'
   where q.status = 'sent'
+    and not exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed')
     and case when q.valid_until is not null then q.valid_until < quotes.local_today()
              else coalesce(q.sent_date, q.issue_date) <= current_date - 7 end;
   get diagnostics expired_count = row_count;
@@ -10205,6 +10396,47 @@ as $$
   select e.id from events.events e where e.source_module = 'quotes' and e.source_id = p_quote
 $$;
 
+-- The day the deposit is due, as signing planned it.
+create or replace function quotes.deposit_due(p_quote uuid)
+returns date language sql stable
+set search_path = pg_catalog, finance
+as $$
+  select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = p_quote || ':deposit'
+$$;
+
+-- A quote's event was made after money was written for the quote (it had no date): the event takes
+-- the plan, what was posted for it, and the expenses attached from finance — those are let go of
+-- again when they are taken back (void_expense).
+create or replace function quotes.take_money(p_quote uuid, p_event uuid)
+returns void language plpgsql
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  flag text := coalesce(current_setting('levyam.finance_posting', true), '');
+  plan uuid[] := array(select x.id from finance.expected x
+                       where x.source_module = 'quotes' and x.source_ref in (p_quote || ':deposit', p_quote || ':balance'));
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  -- a balance is due on the event's day, which the plan of a quote with no date could not say
+  update finance.expected x
+  set event_id = p_event,
+      due_date = coalesce(x.due_date, case when x.source_ref = p_quote || ':balance' then (select e.event_date from events.events e where e.id = p_event) end)
+  where x.id = any (plan) and x.event_id is null;
+  update finance.entries n set event_id = p_event
+  where n.source_module = 'quotes' and n.event_id is null
+    and (n.source_ref like p_quote || ':expense:%'
+         or exists (select 1 from unnest(plan) e where n.source_ref like 'expected:' || e || '%'));
+  with held as (
+    update finance.entries n set event_id = p_event
+    from quotes.expenses x
+    where x.quote_id = p_quote and x.what is null and x.voided_at is null and n.id = x.entry_id and n.event_id is null
+    returning n.id)
+  update quotes.expenses x set gave_event = true
+  from held where x.entry_id = held.id and x.voided_at is null;
+  perform set_config('levyam.finance_posting', flag, true);
+end
+$$;
+
 -- The deposit as signing plans it (40, plan_money_for_quote).
 create or replace function quotes.planned_deposit(q quotes.quotes)
 returns numeric language sql stable
@@ -10273,9 +10505,13 @@ declare
   dep   quotes.payments;
   bal   quotes.payments;
   due   numeric;
+  -- a payment taken back on a quote that was declined: nothing more is expected of it, unless it is
+  -- approved again (63)
+  held  boolean;
   r     record;
 begin
   select * into q from quotes.quotes where id = p_quote;
+  held := quotes.holds_date(q);
   select * into dep from quotes.payments where quote_id = q.id and kind = 'deposit' and voided_at is null;
   select * into bal from quotes.payments where quote_id = q.id and kind = 'balance' and voided_at is null;
   due := coalesce(dep.amount, quotes.planned_deposit(q));
@@ -10288,16 +10524,20 @@ begin
                  ('balance', q.final_price - due, q.event_date, bal.amount, bal.entry_id)) as k(kind, amount, day, paid, entry)
   loop
     if r.amount > 0 then
-      insert into finance.expected
+      perform set_config('levyam.quote_lets_go', case when held then '' else 'on' end, true);
+      insert into finance.expected as x
         (direction, category, amount, paid_amount, status, fulfilled_by, due_date, reason, event_id, source_module, source_ref)
-      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is null then 'open' else 'fulfilled' end, r.entry,
+      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is not null then 'fulfilled' when held then 'open' else 'cancelled' end, r.entry,
               r.day, r.kind, quotes.event_of(q.id), 'quotes', q.id || ':' || r.kind)
       on conflict (source_module, source_ref) where source_module is not null do update
-      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by;
+      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by
+      -- of a declined quote, a row finance cancelled itself stays its own
+      where held or x.status <> 'cancelled' or x.let_go;
+      perform set_config('levyam.quote_lets_go', '', true);
     else
-      -- nothing left to expect: the deposit took it all
+      -- nothing left to expect: the deposit took it all. A row let go of is settled too, or it would come back
       update finance.expected set status = 'cancelled'
-      where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and status = 'open';
+      where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and (status = 'open' or let_go);
     end if;
   end loop;
 end
@@ -10494,7 +10734,7 @@ begin
   perform quotes.require_money(true);
   select * into q from quotes.quotes where id = p_quote for update;
   if not found or not quotes.is_vertical(q.content) or q.status not in ('approved', 'paid') or not quotes.is_signed(q.id) then
-    raise exception 'תשלום נרשם להצעה שמסומנת ״אושרה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «موافَق عليه» ووُقّعت اتفاقيته';
+    raise exception 'תשלום נרשם להצעה שמסומנת ״סוכמה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «متفق عليه» ووُقّعت اتفاقيته';
   end if;
   perform quotes.check_money(p_amount, p_day, p_method);
   if ref <> '' and quotes.talk_text_problem(ref, 40, true) is not null then
@@ -10788,7 +11028,7 @@ as $$
     'got',     quotes.received(q.id),
     'left',    coalesce(q.final_price, 0) - quotes.received(q.id),
     'deposit', quotes.planned_deposit(q),
-    'depositDue', (select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':deposit'),
+    'depositDue', quotes.deposit_due(q.id),
     'payments', coalesce((
       select jsonb_agg(jsonb_build_object('id', p.id, 'kind', p.kind, 'amount', p.amount, 'date', p.received_on,
                                           'method', p.method, 'reference', p.reference) order by p.kind desc)
@@ -10826,7 +11066,7 @@ set search_path = pg_catalog, quotes, finance
 as $$
   select jsonb_build_object(
     'deposit',    coalesce(p.deposit, quotes.planned_deposit(q)),
-    'depositDue', (select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':deposit'),
+    'depositDue', quotes.deposit_due(q.id),
     'got',        p.got,
     'left',       coalesce(q.final_price, 0) - p.got)
   from quotes.quotes q, lateral (
@@ -10856,6 +11096,8 @@ revoke all on function quotes.is_signed(uuid) from public, anon, authenticated;
 revoke all on function quotes.received(uuid, text) from public, anon, authenticated;
 revoke all on function quotes.event_of(uuid) from public, anon, authenticated;
 revoke all on function quotes.planned_deposit(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.deposit_due(uuid) from public, anon, authenticated;
+revoke all on function quotes.take_money(uuid, uuid) from public, anon, authenticated;
 revoke all on function quotes.book_amount(uuid) from public, anon, authenticated;
 revoke all on function quotes.require_money(boolean) from public, anon, authenticated;
 revoke all on function quotes.check_money(numeric, date, text) from public, anon, authenticated;
@@ -10889,6 +11131,206 @@ grant execute on function quotes.add_expense(uuid, uuid, text, text, numeric, da
 grant execute on function quotes.attachable_expenses(uuid) to authenticated;
 grant execute on function quotes.attach_expense(uuid, text, uuid) to authenticated;
 grant execute on function quotes.void_expense(uuid) to authenticated;
+
+-- =====================================================================
+-- schema/72_quotes_board.sql
+-- =====================================================================
+-- =====================================================================
+--  72_quotes_board.sql — the stage of every quote, its next step and whose turn
+--  it is (stage 8 of docs/plans/quotes-shared-document.md; ADR 0091).
+--
+--  Run AFTER 63 and 71. Re-runnable; nothing is stored.
+--
+--  quotes.next_step is the ONE place that rule lives. The home list, the
+--  calendar, the table and the quote screen show its answer; no screen works it
+--  out for itself. The words are the screen's (i18n.ts), by the step's name.
+--
+--    stage  draft · sent · agreed · signed · deposit · paid · declined · expired
+--           ('signed' and 'deposit' are read from the contract and the payments;
+--           the six stored status values stay)
+--    who    us        Lev Yam's turn: the quote is on the to-do list
+--           customer  the customer's
+--           later     nobody's now; it comes back by itself on a day
+--           done      nothing is left
+--           none      not active
+--    on     the event is on (63, holds_date): its preparations list is open
+-- =====================================================================
+
+-- What the customer wrote that Lev Yam has not answered or marked handled, and
+-- the requests not decided (talk.ts, waitingCount, counts the same).
+create or replace function quotes.unseen(p_quote uuid)
+returns integer language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select ((select count(*) from quotes.comments c
+           left join quotes.comment_threads t on t.quote_id = c.quote_id and t.anchor = c.anchor
+           where c.quote_id = p_quote and c.side = 'customer'
+             and (t.handled_at is null or c.created_at >= t.handled_at))
+        + (select count(*) from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'))::integer
+$$;
+
+-- p_money: the caller may see amounts received (finance.view).
+create or replace function quotes.next_step(q quotes.quotes, p_money boolean)
+returns jsonb language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  today    date := quotes.local_today();
+  lines    boolean := coalesce(jsonb_typeof(q.content -> 'items') = 'array' and jsonb_array_length(q.content -> 'items') > 0, false);
+  -- built before the vertical editor: it is never shared or published. Some old quotes carry only
+  -- their totals, with no lines; an empty draft is a new quote.
+  old_form boolean := not quotes.is_vertical(q.content) and (lines or q.status <> 'draft');
+  c        quotes.contracts;
+  signed   boolean;
+  sharing  boolean := (select s.sharing_enabled from quotes.settings s where s.id);
+  ver      integer := quotes.latest_version(q.id);
+  link     quotes.share_links;
+  no_link  boolean;
+  us       boolean;
+  them     boolean;
+  got      numeric;
+  dep      numeric;
+  n        integer := quotes.unseen(q.id);
+  stage    text;
+  who      text := 'us';
+  step     text;
+  late     boolean := false;
+  amount   numeric;
+  day      date;
+begin
+  select * into c from quotes.contracts k where k.quote_id = q.id;
+  select * into link from quotes.share_links l where l.quote_id = q.id;
+  -- with sharing off for everyone the link is no step: the customer answers by phone (65)
+  no_link := sharing and not coalesce(link.enabled, false);
+  signed := coalesce(c.status = 'signed', false);
+  got := quotes.received(q.id);
+  stage := case
+    when q.status in ('declined', 'expired', 'paid') then q.status
+    -- an old contract could be signed while its quote still said 'sent'
+    when signed then case when got > 0 then 'deposit' else 'signed' end
+    when q.status = 'approved' then 'agreed'
+    -- the sweep (65, auto_expire) runs when the home opens; a link can be read before it
+    when q.status = 'sent' and q.valid_until < today then 'expired'
+    else q.status end;
+
+  if q.archived then
+    who := 'none'; step := 'archived';
+  elsif stage = 'declined' then
+    who := 'none'; step := 'declined';
+  elsif stage = 'paid' then
+    if old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null) then
+      who := 'done'; step := 'done';
+    elsif q.event_date > today then
+      who := 'later'; step := 'expenses_later'; day := q.event_date;
+    else
+      step := 'expenses';
+    end if;
+
+  elsif old_form then
+    -- no payments are recorded on it: it is marked paid by hand after the event
+    if stage = 'expired' then
+      who := 'none'; step := 'expired_old';
+    elsif stage = 'draft' then
+      if q.event_date < today then who := 'none'; step := 'date_passed'; else step := 'old_draft'; end if;
+    elsif stage = 'sent' then
+      who := 'customer'; step := 'old_sent';
+    elsif q.event_date > today then
+      who := 'later'; step := 'collect_later'; day := q.event_date; amount := q.final_price;
+    else
+      step := 'collect_old'; amount := q.final_price; day := q.event_date; late := q.event_date < today;
+    end if;
+
+  elsif stage in ('signed', 'deposit') then
+    dep := quotes.planned_deposit(q);
+    if dep > 0 and got = 0 then
+      step := 'deposit'; amount := dep;
+      day := quotes.deposit_due(q.id);
+      late := day < today;
+    else
+      -- the balance is Lev Yam's from the event day, and late from the day after
+      amount := q.final_price - got; day := q.event_date;
+      if q.event_date > today then
+        who := 'later'; step := 'collect_later';
+      else
+        step := 'balance'; late := q.event_date < today;
+      end if;
+    end if;
+
+  elsif stage = 'expired' then
+    day := q.valid_until;
+    -- nothing to extend once the event's own day is gone
+    if q.event_date < today then who := 'none'; step := 'date_passed'; else step := 'extend'; end if;
+  elsif n > 0 then
+    step := 'answer';
+
+  elsif stage = 'agreed' then
+    if c.id is null then
+      step := 'contract';
+    elsif ver is not null and not quotes.is_agreed(q.id) then
+      -- no door leads here (67); sign_blocker would raise, and take every other quote's answer with it
+      step := 'approve';
+    elsif ver is not null and (not lines or quotes.unpublished_changes(q.id)) then
+      -- publishing asks for a validity that has not passed
+      if q.valid_until < today then step := 'extend'; day := q.valid_until; else step := 'publish_update'; end if;
+    elsif ver is not null and quotes.sign_blocker(c) is not null then
+      step := 'contract_fix';
+    elsif q.event_date <= today then
+      -- it took place, or does today, unsigned: no payment can be recorded until it is signed
+      step := 'sign_now'; day := q.event_date; late := q.event_date < today;
+    elsif ver is not null and no_link then
+      step := 'link';
+    else
+      who := 'customer'; step := 'sign';
+    end if;
+
+  -- a draft, or sent and waiting
+  elsif q.event_date < today then
+    step := 'date_change'; day := q.event_date;
+  elsif not lines then
+    step := 'build';
+  elsif q.valid_until < today then
+    step := 'extend'; day := q.valid_until;
+  elsif ver is null then
+    step := 'publish';
+  elsif quotes.unpublished_changes(q.id) then
+    step := 'publish_update';
+  else
+    select coalesce(bool_or(a.side = 'owner'), false), coalesce(bool_or(a.side = 'customer'), false) into us, them
+    from quotes.approvals a where a.quote_id = q.id and a.version = ver;
+    if not them and no_link then
+      step := 'link';
+    elsif sharing and not them and coalesce(link.seen_version, 0) < ver then
+      step := 'send';
+    elsif not us then
+      step := case when them then 'approve_last' else 'approve' end;
+    else
+      who := 'customer'; step := 'approve_customer'; day := q.valid_until;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
+                            'day', day, 'amount', case when p_money then amount end, 'version', ver);
+end
+$$;
+
+-- Every quote, or one. Needs quotes.view.
+create or replace function quotes.board(p_quote uuid default null)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes, core
+as $$
+declare
+  money boolean;
+begin
+  perform core.require('quotes.view');
+  money := core.has_permission('finance.view');
+  return coalesce((select jsonb_agg(quotes.next_step(q, money)) from quotes.quotes q where p_quote is null or q.id = p_quote), '[]');
+end
+$$;
+
+revoke all on function quotes.unseen(uuid) from public, anon, authenticated;
+revoke all on function quotes.next_step(quotes.quotes, boolean) from public, anon, authenticated;
+revoke all on function quotes.board(uuid) from public, anon, authenticated;
+grant execute on function quotes.board(uuid) to authenticated;
 
 -- End bootstrap window (added by build-baseline.mjs):
 reset levyam.bootstrap;
