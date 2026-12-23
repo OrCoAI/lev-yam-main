@@ -1977,7 +1977,7 @@ declare
                           'quotes.jstr(jsonb)', 'quotes.share_closed(quotes.quotes)', 'quotes.version_doc_problem(jsonb)',
                           'quotes.link_open(text,text,integer)'];
   doors   text[] := array['quotes.publish_version(uuid,integer,text)', 'quotes.set_share_link(uuid,text)',
-                          'quotes.extend_validity(uuid,date)'];
+                          'quotes.extend_validity(uuid,date)', 'quotes.version_changes(uuid)'];
   links   text[] := array['quotes.link_view(text,text)', 'quotes.link_seen(text,text,integer)'];
   bad     text;
 begin
@@ -1999,7 +1999,7 @@ begin
   select string_agg(p.oid::regprocedure::text, ', ') into bad
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
   where n.nspname = 'quotes'
-    and p.proname in ('publish_version', 'set_share_link', 'extend_validity', 'link_view', 'link_seen', 'link_open')
+    and p.proname in ('publish_version', 'set_share_link', 'extend_validity', 'version_changes', 'link_view', 'link_seen', 'link_open')
     and p.oid::regprocedure::text <> all (doors || links || array['quotes.link_open(text,text,integer)']);
   if bad is not null then
     raise exception 'FAIL: a sharing function has an overload the matrix does not check: %', bad;
@@ -2085,6 +2085,8 @@ select pg_temp.assert_denied('anon cannot publish',
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
 select pg_temp.assert_raises('staff: cannot publish (no quotes.manage)',
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot ask what a new version would change',
+  $q$ select quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') $q$, '(quotes.manage)');
 select pg_temp.assert_raises('staff: cannot make a link',
   $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.manage)');
 select pg_temp.assert_raises('staff: cannot extend a quote''s validity',
@@ -2117,6 +2119,8 @@ select pg_temp.assert_raises('publish: a note longer than 300 characters is refu
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, repeat('x', 301)) $q$, '300');
 select pg_temp.assert_raises('link: none before a version is published',
   $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, 'פרסמו גרסה');
+select pg_temp.assert_rows('changes: none before the first version',
+  $q$ select 1 where quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') is null $q$, 1);
 select pg_temp.assert_ok('manager: publishes the quote',
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, '  first  ') $q$);
 select pg_temp.assert_rows('publish: version 1, the note trimmed, the quote sent and valid for 14 days',
@@ -2131,6 +2135,8 @@ select pg_temp.assert_rows('publish: the version holds the details, the lines an
         and (v.doc #>> '{totals,total}')::numeric = q.final_price and q.final_price = 141.6
         and not v.doc ? 'phone' and not v.doc ? 'email' and not v.doc ? 'notes'
         and position('050-1111111' in v.doc::text) = 0 and position('rls@share.test' in v.doc::text) = 0 $q$, 1);
+select pg_temp.assert_rows('changes: none right after publishing',
+  $q$ select 1 where quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') is null $q$, 1);
 select pg_temp.assert_denied('manager: cannot change a published version',
   $q$ update quotes.quote_versions set doc = '{}' $q$);
 select pg_temp.assert_raises('link: an action the function does not know is refused',
@@ -2153,6 +2159,10 @@ select pg_temp.assert_rows('manager: reads the link (quotes.manage + quotes.view
 select pg_temp.assert_ok('manager: edits the quote after publishing',
   $q$ update quotes.quotes set customer_name = 'rls-test share renamed'
       where id = 'cccccccc-0000-0000-0000-0000000005a1' $q$);
+select pg_temp.assert_rows('changes: after an edit, version 1 against the quote now — never the phone or the e-mail',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share' and c #>> '{now,customer}' = 'rls-test share renamed'
+        and position('050-1111111' in c::text) = 0 and position('rls@share.test' in c::text) = 0 $q$, 1);
 select pg_temp.assert_raises('publish: a stale screen cannot publish over version 1',
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, 'גרסה חדשה יותר');
 
@@ -2227,6 +2237,23 @@ select pg_temp.assert_rows('link: the old address is dead, the new one opens ver
         and quotes.link_view((select token from rls_old_token), 'x8') = '{"error":"not_found"}'
         and pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @>
             '{"state":"open","version":2,"doc":{"customer":"rls-test share renamed"}}' $q$, 1);
+
+-- what changed is counted from the version the customer opened, not from one they skipped
+savepoint changes;
+update quotes.quotes set guests = '26' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+update quotes.share_links set seen_version = 1 where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('changes: version 2 not opened — counted from version 1, which was',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share' and c #>> '{now,guests}' = '26' $q$, 1);
+reset role;
+update quotes.share_links set seen_version = null where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('changes: nothing opened — counted from the latest',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share renamed' $q$, 1);
+reset role;
+rollback to savepoint changes;
 
 -- validity
 update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005a1';
@@ -3442,8 +3469,8 @@ declare
                           'quotes.unpublished_changes(uuid)', 'quotes.sign_blocker(quotes.contracts)',
                           'quotes.sig_strokes(jsonb)', 'quotes.owner_signature_ok(text)', 'quotes.money_rules()',
                           'quotes.sign_contract(quotes.contracts,text,text,integer,text,jsonb,text,inet,text,text,uuid)',
-                          'quotes.link_contract(uuid)'];
-  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.contract_sign_blocker(uuid)'];
+                          'quotes.link_contract(uuid)', 'quotes.contract_to_sign(uuid,timestamp with time zone)'];
+  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.sign_without_customer(uuid,timestamp with time zone)', 'quotes.contract_sign_blocker(uuid)'];
   links   text[] := array['quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'];
   bad     text;
 begin
@@ -3811,6 +3838,45 @@ select pg_temp.assert_raises('paper: a quote changed since it was agreed, not pu
       from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שינויים שלא פורסמו');
 reset role;
 update quotes.quotes q set content = w.content from paper_was w where q.id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- without the customer's signature: the owner alone, and never as if the customer had signed
+select pg_temp.assert_raises('no customer signature: a manager, with contracts and settings, may not',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, '(quotes.sign_alone)');
+reset role;
+savepoint alone;
+update quotes.owner_secrets set owner_signature = '' where id;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: refused while Lev Yam has none saved',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'אין חתימה שמורה');
+reset role;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,AAAA' where id;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: a contract changed since the screen read it is refused',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at - interval '1 second') from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'ההסכם השתנה');
+select pg_temp.assert_ok('no customer signature: the owner closes the contract',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_raises('no customer signature: a second time is refused',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'כבר נחתם');
+reset role;
+select pg_temp.assert_rows('no customer signature: the record is the owner''s, with Lev Yam''s signature, and its name says the customer did not sign',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and s.method = 'owner' and s.by_user = 'aaaaaaaa-0000-0000-0000-000000000001'
+        and s.owner_signature = 'data:image/png;base64,AAAA' and s.strokes is null and s.id_number is null and s.ip is null
+        and s.version = 1 and s.signer_name like '%ללא חתימת הלקוח%' and c.status = 'signed' and c.signed_name = s.signer_name and c.signed_method = 'owner'
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) $q$, 1);
+select pg_temp.assert_rows('no customer signature: the link says so, with Lev Yam''s signature and none of the customer''s',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c2') -> 'contract' -> 'signed'
+      @> '{"method":"owner","strokes":null,"us":"data:image/png;base64,AAAA"}' $q$, 1);
+rollback to savepoint alone;
+savepoint alone;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,AAAA' where id;
+alter table quotes.approvals disable trigger user;
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and side = 'customer';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: refused when the customer never approved',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שני הצדדים אישרו');
+reset role;
+rollback to savepoint alone;
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_ok('paper: Lev Yam records the paper signature',
   $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', ' רון כהן ')
@@ -4206,7 +4272,7 @@ declare bad text;
 begin
   select string_agg(r || ':' || f, ', ') into bad
   from unnest(array['anon', 'authenticated', 'service_role']) r,
-       unnest(array['quotes.unseen(uuid)', 'quotes.next_step(quotes.quotes,boolean)', 'quotes.board(uuid)',
+       unnest(array['quotes.unseen(uuid)', 'quotes.rev(quotes.quotes)', 'quotes.next_step(quotes.quotes,boolean)', 'quotes.board(uuid)',
                     'quotes.holds_date(quotes.quotes)', 'quotes.project_quote(quotes.quotes)', 'quotes.project_event()',
                     'quotes.expected_let_go()', 'quotes.status_fits()', 'quotes.backfill_events()']) f
   where has_function_privilege(r, f, 'execute') and not (r = 'authenticated' and f = 'quotes.board(uuid)');
@@ -4229,6 +4295,16 @@ begin
     raise exception 'FAIL: next step, %: expected [%], got [%]', label, expected, pg_temp.nx(qid);
   end if;
   raise notice 'ok: next step, %: %', label, expected;
+end $$;
+-- what the screens say: whether the customer has another version, and the one they opened
+create function pg_temp.is_seen(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+declare
+  got text := (select concat_ws(' ', coalesce(s ->> 'gap', 'same'), coalesce(s ->> 'seen', 'never'))
+               from quotes.quotes q, quotes.next_step(q, true) s where q.id = qid);
+begin
+  if got is distinct from expected then raise exception 'FAIL: what the customer sees, %: expected [%], got [%]', label, expected, got; end if;
+  raise notice 'ok: what the customer sees, %: %', label, expected;
 end $$;
 create function pg_temp.ev(qid uuid) returns text language sql as $$
   select coalesce((select status || ' ' || (event_date - pg_temp.tdy()) from events.events where source_module = 'quotes' and source_id = qid), 'none')
@@ -4259,6 +4335,7 @@ select pg_temp.is_next('a new quote', 'draft us build');
 select pg_temp.is_ev('a draft holds none', 'none');
 update quotes.quotes set content = pg_temp.lines() where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('with lines', 'draft us publish');
+select pg_temp.is_seen('a draft: there is nothing to differ from', 'same never');
 savepoint nx;
 update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('a draft past its validity', 'draft us extend');
@@ -4272,11 +4349,14 @@ select pg_temp.owner();
 select quotes.set_share_link('cccccccc-0000-0000-0000-0000000007b1', 'create');
 reset role;
 select pg_temp.is_next('the link never opened', 'sent us send');
+select pg_temp.is_seen('published, never opened', 'same never');
 select quotes.link_seen(pg_temp.tok(), gen_random_uuid()::text, 1);
 select pg_temp.is_next('opened: our approval is offered', 'sent us approve');
+select pg_temp.is_seen('opened', 'same 1');
 update quotes.settings set sharing_enabled = false;
 update quotes.share_links set seen_version = null, enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('sharing off for everyone: the link is no step', 'sent us approve');
+select pg_temp.is_seen('sharing off', 'same never');
 update quotes.settings set sharing_enabled = true;
 select pg_temp.is_next('the link switched off', 'sent us link');
 update quotes.share_links set seen_version = 1, enabled = true where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
@@ -4303,6 +4383,36 @@ update quotes.change_requests set status = 'declined', decided_at = now() where 
 select pg_temp.is_next('both dealt with', 'sent customer approve_customer');
 update quotes.quotes set guests = '46' where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('changed since it was published', 'sent us publish_update');
+select pg_temp.is_seen('changed since it was published', 'changed 1');
+savepoint nx;
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'general', 'rls another', 'דנה');
+select pg_temp.is_next('changed, and the customer wrote: the answer comes first', 'sent us answer');
+select pg_temp.is_seen('...and it is still said that they differ', 'changed 1');
+rollback to savepoint nx;
+savepoint nx;
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('changed and archived: nobody reads it', 'same 1');
+rollback to savepoint nx;
+savepoint nx;
+select pg_temp.owner();
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000007b1', 1, '');
+reset role;
+select pg_temp.is_seen('published again, the last one opened is the first', 'unseen 1');
+savepoint seen;
+update quotes.share_links set seen_version = null where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...or none was', 'unseen never');
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...with the link off nothing can tell', 'same never');
+rollback to savepoint seen;
+update quotes.settings set sharing_enabled = false;
+select pg_temp.is_seen('...nor with sharing off', 'same 1');
+rollback to savepoint seen;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...and a declined one waits for nobody', 'same 1');
+rollback to savepoint seen;
+select quotes.link_seen(pg_temp.tok(), gen_random_uuid()::text, 2);
+select pg_temp.is_seen('...opened', 'same 2');
+rollback to savepoint nx;
 update quotes.quotes set guests = '' where id = 'cccccccc-0000-0000-0000-0000000007b1';
 -- time: the sweep has not run yet, and has; the event's day has gone
 savepoint nx;
@@ -4315,6 +4425,7 @@ select pg_temp.is_next('...and after it', 'expired us extend');
 select pg_temp.is_ev('an expired quote lets go of it', 'cancelled 20');
 update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('...with its event behind it', 'expired none date_passed');
+select pg_temp.is_seen('...changed, but nothing is published to them any more', 'same 1');
 rollback to savepoint nx;
 update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.is_next('sent, its event behind it', 'sent us date_change');
@@ -4466,6 +4577,27 @@ select pg_temp.assert_rows('board: a manager reads every quote, and one',
       and (quotes.board('cccccccc-0000-0000-0000-0000000007b1') -> 0 ->> 'amount')::numeric = 82.60 $q$, 1);
 select pg_temp.assert_rows('board: a quote that is not there is an empty list', $q$ select 1 where quotes.board(gen_random_uuid()) = '[]' $q$, 1);
 reset role;
+-- the mark the screens watch: still while nothing happens, and moved by each thing they show
+create function pg_temp.moves(label text, act text) returns void language plpgsql as $$
+declare
+  was text := (select quotes.rev(q) from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b1');
+  now_ text;
+begin
+  execute act;
+  now_ := (select quotes.rev(q) from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b1');
+  if (was = now_) is distinct from (label like 'nothing%') then raise exception 'FAIL: the mark, %', label; end if;
+  raise notice 'ok: the mark, %', label;
+end $$;
+savepoint nx;
+select pg_temp.moves('nothing done: it stands', 'select 1');
+select pg_temp.moves('a detail of the quote', $q$ update quotes.quotes set notes = 'rls mark' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a message', $q$ insert into quotes.comments (quote_id, anchor, side, author_name, body, version) values ('cccccccc-0000-0000-0000-0000000007b1', 'general', 'customer', 'rls', 'rls', 1) $q$);
+select pg_temp.moves('a thread handled', $q$ update quotes.comment_threads set resolved = not resolved where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a request decided', $q$ update quotes.change_requests set status = 'pending', decided_at = null where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('the link opened', $q$ update quotes.share_links set seen_at = now() + interval '1 minute' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('the link switched', $q$ update quotes.share_links set enabled = not enabled where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a payment taken back', $q$ select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b1') $q$);
+rollback to savepoint nx;
 insert into core.roles (key, label_he, label_ar) values ('rls-board', 'בדיקה', 'اختبار');
 insert into core.role_permissions (role_id, permission_id)
   select r.id, p.id from core.roles r, core.permissions p where r.key = 'rls-board' and p.key = 'quotes.view';

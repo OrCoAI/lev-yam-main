@@ -129,7 +129,7 @@ function readStrokes(v: unknown): Stroke[] {
 function readSigned(raw: unknown): SignedInfo | null {
   if (raw === null) return null
   const s = obj(raw)
-  const method = need(s.method === 'link' || s.method === 'paper', s.method as SignedInfo['method'])
+  const method = need(s.method === 'link' || s.method === 'paper' || s.method === 'owner', s.method as SignedInfo['method'])
   return {
     name: text(s.name, 80),
     d: need(typeof s.d === 'string' && /^\d{2}\.\d{2}\.\d{4}$/.test(s.d), s.d as string),

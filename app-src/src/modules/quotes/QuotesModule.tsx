@@ -1,17 +1,18 @@
 // The quotes home: what Lev Yam has to do now, then the calendar — or, one tap away, the table.
 // Every quote's stage, next step and turn come with the data (quotes.board); a change here reads the
 // changed quote's again. What is on the screen lives in the address, so "back" from a quote returns to it.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
 import { autoExpire, deleteQuote, getBoard, loadAll, setQuoteArchived, setQuoteNotes, setQuoteStatus, type AllData } from './api'
-import { byDay, passes, todoOf, wanting, type Filter } from './board'
+import { byDay, passes, sameBoard, STAFF_ASK_MS, todoOf, wanting, type Filter } from './board'
 import Calendar from './Calendar'
 import ChecklistModal from './ChecklistModal'
 import { formatDate, ILS } from './format'
 import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import { Num } from './link/format'
+import { usePoll } from './link/usePoll'
 import NewQuoteModal from './NewQuoteModal'
 import { QuoteLine, TodoCard } from './QuoteLines'
 import QuotesTable, { type RowActions } from './QuotesTable'
@@ -48,6 +49,7 @@ export default function QuotesModule() {
   const canManage = useCan(PERM.quotesManage)
   const canContracts = useCan(PERM.quotesContracts)
   const canSettings = useCan(PERM.quotesSettings)
+  const canSeeMoney = useCan(PERM.financeView)
   const today = useIsraelToday()
 
   const [data, setData] = useState<AllData | null>(null)
@@ -71,7 +73,7 @@ export default function QuotesModule() {
       { replace: true },
     )
   const table = params.get('view') === 'table'
-  const filter: Filter = oneOf(params.get('stage'), ['us' as const, ...STAGES])
+  const filter: Filter = { mine: params.get('turn') === 'us', stage: oneOf(params.get('stage'), STAGES) }
   const segment = oneOf(params.get('seg'), SEGMENTS) ?? 'live'
   const dayParam = params.get('day') ?? ''
   const day = /^\d{4}-\d\d-\d\d$/.test(dayParam) ? dayParam : null
@@ -91,6 +93,16 @@ export default function QuotesModule() {
     void autoExpire().then(load)
   }, [load, today])
   useWhenBack(error !== null, load)
+  // what the customers and the other screens did shows by itself; a list read before a change made
+  // here is not put over it
+  const edits = useRef(0)
+  usePoll(data !== null, STAFF_ASK_MS, async () => {
+    const at = edits.current
+    const now = await getBoard()
+    if (!data || sameBoard(data.board, now)) return
+    const fresh = await loadAll(now)
+    if (edits.current === at) setData(fresh)
+  })
   const place = params.toString()
   useEffect(() => {
     homePlace.search = place && `?${place}`
@@ -103,16 +115,19 @@ export default function QuotesModule() {
   if (!data) return <div className="muted">{qt.loading}</div>
   const { quotes, board } = data
 
-  const patch = (id: string, p: Partial<QuoteRow>) =>
+  const patch = (id: string, p: Partial<QuoteRow>) => {
+    edits.current++
     setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...p } : q)) })
+  }
   // The write either succeeded with exactly this value or threw (api.ts asserts the affected-row
   // count), so the row is patched here; its next step is the database's to say again.
   const change = (p: Promise<unknown>, id: string, fields: Partial<QuoteRow>) =>
     p
       .then(() => getBoard(id))
-      .then((b) =>
-        setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...fields } : q)), board: { ...d.board, ...b } }),
-      )
+      .then((b) => {
+        edits.current++
+        setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...fields } : q)), board: { ...d.board, ...b } })
+      })
       .catch((e: Error) => {
         alert(e.message)
         load()
@@ -120,11 +135,24 @@ export default function QuotesModule() {
   const on: RowActions = {
     status: (id, status) => void change(setQuoteStatus(id, status), id, { status }),
     archive: (q) => void change(setQuoteArchived(q.id, !q.archived), q.id, { archived: !q.archived }),
-    notes: (id, notes) => void setQuoteNotes(id, notes).then(() => patch(id, { notes }), (e: Error) => alert(e.message)),
+    notes: (id, notes) =>
+      setQuoteNotes(id, notes).then(
+        () => {
+          patch(id, { notes })
+          return true
+        },
+        (e: Error) => {
+          alert(e.message)
+          return false
+        },
+      ),
     remove: (q) => {
       if (!confirm(`${qt.deleteConfirm} ${q.quote_number}?`)) return
       deleteQuote(q.id).then(
-        () => setData((d) => d && { ...d, quotes: d.quotes.filter((x) => x.id !== q.id) }),
+        () => {
+          edits.current++
+          setData((d) => d && { ...d, quotes: d.quotes.filter((x) => x.id !== q.id) })
+        },
         (e: Error) => alert(e.message),
       )
     },
@@ -154,22 +182,24 @@ export default function QuotesModule() {
   const segmentName: Record<Segment, string> = { live: qt.segLive, happy: qt.segHappy, archive: qt.segArchive, all: qt.segAll }
   const emptyText = () => {
     if (term) return qt.emptySearch
-    if (filter) return `${qt.emptyLive} ${qt.emptyInStatus} ${filter === 'us' ? qt.turn.us : qt.stage[filter]}`
+    const by = [filter.mine && qt.turn.us, filter.stage && qt.stage[filter.stage]].filter(Boolean)
+    if (by.length) return `${qt.emptyLive} ${qt.emptyInStatus} ${by.join(' · ')}`
     return { live: qt.emptyLive, happy: qt.emptyHappy, archive: qt.emptyArchive, all: qt.emptyLive }[segment]
   }
-  const setFilter = (f: Filter) => put({ stage: f })
-  const chip = (f: Filter, label: string) => {
-    const n = count(f)
+  const setStage = (stage: Stage | null) => put({ stage })
+  const chip = (stage: Stage | null, label: string) => {
+    const n = count({ ...filter, stage })
+    const on = filter.stage === stage
     return (
       <button
-        key={f ?? 'all'}
+        key={stage ?? 'all'}
         type="button"
-        className={f === 'us' ? 'q-filter q-filter-us' : 'q-filter'}
-        aria-pressed={filter === f}
-        disabled={n === 0 && filter !== f}
-        onClick={() => setFilter(filter === f ? null : f)}
+        className="q-filter"
+        aria-pressed={on}
+        disabled={n === 0 && !on}
+        onClick={() => setStage(on ? null : stage)}
       >
-        {f && f !== 'us' && <span className="s-dot" data-s={f} />}
+        {stage && <span className="s-dot" data-s={stage} />}
         {label}
         <span className="q-count">{n}</span>
       </button>
@@ -185,7 +215,7 @@ export default function QuotesModule() {
   const ofDay = day ? shown.filter((q) => q.event_date === day) : []
   const sharing = day ? wanting(active, board, day).length : 0
   const upcoming = shown
-    .filter((q) => q.event_date && q.event_date >= today && (filter || board[q.id].who !== 'none'))
+    .filter((q) => q.event_date && q.event_date >= today && (filter.mine || filter.stage || board[q.id].who !== 'none'))
     .sort(byDay)
     .slice(0, UPCOMING)
   const undated = shown.filter((q) => !q.event_date).length
@@ -227,29 +257,29 @@ export default function QuotesModule() {
         )}
       </div>
 
-      <div className="q-filters-m">
-        <div className="q-seg" role="group" aria-label={qt.filterAria}>
-          {seg(filter === null, qt.segAll, () => setFilter(null), count(null))}
-          {seg(filter === 'us', qt.turn.us, () => setFilter('us'), count('us'))}
+      {/* whose turn stands on its own, and joins a stage: a phone picks the stage from a list, a computer from chips */}
+      <div className="q-filterbar">
+        <div className="q-seg q-mine" role="group" aria-label={qt.turnAria}>
+          {seg(!filter.mine, qt.segAll, () => put({ turn: null }), count({ ...filter, mine: false }))}
+          {seg(filter.mine, qt.turn.us, () => put({ turn: 'us' }), count({ ...filter, mine: true }))}
         </div>
         <select
           aria-label={qt.filterAria}
-          data-on={(filter && filter !== 'us') || undefined}
-          value={filter === 'us' ? '' : (filter ?? '')}
-          onChange={(e) => setFilter((e.target.value || null) as Stage | null)}
+          data-on={filter.stage ? true : undefined}
+          value={filter.stage ?? ''}
+          onChange={(e) => setStage((e.target.value || null) as Stage | null)}
         >
           <option value="">{qt.allStages}</option>
           {STAGES.map((s) => (
             <option key={s} value={s}>
-              {qt.stage[s]} ({count(s)})
+              {qt.stage[s]} ({count({ ...filter, stage: s })})
             </option>
           ))}
         </select>
-      </div>
-      <div className="q-filters" role="group" aria-label={qt.filterAria}>
-        {chip(null, qt.segAll)}
-        {chip('us', qt.turn.us)}
-        {STAGES.map((s) => chip(s, qt.stage[s]))}
+        <div className="q-filters" role="group" aria-label={qt.filterAria}>
+          {chip(null, qt.allStages)}
+          {STAGES.map((s) => chip(s, qt.stage[s]))}
+        </div>
       </div>
 
       {table ? (
@@ -281,8 +311,7 @@ export default function QuotesModule() {
               contracts={contracts}
               board={board}
               dimArchived={segment !== 'archive'}
-              canManage={canManage}
-              canContracts={canContracts}
+              may={{ manage: canManage, contracts: canContracts, money: canSeeMoney }}
               on={on}
             />
           )}

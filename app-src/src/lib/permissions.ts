@@ -27,6 +27,7 @@ export const PERM = {
   quotesManage: 'quotes.manage',     // create/edit quotes, statuses, notes, checklists
   quotesContracts: 'quotes.contracts', // generate contracts, mark sent/signed
   quotesSettings: 'quotes.settings', // owner signature, defaults, clause templates
+  quotesSignAlone: 'quotes.sign_alone', // close a contract without the customer's signature: the owner role only
 } as const
 
 export type PermissionKey = (typeof PERM)[keyof typeof PERM]

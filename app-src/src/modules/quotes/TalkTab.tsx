@@ -37,6 +37,8 @@ export default function TalkTab({ row, content, talk, threads, canManage, ready,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  // the replies being typed, by thread: the tab reads itself again while they are
+  const [drafts, setDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
     if (focus) document.getElementById(`tk-${focus}`)?.scrollIntoView({ block: 'center' })
@@ -76,11 +78,23 @@ export default function TalkTab({ row, content, talk, threads, canManage, ready,
     return line ? `${qt.vertical[line.vertical]} · ${line.name}` : qt.tkGone
   }
 
-  const open = threads.filter((t) => !t.resolved)
-  const handled = threads.filter((t) => t.resolved)
+  // one marked handled on another screen stays in its place while a reply to it is being typed here
+  const isOpen = (t: TalkThread) => !t.resolved || !!drafts[t.anchor]
+  const open = threads.filter(isOpen)
+  const handled = threads.filter((t) => !isOpen(t))
   const canAct = canManage && ready && !busy
   const card = (t: TalkThread) => (
-    <ThreadCard key={t.anchor} t={t} title={title(t)} canManage={canManage} disabled={!canAct} run={run} quoteId={row.id} />
+    <ThreadCard
+      key={t.anchor}
+      t={t}
+      title={title(t)}
+      canManage={canManage}
+      disabled={!canAct}
+      run={run}
+      quoteId={row.id}
+      draft={drafts[t.anchor] ?? ''}
+      onDraft={(text) => setDrafts((d) => ({ ...d, [t.anchor]: text }))}
+    />
   )
 
   return (
@@ -129,6 +143,8 @@ function ThreadCard({
   canManage,
   disabled,
   run,
+  draft,
+  onDraft,
 }: {
   t: TalkThread
   title: string
@@ -136,19 +152,20 @@ function ThreadCard({
   canManage: boolean
   disabled: boolean
   run: (fn: () => Promise<void>, after?: string) => Promise<void>
+  draft: string
+  onDraft: (text: string) => void
 }) {
   const qt = useQT()
   const id = `tk-rp-${t.anchor}`
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    const el = e.currentTarget
-    const body = String(new FormData(el).get('body') ?? '').trim()
+    const body = draft.trim()
     if (!body) return
     void run(async () => {
       await postReply(quoteId, t.anchor, body)
       // what was typed stays until the answer landed
-      el.reset()
+      onDraft('')
     })
   }
 
@@ -176,11 +193,11 @@ function ThreadCard({
           </div>
         ))}
       </div>
-      {canManage && !t.resolved && (
+      {canManage && (!t.resolved || draft) && (
         <form className="qe-stack" onSubmit={submit}>
           <label className="qe-field" htmlFor={id}>
             {qt.tkReplyLabel}
-            <textarea id={id} name="body" required maxLength={REPLY_MAX} rows={2} />
+            <textarea id={id} required maxLength={REPLY_MAX} rows={2} value={draft} onChange={(e) => onDraft(e.target.value)} />
           </label>
           <div className="qe-row">
             <button type="submit" className="btn-primary qe-sm" disabled={disabled}>

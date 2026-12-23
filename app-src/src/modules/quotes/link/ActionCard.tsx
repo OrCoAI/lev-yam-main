@@ -122,6 +122,7 @@ export function ActionCard() {
     : v === 'deposit' && !hasDeposit(tot) ? (['nowFullT', 'nowFullB'] as const)
     : v === 'expired' && you ? (['nowExpiredT', 'nowExpiredYouB'] as const) : NOW[v]
   // Lev Yam's signature joins the customer's only if one was saved then; a paper copy carries both
+  const alone = s.signed?.method === 'owner'
   const bothSigned = isDemo || s.signed?.method === 'paper' || !!s.signed?.us
 
   const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
@@ -132,7 +133,7 @@ export function ActionCard() {
       <div className="now-top">
         <span className="eyebrow">{v === 'paid' ? t('stepsDone') : t('stepOf', { n: steps.now + 1, m: steps.labels.length })}</span>
         <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
-        <p>{t(body)}{isSigned && ` ${t('signedKeep')}`}</p>
+        <p>{isSigned && alone && `${t('aloneOk')}. `}{t(body)}{isSigned && ` ${t('signedKeep')}`}</p>
         {updated && canWrite && (
           <div className="notice" role="status">
             <span className="dot" />
@@ -180,7 +181,7 @@ export function ActionCard() {
               <Ok>{t('bothOk')}</Ok>
             ) : isSigned ? (
               <>
-                <Ok>{t(bothSigned ? 'bothSigned' : 'youSigned')}</Ok>
+                <Ok>{t(alone ? 'sSigned' : bothSigned ? 'bothSigned' : 'youSigned')}</Ok>
                 {v === 'paid' ? <Ok>{t('paidOk')}</Ok> : v === 'deposit' && hasDeposit(tot) && <Ok>{t('depositOk')}</Ok>}
               </>
             ) : (

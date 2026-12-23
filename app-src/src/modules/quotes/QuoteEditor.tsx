@@ -9,10 +9,10 @@
 // notes; a change to its lines or prices is a new quote (ADR 0095).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
 import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
-import { stageOfStatus, type Place } from './board'
+import { canGo, doorsOf, stageOfStatus, STAFF_ASK_MS, type Place } from './board'
 import { FACT_COL, hasLines, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
 import ChecklistModal from './ChecklistModal'
@@ -22,9 +22,10 @@ import { formatDate, ILS } from './format'
 import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import MoneyTab from './MoneyTab'
-import NextCard, { Track } from './NextCard'
+import NextCard, { GapAlert, Track } from './NextCard'
 import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
+import { usePoll } from './link/usePoll'
 import QuoteSheet from './QuoteSheet'
 import { StagePill, TurnPill } from './StagePills'
 import ShareTab from './ShareTab'
@@ -37,7 +38,6 @@ import './quotes.css'
 import './quote-doc.css' // the page rules of a printed document, the old sheet's and the new one's
 import './quote-editor.css'
 import { useIsraelToday } from './useToday'
-import { useWhenBack } from './useWhenBack'
 import { usePaperPage } from './usePaperPage'
 import { useSaveQueue } from './useSaveQueue'
 
@@ -51,8 +51,12 @@ interface Loaded {
 }
 
 const NOTES_MAX = 2000
+/** the row on the screen when the one read again says the same */
+const same = <T,>(was: T, now: T): T => (JSON.stringify(was) === JSON.stringify(now) ? was : now)
 
 type Tab = 'edit' | 'talk' | 'share' | 'doc' | 'money'
+/** where a place is on this screen: the payments are on the sharing tab */
+const tabOf = (place: Exclude<Place, 'contract'>): Tab => (place === 'pay' ? 'share' : place)
 
 /** One screen per quote: a jump from one quote straight to another starts afresh, so nothing
  *  typed on the first (a change still waiting to be saved) can be written to the second. */
@@ -70,7 +74,10 @@ function Editor({ id }: { id: string }) {
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
-  const [tab, setTab] = useState<Tab>('edit')
+  const navigate = useNavigate()
+  // the table's status menu opens the quote where the stage picked there is recorded
+  const from = useLocation().state as { place?: Exclude<Place, 'contract'> } | null
+  const [tab, setTab] = useState<Tab>(() => (from?.place ? tabOf(from.place) : 'edit'))
   const [talk, setTalk] = useState<OwnerTalk | null>(null)
   // the conversation could not be read: the tab says so and offers to try again
   const [talkFailed, setTalkFailed] = useState(false)
@@ -119,7 +126,9 @@ function Editor({ id }: { id: string }) {
     }
   }, [id])
 
-  const books = useMoney(id, canSeeMoney && (tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed')) ? tab : null)
+  const [next, setNext] = useState<NextStep | null>(null)
+  const showsMoney = canSeeMoney && (tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed'))
+  const books = useMoney(id, showsMoney ? `${tab} ${next?.rev ?? ''}` : null)
 
   usePaperPage(row?.quote_number)
 
@@ -129,39 +138,67 @@ function Editor({ id }: { id: string }) {
     () => getQuote(id),
     setRow,
   )
+  // counts the changes made here: a row read before one is never put over it
+  const edits = useRef(0)
+  const saveRow = saving.save
+  const save = useCallback(
+    (patch: Partial<QuoteRow>) => {
+      edits.current++
+      saveRow(patch)
+    },
+    [saveRow],
+  )
 
   // The next step, read again after whatever may have moved it: the quote once it is stored, its
   // contract, the conversation, the payments, the day. A failed read shows no step rather than an old one.
-  const [next, setNext] = useState<NextStep | null>(null)
   const [token, setToken] = useState<string | null>(null)
   const [prep, setPrep] = useState(false)
-  const [asks, setAsks] = useState({ n: 0, failed: false })
-  useWhenBack(
-    asks.failed,
-    useCallback(() => setAsks((a) => ({ n: a.n + 1, failed: false })), []),
-  )
   const today = useIsraelToday()
   const settled = row !== null && loaded !== null && !saving.pending
   const contract = loaded?.contract
   const canRemind = canManage && loaded?.sharingOn === true
+
+  // The board's mark moved: the customer, another screen or this one changed something. The rest is
+  // read again and shown, unless something typed here is not stored yet: then the mark stays unread,
+  // and the next ask tries again. What did not change keeps its object, so nothing runs again for it.
+  const shown = useRef<string | null>(null)
+  const kept = saving.saveError?.kept === true
+  const ask = useCallback(async () => {
+    // before the first read: a change made while any of them is on its way is newer than all of them
+    const at = edits.current
+    const now = (await getBoard(id))[id] ?? null
+    setNext(now)
+    if (!now || kept || shown.current === now.rev) return
+    const [quote, contract, talk] = await Promise.all([getQuote(id), getContractByQuote(id), getTalk(id)])
+    if (edits.current !== at) return
+    setRow((was) => same(was, quote))
+    setLoaded((l) => l && (same(l.contract, contract) === l.contract ? l : { ...l, contract }))
+    setTalk((was) => same(was, talk))
+    shown.current = now.rev
+  }, [id, kept])
+  // every few seconds, and at once when the network or the tab comes back
+  usePoll(settled, STAFF_ASK_MS, ask)
   useEffect(() => {
     if (!settled) return
-    let alive = true
     // one action often answers in several parts (the quote, then its contract): one read for them all
-    const wait = setTimeout(async () => {
-      let failed = false
-      const next = await getBoard(id).then((b) => b[id] ?? null, () => ((failed = true), null))
-      if (!alive) return
-      if (failed) setAsks((a) => ({ ...a, failed }))
-      setNext(next)
-      const token = canRemind && next?.who === 'customer' && next.version !== null ? await getOpenToken(id).catch(() => null) : null
-      if (alive) setToken(token)
-    }, 60)
+    const wait = setTimeout(() => void ask().catch(() => setNext(null)), 60)
+    return () => clearTimeout(wait)
+  }, [settled, row, contract, talk, books.money, today, ask])
+
+  // the open link, to remind the customer with while the step is theirs
+  const wantsToken = canRemind && next?.who === 'customer' && next.version !== null
+  const rev = next?.rev
+  useEffect(() => {
+    if (!wantsToken) return
+    let alive = true
+    getOpenToken(id).then(
+      (t) => alive && setToken(t),
+      () => alive && setToken(null),
+    )
     return () => {
       alive = false
-      clearTimeout(wait)
     }
-  }, [id, settled, canRemind, row, contract, talk, books.money, today, asks.n])
+  }, [id, wantsToken, rev])
   const tabsRef = useRef<HTMLDivElement>(null)
 
   const stored = row?.content
@@ -170,7 +207,6 @@ function Editor({ id }: { id: string }) {
   const body = useMemo(() => (defaults ? openBody(stored, defaults, status) : null), [stored, defaults, status])
   const totals = useMemo(() => (body?.kind === 'vertical' ? totalsOf(body.content) : null), [body])
 
-  const { save } = saving
   if (loadError) return <div className="qe muted">{qt.docNotFound}</div>
   if (!row || !loaded || !body) return <div className="qe muted">{qt.loading}</div>
 
@@ -190,11 +226,16 @@ function Editor({ id }: { id: string }) {
   const stage = next?.stage ?? stageOfStatus(row.status)
   const tabs: Tab[] = ['edit', 'talk', ...(canManage ? (['share'] as const) : []), 'doc', ...(canSeeMoney ? (['money'] as const) : [])]
   const vertical = body.kind === 'vertical'
+  const may = { manage: canManage, contracts: canContracts, money: canSeeMoney }
   const can = (place: Place) =>
-    place === 'contract' ? canContracts : vertical && (place === 'pay' ? canManage && canSeeMoney : tabs.includes(place))
+    canGo(place, may) && (place === 'contract' || vertical)
+  const doors = next ? doorsOf(next, vertical, may) : []
+  const gap = vertical ? (next?.gap ?? null) : null
+  // the alert says it, with the same button: the step's card would only repeat it
+  const said = next !== null && ((gap === 'changed' && next.step === 'publish_update') || (gap === 'unseen' && next.step === 'send'))
   const go = (place: Exclude<Place, 'contract'>) => {
     setFocus(null)
-    setTab(place === 'pay' ? 'share' : place)
+    setTab(tabOf(place))
     tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
   const paper = (sheet: ReactNode) => (
@@ -217,14 +258,35 @@ function Editor({ id }: { id: string }) {
           <label className="qe-status">
             <span className="q-pill" data-s={stage}>
               {qt.stage[stage]}
-              {statuses.length > 1 && <ChevIcon />}
+              {statuses.length + doors.length > 1 && <ChevIcon />}
             </span>
-            <select value={row.status} disabled={statuses.length === 1} aria-label={qt.docStatus} onChange={(e) => save({ status: e.target.value as QuoteStatus })}>
-              {statuses.map((s) => (
-                <option key={s} value={s}>
-                  {qt.stage[stageOfStatus(s)]}
-                </option>
-              ))}
+            <select
+              value={row.status}
+              disabled={statuses.length + doors.length === 1}
+              aria-label={qt.docStatus}
+              onChange={(e) => {
+                const door = doors.find((d) => `to:${d.stage}` === e.target.value)
+                if (!door) save({ status: e.target.value as QuoteStatus })
+                else if (door.place === 'contract') navigate(`/quotes/${id}/contract`)
+                else go(door.place)
+              }}
+            >
+              <optgroup label={qt.statusByHand}>
+                {statuses.map((s) => (
+                  <option key={s} value={s}>
+                    {s === row.status ? qt.stage[stage] : qt.stage[stageOfStatus(s)]}
+                  </option>
+                ))}
+              </optgroup>
+              {doors.length > 0 && (
+                <optgroup label={qt.statusByRecord}>
+                  {doors.map((d) => (
+                    <option key={d.stage} value={`to:${d.stage}`}>
+                      {qt.door[d.stage]}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
         ) : (
@@ -243,7 +305,8 @@ function Editor({ id }: { id: string }) {
         )}
       </div>
 
-      {next && <NextCard row={row} next={next} can={can} onGo={go} token={token} />}
+      {next && gap && <GapAlert gap={gap} next={next} onGo={can('share') ? () => go('share') : undefined} />}
+      {next && !said && <NextCard row={row} next={next} can={can} onGo={go} token={wantsToken ? token : null} />}
       {next && totals && <Track next={next} hasDeposit={totals.deposit > 0} />}
       {next?.on && (
         <div className="qe-row">
@@ -349,6 +412,7 @@ function Editor({ id }: { id: string }) {
           ) : tab === 'share' && canManage ? (
             <ShareTab
               row={row}
+              rev={next?.rev ?? ''}
               hasLines={body.content.items.length > 0}
               hasCancellation={body.content.cancellation.trim() !== ''}
               ready={!saving.pending && !saving.saveError?.kept}

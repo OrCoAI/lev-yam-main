@@ -213,6 +213,8 @@ describe('readLink', () => {
     a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'paper', strokes: null, us: null, t: '' } }
     a.payment = payment()
     expect(readLink(a)!.state.signed).toMatchObject({ method: 'paper', strokes: null, us: null, t: '' })
+    a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'owner', strokes: null } }
+    expect(readLink(a)!.state.signed).toMatchObject({ method: 'owner', strokes: null })
   })
 
   it('once signed, the payment decides the view: deposit due, balance left, all paid', () => {

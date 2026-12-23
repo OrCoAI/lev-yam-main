@@ -8487,6 +8487,41 @@ begin
 end
 $$;
 
+-- What publishing now would change for the customer: the version they know and
+-- the quote as it is stored now, both as a version holds them. The version they
+-- know is the last one they opened on the link, or the latest published when
+-- they opened none: what they skipped is still new to them. Null before the
+-- first version, and when nothing changed since the latest. The screen writes
+-- the "what changed" note from it (what-changed.ts); it stores nothing.
+create or replace function quotes.version_changes(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q      quotes.quotes;
+  latest jsonb;
+  known  jsonb;
+  doc    jsonb;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select v.doc into latest from quotes.quote_versions v
+  where v.quote_id = p_quote order by v.version desc limit 1;
+  if not found then
+    return null;
+  end if;
+  select * into q from quotes.quotes where id = p_quote;
+  doc := quotes.version_doc(q);
+  if doc = latest then
+    return null;
+  end if;
+  select v.doc into known from quotes.quote_versions v
+  join quotes.share_links l on l.quote_id = v.quote_id and l.seen_version = v.version
+  where v.quote_id = p_quote;
+  return jsonb_build_object('before', coalesce(known, latest), 'now', doc);
+end
+$$;
+
 -- The link: 'create' (one per quote; a quote that has one gets it back, so a
 -- second tap never replaces what was sent), 'enable', 'disable', 'replace'
 -- (a new token: the old address stops working at once).
@@ -8738,6 +8773,8 @@ revoke all on function quotes.link_open(text, text, integer) from public, anon, 
 
 revoke all on function quotes.publish_version(uuid, integer, text) from public, anon, authenticated;
 grant execute on function quotes.publish_version(uuid, integer, text) to authenticated;
+revoke all on function quotes.version_changes(uuid) from public, anon, authenticated;
+grant execute on function quotes.version_changes(uuid) to authenticated;
 revoke all on function quotes.set_share_link(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.set_share_link(uuid, text) to authenticated;
 revoke all on function quotes.extend_validity(uuid, date) from public, anon, authenticated;
@@ -9854,7 +9891,9 @@ grant execute on function quotes.link_approve(text, text, integer, text) to serv
 --      signature as strokes, the time, the address and the device, the hash of
 --      the contract signed and Lev Yam's signature as it stood at that moment;
 --      on paper ('paper', the owner's fallback) the name, the signed file in
---      quotes-docs and the user who recorded it.
+--      quotes-docs and the user who recorded it; closed by Lev Yam alone
+--      ('owner', the customer did not sign) Lev Yam's signature and the user
+--      who closed it. The signer's name then says so wherever it is shown.
 --    * The terms of a contract (quotes.contract_terms) are exactly what the link
 --      shows: the parties, Lev Yam's signer, the key facts, the clauses and the
 --      customer's declaration. The link carries their hash; signing sends it
@@ -9866,7 +9905,8 @@ grant execute on function quotes.link_approve(text, text, integer, text) to serv
 --      every writer of both keeps (publishing deletes an unsigned contract under
 --      the quote's lock) — and a second signature is refused.
 --    * quotes.link_sign — the quote-link Edge Function's call; quotes.mark_signed_paper
---      — Lev Yam's, with the signed file. The link's contract now carries its hash and,
+--      — Lev Yam's, with the signed file; quotes.sign_without_customer — Lev Yam's
+--      alone, for holders of quotes.sign_alone (the owner role). The link's contract now carries its hash and,
 --      once signed, the signature (quotes.link_contract, redefined here).
 --    * The money of a quote: no total below zero, no deposit past 100%, and a
 --      signed or paid quote's lines and totals never change (checked on every
@@ -9895,7 +9935,7 @@ create table if not exists quotes.contract_signatures (
   quote_id        uuid not null references quotes.quotes(id) on delete cascade,
   -- the published version the customer signed on the link; null on paper
   version         integer,
-  method          text not null check (method in ('link', 'paper')),
+  method          text not null,
   signer_name     text not null check (char_length(signer_name) between 1 and 80),
   -- an Israeli ID or company number, nine digits, its check digit right (quotes.id_number)
   id_number       text check (id_number ~ '^[0-9]{9}$'),
@@ -9917,6 +9957,17 @@ create table if not exists quotes.contract_signatures (
   check (method <> 'paper' or (document_path is not null and by_user is not null and id_number is null
                                and strokes is null and owner_signature is null and ip is null and user_agent is null))
 );
+-- apart from the table, so a table made before a kind was added takes it too
+alter table quotes.contract_signatures
+  drop constraint if exists contract_signatures_method_check,
+  drop constraint if exists contract_signatures_owner_check,
+  add constraint contract_signatures_method_check check (method in ('link', 'paper', 'owner')),
+  add constraint contract_signatures_owner_check
+    check (method <> 'owner' or (owner_signature is not null and by_user is not null and version is not null and id_number is null
+                                 and strokes is null and document_path is null and ip is null and user_agent is null));
+-- how the contract was signed, on the contract itself: the record is read only with
+-- quotes.contracts, and whoever sees the contract must see that the customer did not sign it
+alter table quotes.contracts add column if not exists signed_method text;
 create index if not exists contract_signatures_quote_idx on quotes.contract_signatures (quote_id);
 
 -- A signing is a legal record: never changed, never removed (the signed
@@ -10200,6 +10251,7 @@ begin
   update quotes.contracts
   set status = 'signed',
       signed_name = p_name,
+      signed_method = p_method,
       signed_at = v_at,
       signed_date = (v_at at time zone 'Asia/Jerusalem')::date,
       document_path = p_path
@@ -10311,21 +10363,18 @@ begin
 end
 $$;
 
--- Lev Yam records a contract signed on paper, with the signed file already
--- uploaded to quotes-docs under the quote's folder (50_storage.sql), the name
--- of who signed it, and the moment the screen last read the contract — a
--- contract changed since is refused. Needs quotes.contracts and quotes.view,
--- as building one does. Returns the contract as it now stands.
-create or replace function quotes.mark_signed_paper(p_contract uuid, p_seen timestamptz, p_path text, p_name text)
-returns quotes.contracts language plpgsql security definer
+-- The contract Lev Yam is about to record as signed: its quote and then itself
+-- locked, and refused when it is signed already, changed since the screen read
+-- it (p_seen), not what both sides approved, or held by quotes.sign_blocker.
+-- The caller has checked the permissions.
+create or replace function quotes.contract_to_sign(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql volatile
 set search_path = pg_catalog, quotes
 as $$
 declare
   qid uuid;
   c   quotes.contracts;
 begin
-  perform core.require('quotes.contracts');
-  perform core.require('quotes.view');
   select quote_id into qid from quotes.contracts where id = p_contract;
   -- the quote first, as every writer of both
   perform 1 from quotes.quotes where id = qid for update;
@@ -10345,14 +10394,72 @@ begin
   if quotes.sign_blocker(c) is not null then
     raise exception '%', quotes.sign_blocker(c);
   end if;
+  return c;
+end
+$$;
+
+-- Lev Yam records a contract signed on paper, with the signed file already
+-- uploaded to quotes-docs under the quote's folder (50_storage.sql), the name
+-- of who signed it, and the moment the screen last read the contract. Needs
+-- quotes.contracts and quotes.view, as building one does. Returns the contract
+-- as it now stands.
+create or replace function quotes.mark_signed_paper(p_contract uuid, p_seen timestamptz, p_path text, p_name text)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  c := quotes.contract_to_sign(p_contract, p_seen);
   if quotes.talk_text_problem(p_name, 80, true) is not null then
     raise exception 'כתבו בשורה אחת, עד 80 תווים, את שם החותם / اكتبوا بسطر واحد، حتى 80 حرفًا، اسم الموقّع';
   end if;
-  if p_path is null or p_path !~ ('^' || qid::text || '/signed-[0-9]{13}\.(pdf|jpg|png)$')
+  if p_path is null or p_path !~ ('^' || c.quote_id::text || '/signed-[0-9]{13}\.(pdf|jpg|png)$')
      or not exists (select 1 from storage.objects o where o.bucket_id = 'quotes-docs' and o.name = p_path) then
     raise exception 'הקובץ החתום לא נמצא — העלו אותו שוב / لم يُعثر على الملف الموقّع — ارفعوه مجددًا';
   end if;
   return quotes.sign_contract(c, 'paper', quotes.talk_trim(p_name), p_path => p_path, p_by => auth.uid());
+end
+$$;
+
+insert into core.permissions (key, module, action, label) values
+  ('quotes.sign_alone', 'quotes', 'sign_alone', 'סגירת הסכם בחתימת לב ים, בלי חתימת הלקוח')
+on conflict (key) do nothing;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.sign_alone'
+where r.key = 'owner'
+on conflict do nothing;
+
+-- Lev Yam closes a contract the customer will not sign: with Lev Yam's own
+-- signature, as the settings hold it now, and never as if the customer had
+-- signed. The customer's approval of the version it is built from is what
+-- stands behind it, so a quote never published and approved is refused. Needs
+-- quotes.sign_alone, the owner role's alone, beside what building one needs.
+create or replace function quotes.sign_without_customer(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c    quotes.contracts;
+  v_us text;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  perform core.require('quotes.sign_alone');
+  c := quotes.contract_to_sign(p_contract, p_seen);
+  if not quotes.is_agreed(c.quote_id) then
+    raise exception 'בלי חתימת הלקוח סוגרים רק הסכם להצעה שפורסמה ושהלקוח אישר / بدون توقيع الزبون تُغلق فقط اتفاقية لعرض منشور وافق عليه الزبون';
+  end if;
+  select o.owner_signature into v_us from quotes.owner_secrets o
+  where o.id and quotes.owner_signature_ok(o.owner_signature);
+  if v_us is null then
+    raise exception 'אין חתימה שמורה של לב ים — שמרו אותה בהגדרות / لا يوجد توقيع محفوظ لليف يام — احفظوه في الإعدادات';
+  end if;
+  return quotes.sign_contract(c, 'owner',
+    left(coalesce(nullif(btrim(c.content ->> 'signer'), ''), 'לב ים'), 45) || ' (לב ים, ללא חתימת הלקוח)',
+    p_version => quotes.latest_version(c.quote_id), p_us => v_us, p_by => auth.uid());
 end
 $$;
 
@@ -10385,6 +10492,9 @@ grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
 revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;
 revoke all on function quotes.link_contract(uuid) from public, anon, authenticated;
 
+revoke all on function quotes.contract_to_sign(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function quotes.sign_without_customer(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function quotes.sign_without_customer(uuid, timestamptz) to authenticated;
 revoke all on function quotes.mark_signed_paper(uuid, timestamptz, text, text) from public, anon, authenticated;
 grant execute on function quotes.mark_signed_paper(uuid, timestamptz, text, text) to authenticated;
 
@@ -11374,6 +11484,13 @@ grant execute on function quotes.void_expense(uuid) to authenticated;
 --           done      nothing is left
 --           none      not active
 --    on     the event is on (63, holds_date): its preparations list is open
+--    gap    the customer has another version than Lev Yam sees, or null:
+--           changed   it was changed since it was published (68)
+--           unseen    a new version was published and they have not opened it on their
+--                     link. A first version has nothing older to be mistaken for.
+--    seen   the latest version the customer opened on the link
+--    rev    a mark that moves with anything the quote's screens show: they ask for
+--           the board every few seconds and read the rest again only when it moved
 -- =====================================================================
 
 -- What the customer wrote that Lev Yam has not answered or marked handled, and
@@ -11387,6 +11504,24 @@ as $$
            where c.quote_id = p_quote and c.side = 'customer'
              and (t.handled_at is null or c.created_at >= t.handled_at))
         + (select count(*) from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'))::integer
+$$;
+
+-- What the screens of one quote show, as one mark. Counts and stamps, never the
+-- values: an opaque text for any holder of quotes.view, the money's rows included.
+create or replace function quotes.rev(q quotes.quotes)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select md5(concat_ws('|', q::text,
+    (select concat_ws(',', c.id, c.status, c.updated_at) from quotes.contracts c where c.quote_id = q.id),
+    (select concat_ws(',', l.enabled, l.created_at, l.replaced_at, l.seen_version, l.seen_at) from quotes.share_links l where l.quote_id = q.id),
+    (select concat_ws(',', count(*), max(v.version)) from quotes.quote_versions v where v.quote_id = q.id),
+    (select concat_ws(',', count(*), max(a.created_at)) from quotes.approvals a where a.quote_id = q.id),
+    (select concat_ws(',', count(*), max(c.id)) from quotes.comments c where c.quote_id = q.id),
+    (select string_agg(concat_ws(',', t.anchor, t.resolved, t.handled_at), ';' order by t.anchor) from quotes.comment_threads t where t.quote_id = q.id),
+    (select string_agg(concat_ws(',', r.id, r.status), ';' order by r.id) from quotes.change_requests r where r.quote_id = q.id),
+    (select concat_ws(',', count(*), count(p.voided_at), max(p.created_at)) from quotes.payments p where p.quote_id = q.id),
+    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id)))
 $$;
 
 -- p_money: the caller may see amounts received (finance.view).
@@ -11416,6 +11551,7 @@ declare
   late     boolean := false;
   amount   numeric;
   day      date;
+  changed  boolean := false;
 begin
   select * into c from quotes.contracts k where k.quote_id = q.id;
   select * into link from quotes.share_links l where l.quote_id = q.id;
@@ -11431,6 +11567,10 @@ begin
     -- the sweep (65, auto_expire) runs when the home opens; a link can be read before it
     when q.status = 'sent' and q.valid_until < today then 'expired'
     else q.status end;
+  -- a published quote still open to change: whatever Lev Yam wrote since is not what the customer reads
+  if ver is not null and not q.archived and stage in ('sent', 'agreed', 'expired') then
+    changed := not lines or quotes.unpublished_changes(q.id);
+  end if;
 
   if q.archived then
     who := 'none'; step := 'archived';
@@ -11489,7 +11629,7 @@ begin
     elsif ver is not null and not agreed then
       -- no door leads here (67); sign_blocker would raise, and take every other quote's answer with it
       step := 'approve';
-    elsif ver is not null and (not lines or quotes.unpublished_changes(q.id)) then
+    elsif changed then
       -- publishing asks for a validity that has not passed
       if q.valid_until < today then step := 'extend'; day := q.valid_until; else step := 'publish_update'; end if;
     elsif quotes.sign_blocker(c) is not null then
@@ -11512,7 +11652,7 @@ begin
     step := 'extend'; day := q.valid_until;
   elsif ver is null then
     step := 'publish';
-  elsif quotes.unpublished_changes(q.id) then
+  elsif changed then
     step := 'publish_update';
   else
     select coalesce(bool_or(a.side = 'owner'), false), coalesce(bool_or(a.side = 'customer'), false) into us, them
@@ -11531,7 +11671,16 @@ begin
   return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
                             'day', day, 'amount', case when p_money then amount end, 'version', ver,
                             -- both sides approved it: the statuses offered by hand follow (67)
-                            'agreed', agreed);
+                            'agreed', agreed,
+                            'gap', case
+                              -- closed, or its day has passed: nothing is published to them any more
+                              when who = 'none' then null
+                              when changed then 'changed'
+                              when stage in ('sent', 'agreed', 'expired') and sharing and link.enabled
+                                   and ver > 1 and coalesce(link.seen_version, 0) < ver then 'unseen'
+                            end,
+                            'seen', link.seen_version,
+                            'rev', quotes.rev(q));
 end
 $$;
 
@@ -11550,6 +11699,7 @@ end
 $$;
 
 revoke all on function quotes.unseen(uuid) from public, anon, authenticated;
+revoke all on function quotes.rev(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.next_step(quotes.quotes, boolean) from public, anon, authenticated;
 revoke all on function quotes.board(uuid) from public, anon, authenticated;
 grant execute on function quotes.board(uuid) to authenticated;

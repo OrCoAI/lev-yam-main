@@ -4,11 +4,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { generateContract, getContractByQuote } from './api'
-import { stageOfStatus } from './board'
-import { statusesFor, type StatusFacts } from './content'
+import { doorsOf, stageOfStatus, type Door, type May } from './board'
+import { isVertical, statusesFor, type StatusFacts } from './content'
 import { eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
-import { NewPill, StepLine } from './StagePills'
+import { GapPill, NewPill, StepLine } from './StagePills'
 import { showsVat } from './totals'
 import type { ContractHead, NextStep, QuoteRow, QuoteStatus, Stage } from './types'
 
@@ -54,16 +54,22 @@ function StatusMenu({
   title,
   anchorRef,
   options,
+  doors,
   onPick,
+  onDoor,
   onClose,
 }: {
   open: boolean
   title: string
   anchorRef: React.RefObject<HTMLElement | null>
   options: MenuOption[]
+  /** the stages set by recording what happened, where that is done */
+  doors: Door[]
   onPick: (key: QuoteStatus) => void
+  onDoor: (door: Door) => void
   onClose: () => void
 }) {
+  const qt = useQT()
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const isSheet = open && window.matchMedia('(max-width: 760px)').matches
@@ -108,6 +114,19 @@ function StatusMenu({
           {o.label}
         </button>
       ))}
+      {doors.map((d) => (
+        <button
+          key={d.stage}
+          className="q-pill q-pill-door"
+          data-s={d.stage}
+          onClick={() => {
+            onDoor(d)
+            onClose()
+          }}
+        >
+          {qt.door[d.stage]} ‹
+        </button>
+      ))}
     </div>
   )
 
@@ -138,20 +157,24 @@ function StatusBadge({
   quote,
   stage,
   has,
+  doors,
   canEdit,
   onUpdate,
+  onDoor,
 }: {
   quote: QuoteRow
   stage: Stage
   has: StatusFacts
+  doors: Door[]
   canEdit: boolean
   onUpdate: (id: string, s: QuoteStatus) => void
+  onDoor: (door: Door) => void
 }) {
   const qt = useQT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLSpanElement>(null)
   const statuses = statusesFor(quote, has)
-  const editable = canEdit && statuses.length > 1
+  const editable = canEdit && statuses.length + doors.length > 1
 
   return (
     <span ref={ref} className="q-badge-anchor">
@@ -167,7 +190,9 @@ function StatusBadge({
           key: s,
           label: qt.stage[stageOfStatus(s)],
         }))}
+        doors={doors}
         onPick={(s) => onUpdate(quote.id, s)}
+        onDoor={onDoor}
         onClose={() => setOpen(false)}
       />
     </span>
@@ -215,10 +240,61 @@ function ContractCell({
 
 export interface RowActions {
   status: (id: string, s: QuoteStatus) => void
-  notes: (id: string, notes: string) => void
+  /** true once stored */
+  notes: (id: string, notes: string) => Promise<boolean>
   archive: (q: QuoteRow) => void
   remove: (q: QuoteRow) => void
   prep: (id: string) => void
+}
+
+/** The row's note. The list reads itself again, so the note may change under the field: only what was
+ *  typed here is written, and one that could not be stored stays in the field. */
+function NoteInput({ notes, canEdit, onSave }: { notes: string; canEdit: boolean; onSave: (notes: string) => Promise<boolean> }) {
+  const qt = useQT()
+  // what is typed, and the note it was typed over; null: the field shows the note
+  const [draft, setDraft] = useState<{ text: string; over: string } | null>(null)
+  // one save at a time, in the order they were typed; how many are on their way, and the last text known stored
+  const line = useRef<Promise<unknown>>(Promise.resolve())
+  const sending = useRef(0)
+  const good = useRef(notes)
+  return (
+    <input
+      className="q-note"
+      value={draft?.text ?? notes}
+      placeholder={qt.notePlaceholder}
+      disabled={!canEdit}
+      onChange={(e) => {
+        const text = e.target.value
+        if (!draft) good.current = notes
+        setDraft((d) => ({ text, over: d?.over ?? notes }))
+      }}
+      onBlur={() => {
+        if (!draft) return
+        const { text, over } = draft
+        if (text === over) {
+          // nothing typed over the note: the field shows it again, as it is now — unless this text is
+          // still on its way, and then the field keeps it until it is stored
+          if (sending.current === 0) setDraft(null)
+          return
+        }
+        // from here on, what is typed is typed over this one
+        setDraft({ text, over: text })
+        sending.current++
+        line.current = line.current
+          .then(() => onSave(text))
+          .then((stored) => {
+            sending.current--
+            if (stored) good.current = text
+            // typed again meanwhile: that stays, to be stored in its turn; not stored: typed over the
+            // last text that was, so the same text is tried again
+            setDraft((d) => (!d ? d : stored ? (d.text === text ? null : d) : d.over === text ? { ...d, over: good.current } : d))
+          })
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+    />
+  )
 }
 
 export default function QuotesTable({
@@ -226,8 +302,7 @@ export default function QuotesTable({
   contracts,
   board,
   dimArchived,
-  canManage,
-  canContracts,
+  may,
   on,
 }: {
   quotes: QuoteRow[]
@@ -236,11 +311,11 @@ export default function QuotesTable({
   board: Record<string, NextStep>
   /** archived quotes sit among others here */
   dimArchived: boolean
-  canManage: boolean
-  canContracts: boolean
+  may: May
   on: RowActions
 }) {
   const qt = useQT()
+  const { manage: canManage, contracts: canContracts } = may
   const navigate = useNavigate()
   const [sort, setSort] = useState<{ key: 'date' | 'price'; dir: 1 | -1 } | null>(null)
   const toggleSort = (key: 'date' | 'price') =>
@@ -342,10 +417,13 @@ export default function QuotesTable({
                     has={{ signed: contracts[q.id]?.status === 'signed', published: next.version !== null, agreed: next.agreed }}
                     quote={q}
                     stage={next.stage}
+                    doors={doorsOf(next, isVertical(q.content), may)}
                     canEdit={canManage}
                     onUpdate={on.status}
+                    onDoor={(d) => (d.place === 'contract' ? navigate(`/quotes/${q.id}/contract`) : navigate(`/quotes/${q.id}`, { state: { place: d.place } }))}
                   />
                   <NewPill next={next} />
+                  <GapPill next={next} />
                   <StepLine next={next} />
                 </td>
                 <td className="q-cell-docs" onClick={(e) => e.stopPropagation()}>
@@ -376,18 +454,7 @@ export default function QuotesTable({
                   </div>
                 </td>
                 <td className="q-cell-notes" onClick={(e) => e.stopPropagation()}>
-                  <input
-                    className="q-note"
-                    defaultValue={q.notes}
-                    placeholder={qt.notePlaceholder}
-                    disabled={!canManage}
-                    onBlur={(e) => {
-                      if (e.target.value !== q.notes) on.notes(q.id, e.target.value)
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-                    }}
-                  />
+                  <NoteInput notes={q.notes} canEdit={canManage} onSave={(notes) => on.notes(q.id, notes)} />
                 </td>
                 <td className="q-cell-actions" onClick={(e) => e.stopPropagation()}>
                   {canManage && (

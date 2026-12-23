@@ -30,6 +30,7 @@ import type {
   ThreadRow,
   Vertical,
 } from './types'
+import { whatChanged, type VersionChanges } from './what-changed'
 
 export interface AllData {
   quotes: QuoteRow[]
@@ -59,7 +60,8 @@ export async function autoExpire(): Promise<void> {
   }
 }
 
-export async function loadAll(): Promise<AllData> {
+/** `known`: the board, when it was just read. */
+export async function loadAll(known?: AllData['board']): Promise<AllData> {
   const [q, c, board] = await Promise.all([
     quotes()
       .from('quotes')
@@ -67,7 +69,7 @@ export async function loadAll(): Promise<AllData> {
       .order('issue_date', { ascending: false })
       .order('quote_number', { ascending: false }),
     quotes().from('contracts').select('quote_id, status, contract_number'),
-    getBoard(),
+    known ?? getBoard(),
   ])
   if (q.error) throw new Error(q.error.message)
   if (c.error) throw new Error(c.error.message)
@@ -218,6 +220,8 @@ export interface Sharing {
   /** the version the customer sees, or none yet */
   latest: QuoteVersionRow | null
   link: ShareLinkRow | null
+  /** the "what changed" note of the next version, written from the changes; '' when there are none */
+  autoNote: string
   /** the approvals of that version (67_quotes_agreement.sql): an older version's no longer count */
   approvals: ApprovalRow[]
   /** why that version cannot be approved now, in the database's words (quotes.approve_blocker); null when it can */
@@ -227,7 +231,7 @@ export interface Sharing {
 }
 
 export async function getSharing(quoteId: string): Promise<Sharing> {
-  const [v, l, a, u, g] = await Promise.all([
+  const [v, l, a, u, g, d] = await Promise.all([
     quotes()
       .from('quote_versions')
       .select('id, quote_id, version, change_note, published_at')
@@ -238,6 +242,7 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
     quotes().from('approvals').select('version, side, method, name, note, created_at').eq('quote_id', quoteId),
     quotes().rpc('approve_blocker', { p_quote: quoteId }),
     quotes().rpc('contract_gaps'),
+    quotes().rpc('version_changes', { p_quote: quoteId }),
   ])
   for (const res of [v, l, a, u]) if (res.error) throw new Error(res.error.message)
   const latest = (v.data?.[0] as QuoteVersionRow | undefined) ?? null
@@ -246,7 +251,8 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
     link: (l.data as ShareLinkRow | null) ?? null,
     approvals: ((a.data ?? []) as ApprovalRow[]).filter((r) => r.version === latest?.version),
     blocker: typeof u.data === 'string' ? u.data : null,
-    // advice only: without it the tab still works
+    // advice only, both: without them the tab still works
+    autoNote: d.data ? whatChanged(d.data as VersionChanges) : '',
     gaps: (g.data as Sharing['gaps'] | null) ?? { fees: [], signature: false },
   }
 }
@@ -446,6 +452,13 @@ export async function markSignedPaper(contract: ContractRow, path: string, name:
     p_path: path,
     p_name: name,
   })
+  if (error) throw new Error(error.message)
+  return data as ContractRow
+}
+
+/** Lev Yam's signature alone closes a contract the customer will not sign; the contract as it now stands. */
+export async function signWithoutCustomer(contract: ContractRow): Promise<ContractRow> {
+  const { data, error } = await quotes().rpc('sign_without_customer', { p_contract: contract.id, p_seen: contract.updated_at })
   if (error) throw new Error(error.message)
   return data as ContractRow
 }

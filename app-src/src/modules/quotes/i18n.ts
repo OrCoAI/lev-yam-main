@@ -2,9 +2,10 @@
 // customer data and stays as entered). Hebrew is the source; Arabic follows the
 // platform register. Months/day names use the Levantine set.
 import { makeDictHook } from '../../lib/i18n'
+import type { Door } from './board'
 import { LIMITS } from './contract'
 import type { TemplateProblem } from './contract'
-import type { ContractStatus, Stage, StepKey, Turn, Vertical } from './types'
+import type { ContractStatus, Gap, Stage, StepKey, Turn, Vertical } from './types'
 
 // the contract's limits as the strings print them (8,000): the numbers are the database's own
 const L = Object.fromEntries(Object.entries(LIMITS).map(([k, v]) => [k, v.toLocaleString('en-US')])) as Record<keyof typeof LIMITS, string>
@@ -22,6 +23,13 @@ export interface StepText {
   sub: (f: StepFacts) => string
   /** the button's words, where the step has one */
   go?: string
+}
+
+interface GapText {
+  title: string
+  /** the version published last, and the last one the customer opened */
+  sub: (v: number, seen: number | null) => string
+  go: string
 }
 
 const he = {
@@ -82,7 +90,7 @@ const he = {
   fEventType: 'סוג האירוע',
   fEventDate: 'תאריך האירוע',
   fGuests: 'מספר משתתפים',
-  fHours: 'שעות (לדוגמה 09:00–16:00)',
+  fHours: 'שעות',
   creating: 'יוצר...',
   create: 'צור הצעה',
   tabSignature: 'חתימה',
@@ -167,6 +175,9 @@ const he = {
   shNone: 'עוד לא פורסמה גרסה. הלקוח רואה רק גרסה שפורסמה, אף פעם לא את מה שנערך כאן.',
   shPublished: (v: number, d: string) => `גרסה ${v} פורסמה ב־${d}. מה שמשתנה כאן מגיע ללקוח רק בפרסום הבא.`,
   shNoteLabel: 'מה השתנה (יוצג ללקוח, לא חובה)',
+  shNoteAuto: 'נכתב אוטומטית לפי מה שהשתנה מאז הגרסה שהלקוח מכיר. אפשר לערוך.',
+  shNoteByHand: 'נערך ידנית, ולא יתעדכן עם שינויים נוספים.',
+  shNoteReset: 'חזרה לנוסח האוטומטי',
   shPublishBtn: (v: number) => `פרסום גרסה ${v}`,
   shNoLines: 'אין שורות בהצעה. הוסיפו לפחות שורה אחת כדי לפרסם.',
   shWaitSave: 'מחכים שהשמירה תסתיים…',
@@ -362,6 +373,11 @@ const he = {
   sgTitle: 'ההסכם נחתם',
   sgOnLink: 'נחתם בקישור',
   sgOnPaper: 'נחתם על נייר',
+  sgByUs: 'נסגר בחתימת לב ים, ללא חתימת הלקוח',
+  sgAloneTitle: 'הלקוח לא חותם?',
+  sgAloneHint: 'אפשר לסגור את ההסכם בחתימה השמורה שלך בלבד, על סמך אישור ההצעה של הלקוח. בהסכם ייכתב שהלקוח לא חתם. ההסכם יינעל, האירוע יאושר והתשלומים יתוכננו. עד אז הלקוח עדיין יכול לחתום בקישור.',
+  sgAloneGo: 'סגירה בחתימה שלי, בלי חתימת הלקוח',
+  sgAloneConfirm: 'לסגור את ההסכם בחתימה שלך, בלי חתימת הלקוח? אחרי זה אי אפשר לשנות או למחוק אותו, והלקוח לא יוכל לחתום.',
   sgNoRecord: 'נחתם לפני שנשמר רישום חתימה, או שאין לכם הרשאה לראות אותו.',
   sgName: 'שם החותם',
   sgAt: 'מתי',
@@ -474,6 +490,24 @@ const he = {
     },
     expired_old: { title: 'תוקף ההצעה עבר', sub: () => 'אפשר להעביר אותה לארכיון, או לבנות ללקוח הצעה חדשה.' },
   } as Record<StepKey, StepText>,
+  gap: {
+    changed: {
+      title: 'הלקוח רואה גרסה ישנה!',
+      sub: (v: number) => `ההצעה שונתה אחרי שגרסה ${v} פורסמה. עד שהעדכון יפורסם, אצל הלקוח נשארת גרסה ${v}, בלי השינויים.`,
+      go: 'לפרסום העדכון',
+    },
+    unseen: {
+      title: 'הלקוח עוד לא ראה את הגרסה החדשה!',
+      sub: (v: number, seen: number | null) =>
+        seen ? `גרסה ${v} פורסמה, אבל הלקוח פתח רק את גרסה ${seen}.` : `גרסה ${v} פורסמה, והלקוח עוד לא פתח את הקישור.`,
+      go: 'לשליחה ללקוח',
+    },
+  } as Record<Gap, GapText>,
+  gapPill: { changed: 'הלקוח רואה גרסה ישנה', unseen: 'הלקוח לא ראה את העדכון' } as Record<Gap, string>,
+  statusByHand: 'שינוי מיידי',
+  statusByRecord: 'נקבע ברישום הפרטים',
+  door: { agreed: 'סוכמה: לרישום האישור', signed: 'נחתמה: לרישום החתימה', deposit: 'מקדמה שולמה: לרישום התשלום', paid: 'שולמה במלואה: לרישום התשלום' } as Record<Door['stage'], string>,
+  turnAria: 'סינון לפי תור',
   remind: 'תזכורת בוואטסאפ',
   remindApprove: (name: string, url: string) => `שלום${name ? ` ${name}` : ''}, הצעת המחיר מלב ים מחכה לאישור שלך כאן: ${url}`,
   remindSign: (name: string, url: string) => `שלום${name ? ` ${name}` : ''}, ההסכם עם לב ים מחכה לחתימה שלך כאן: ${url}`,
@@ -569,7 +603,7 @@ const ar: QuotesStrings = {
   fEventType: 'نوع الفعالية',
   fEventDate: 'تاريخ الفعالية',
   fGuests: 'عدد المشاركين',
-  fHours: 'الساعات (مثلاً 09:00–16:00)',
+  fHours: 'الساعات',
   creating: 'جارٍ الإنشاء...',
   create: 'إنشاء العرض',
   tabSignature: 'التوقيع',
@@ -654,6 +688,9 @@ const ar: QuotesStrings = {
   shNone: 'لم تُنشر نسخة بعد. الزبون يرى نسخة منشورة فقط، ولا يرى أبدًا ما يُعدَّل هنا.',
   shPublished: (v: number, d: string) => `نُشرت النسخة ${v} في ${d}. ما يتغيّر هنا يصل للزبون في النشر التالي فقط.`,
   shNoteLabel: 'ما الذي تغيّر (يظهر للزبون، اختياري)',
+  shNoteAuto: 'يُكتب تلقائيًا بالعبرية حسب ما تغيّر منذ النسخة التي يعرفها الزبون. يمكن تعديله.',
+  shNoteByHand: 'عُدّل يدويًا، ولن يتحدّث مع تغييرات إضافية.',
+  shNoteReset: 'العودة إلى النص التلقائي',
   shPublishBtn: (v: number) => `نشر النسخة ${v}`,
   shNoLines: 'لا توجد بنود في العرض. أضيفوا بندًا واحدًا على الأقل للنشر.',
   shWaitSave: 'بانتظار انتهاء الحفظ…',
@@ -848,6 +885,11 @@ const ar: QuotesStrings = {
   sgTitle: 'الاتفاقية موقّعة',
   sgOnLink: 'تم التوقيع بالرابط',
   sgOnPaper: 'تم التوقيع على ورق',
+  sgByUs: 'أُغلقت بتوقيع ليف يام، بدون توقيع الزبون',
+  sgAloneTitle: 'الزبون لا يوقّع؟',
+  sgAloneHint: 'يمكن إغلاق الاتفاقية بتوقيعك المحفوظ فقط، استنادًا إلى موافقة الزبون على العرض. سيُكتب في الاتفاقية أن الزبون لم يوقّع. ستُقفل الاتفاقية، وتُثبَّت المناسبة وتُخطَّط الدفعات. حتى ذلك الحين يستطيع الزبون التوقيع عبر الرابط.',
+  sgAloneGo: 'إغلاق بتوقيعي، بدون توقيع الزبون',
+  sgAloneConfirm: 'إغلاق الاتفاقية بتوقيعك، بدون توقيع الزبون؟ بعد ذلك لا يمكن تغييرها أو حذفها، ولن يستطيع الزبون التوقيع.',
   sgNoRecord: 'تم التوقيع قبل حفظ سجل التوقيع، أو ليس لديكم صلاحية لرؤيته.',
   sgName: 'اسم الموقّع',
   sgAt: 'متى',
@@ -960,6 +1002,24 @@ const ar: QuotesStrings = {
     },
     expired_old: { title: 'انتهت صلاحية العرض', sub: () => 'يمكن نقله إلى الأرشيف، أو بناء عرض جديد للزبون.' },
   },
+  gap: {
+    changed: {
+      title: 'الزبون يرى نسخة قديمة!',
+      sub: (v: number) => `تغيّر العرض بعد نشر النسخة ${v}. إلى أن يُنشر التحديث تبقى عند الزبون النسخة ${v}، بدون التغييرات.`,
+      go: 'لنشر التحديث',
+    },
+    unseen: {
+      title: 'الزبون لم يرَ النسخة الجديدة بعد!',
+      sub: (v: number, seen: number | null) =>
+        seen ? `نُشرت النسخة ${v}، لكن الزبون فتح النسخة ${seen} فقط.` : `نُشرت النسخة ${v}، والزبون لم يفتح الرابط بعد.`,
+      go: 'للإرسال إلى الزبون',
+    },
+  } as Record<Gap, GapText>,
+  gapPill: { changed: 'الزبون يرى نسخة قديمة', unseen: 'الزبون لم يرَ التحديث' } as Record<Gap, string>,
+  statusByHand: 'تغيير فوري',
+  statusByRecord: 'تتحدد بتسجيل التفاصيل',
+  door: { agreed: 'متفق عليه: لتسجيل الموافقة', signed: 'موقّع: لتسجيل التوقيع', deposit: 'دُفع العربون: لتسجيل الدفعة', paid: 'مدفوع بالكامل: لتسجيل الدفعة' } as Record<Door['stage'], string>,
+  turnAria: 'تصفية حسب الدور',
   remind: 'تذكير في واتساب',
   remindApprove: (name: string, url: string) => `مرحبا${name ? ` ${name}` : ''}، عرض السعر من ليف يام بانتظار موافقتك هنا: ${url}`,
   remindSign: (name: string, url: string) => `مرحبا${name ? ` ${name}` : ''}، الاتفاقية مع ليف يام بانتظار توقيعك هنا: ${url}`,

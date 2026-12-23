@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { formatDate } from './format'
 import { useQT } from './i18n'
 import { Nis, Num } from './link/format'
-import { NewPill, StagePill, StepLine, StepTitle } from './StagePills'
+import { GapPill, NewPill, StagePill, StepLine, StepTitle } from './StagePills'
 import type { NextStep, QuoteRow } from './types'
 
 type Board = Record<string, NextStep>
@@ -36,7 +36,7 @@ export function TodoCard({ todo, board }: { todo: QuoteRow[]; board: Board }) {
             {shown.map((q) => (
               <Link key={q.id} className="q-todo-row" to={`/quotes/${q.id}`}>
                 <b>
-                  <StepTitle next={board[q.id]} />
+                  <StepTitle next={board[q.id]} /> <GapPill next={board[q.id]} />
                 </b>
                 <small>
                   {q.customer_name}
@@ -64,6 +64,7 @@ export function QuoteLine({ q, next }: { q: QuoteRow; next: NextStep }) {
         <b>{q.customer_name || '—'}</b>
         <StagePill stage={next.stage} />
         <NewPill next={next} />
+        <GapPill next={next} />
       </span>
       <span className="q-line-sub">
         <Num>{q.quote_number}</Num>

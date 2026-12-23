@@ -12,8 +12,9 @@ import { useWrite, WriteNote } from './WriteNote'
 /** The customer's declaration, as the contract writes it: part of what is signed, shown over the signatures. */
 export function Declaration() {
   const { t } = useT()
-  const { q } = useLink()
-  if (!q.declaration) return null
+  const { s, q } = useLink()
+  // the customer's word, so not on a contract they did not sign
+  if (!q.declaration || s.signed?.method === 'owner') return null
   return (
     <div className="decl">
       <div className="small soft">{t('declTitle')}</div>

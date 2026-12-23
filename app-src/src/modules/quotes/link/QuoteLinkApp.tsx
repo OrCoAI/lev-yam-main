@@ -21,13 +21,16 @@ import { Num, WA_DISPLAY } from './format'
 import { LangContext, translate } from './i18n'
 import { LOGO } from './icons'
 import { DEMO, loadDemo, tokenOf, type Loaded } from './load'
-import { fetchLink, reportSeen, sendWrite, type LinkWrite } from './net'
+import { fetchLink, reportSeen, sendWrite, writeMark, type LinkWrite } from './net'
 import { guardPrints } from './print'
 import { withContract, type More } from './read'
 import { LinkContext, clauseAnchor, clauseOf, enter, lineAnchor, factRaw, hoursInOrder, packStrokes, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
+import { carry, inTheMiddle, keepNew, sameDoc } from './refresh'
 import { computeTotals } from './totals'
 import type { FoldKey, Lang, LinkState, View } from './types'
+import { UpdateBar, type Update } from './UpdateBar'
 import { useDemoHash } from './useDemoHash'
+import { usePoll } from './usePoll'
 import { hasContract, isSignedView, signedView } from './view'
 
 /**
@@ -36,6 +39,9 @@ import { hasContract, isSignedView, signedView } from './view'
  */
 type Scroll = 'top' | { ids: string[]; block: ScrollLogicalPosition; within?: string }
 
+/** how often an open page asks for its quote again: well under what a link may ask in a minute (link_open) */
+const ASK_MS = 20_000
+
 /** px of air kept under the sticky block */
 const TOP_AIR = 9
 
@@ -43,14 +49,6 @@ const nextSeq = (threads: LinkState['threads']): number => Math.max(0, ...Object
 
 const clearNew = (s: LinkState, id: string): LinkState['threads'] =>
   s.threads[id] ? { ...s.threads, [id]: s.threads[id].map((m) => ({ ...m, isNew: false })) } : s.threads
-
-/** An answer marks "new" from the customer's last visit, which this page's own load was: a message
- *  already on the page stays as it was, read or not yet. */
-const keepNew = (was: LinkState['threads'], now: LinkState['threads']): LinkState['threads'] => {
-  const seen = new Map(Object.values(was).flatMap((list) => list.map((m) => [m.seq, m.isNew] as const)))
-  // without a prototype, like the answer's own (read.ts)
-  return Object.assign(Object.create(null) as LinkState['threads'], Object.fromEntries(Object.entries(now).map(([id, list]) => [id, list.map((m) => ({ ...m, isNew: seen.get(m.seq) ?? m.isNew }))])))
-}
 
 /** A write's answer on the page: the conversation, and — when it sends them — the agreement and the
  *  contract, which also decide the view (the contract opens once both sides agreed, the signed view
@@ -78,11 +76,35 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
   const [attempt, setAttempt] = useState(0)
   // an approval or a signature met a newer quote: said on the card once the page has loaded it
   const [updated, setUpdated] = useState<null | 'due' | 'shown'>(null)
+  // a newer version came onto the page by itself, or waits because the customer is in the middle of something
+  const [news, setNews] = useState<Update | null>(null)
   const s = loaded?.state ?? null
   const isDemo = loaded?.isDemo ?? false
   const hasQuote = s !== null
   // the demo follows the fragment; a real link's page never does
   const showDemo = useDemoHash(loaded, setLoaded, DEMO && !sealed && !token)
+
+  // what is on the page, for an answer that arrives later, and the answer it came from
+  const onPage = useRef(s)
+  useEffect(() => {
+    onPage.current = s
+  }, [s])
+  // ...with the writes made by then: after one the page shows more, so the same answer is news again
+  const last = useRef({ raw: '', at: 0 })
+
+  /** An answer goes on the page; Lev Yam is told when it brought something to see: a version, a message. */
+  const show = useCallback(
+    (answer: { loaded: Loaded; raw: string }) => {
+      const was = onPage.current
+      const v = answer.loaded.state.quote.version
+      last.current = { raw: answer.raw, at: writeMark() }
+      setLoaded((prev) => (prev ? { ...answer.loaded, state: carry(prev.state, answer.loaded.state) } : answer.loaded))
+      setNews((n) => (was && was.quote.version !== v ? { kind: 'shown', version: v } : n?.kind === 'waits' ? null : n))
+      const fresh = Object.values(answer.loaded.state.threads).some((list) => list.some((m) => m.isNew))
+      if (token && (!was || was.quote.version !== v || fresh)) reportSeen(token, v)
+    },
+    [token],
+  )
 
   // A real link: one ask per attempt; the answer is shown as it came, or the matching card.
   useEffect(() => {
@@ -91,26 +113,8 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     void fetchLink(token, stop.signal).then((answer) => {
       if (stop.signal.aborted) return
       if (answer.kind === 'open') {
-        // a reload of the same link (a newer version, "try again") keeps the name given, the open
-        // form and the open thread, so what was typed is still there to send again. The signer's name
-        // and ID stay too, unless it is signed by now; what is signed is read and signed anew
-        setLoaded((prev) =>
-          prev
-            ? {
-                ...answer.loaded,
-                state: {
-                  ...answer.loaded.state,
-                  custName: prev.state.custName,
-                  editing: prev.state.editing,
-                  open: prev.state.open,
-                  threads: keepNew(prev.state.threads, answer.loaded.state.threads),
-                  sg: isSignedView(answer.loaded.state.view) ? answer.loaded.state.sg : { ...prev.state.sg, read: false },
-                },
-              }
-            : answer.loaded,
-        )
+        show(answer)
         setUpdated((u) => u && 'shown')
-        reportSeen(token, answer.loaded.state.quote.version)
       } else {
         // a link that closed while its page was open takes the quote off the screen; a failed
         // ask again keeps what is already shown
@@ -119,7 +123,25 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       }
     })
     return () => stop.abort()
-  }, [token, attempt])
+  }, [token, attempt, show])
+
+  // Lev Yam's side shows by itself: a new version, a reply, their approval, a payment. An answer that
+  // would take away what the customer is in the middle of waits, and the page says so.
+  usePoll(token !== null && hasQuote, ASK_MS, async () => {
+    // an answer asked for before a write began or ended is older than the page
+    const at = writeMark()
+    const answer = await fetchLink(token ?? '')
+    const now = onPage.current
+    if (writeMark() !== at || !now || answer.kind === 'failed') return
+    if (answer.kind === 'closed') {
+      setLoaded(null)
+      setCard('closed')
+    } else if (answer.raw !== last.current.raw || last.current.at !== at) {
+      const typed = [...document.querySelectorAll('textarea')].some((el) => el.value.trim())
+      if (!sameDoc(now, answer.loaded.state) && inTheMiddle(now, typed)) setNews({ kind: 'waits' })
+      else show(answer)
+    }
+  })
 
   // Another fragment on a real link's page — typed, or followed from another link — is a new
   // page: it reloads from scratch, so nothing of this quote stays on screen with another address.
@@ -129,19 +151,6 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [token])
-  // The customer approved and waits for Lev Yam: coming back to the page asks again, so the contract
-  // is there once Lev Yam has approved too. Not over a message being written: the contract's page
-  // has other forms, and what was typed would go.
-  const waiting = s?.view === 'quote' && s.agreement.you
-  useEffect(() => {
-    if (!token || !waiting) return
-    const onShow = () => {
-      const typing = [...document.querySelectorAll('textarea')].some((el) => el.value.trim())
-      if (document.visibilityState === 'visible' && !typing) setAttempt((n) => n + 1)
-    }
-    document.addEventListener('visibilitychange', onShow)
-    return () => document.removeEventListener('visibilitychange', onShow)
-  }, [token, waiting])
   // the scroll the last action asked for; a new object each time, so the effect below runs once per ask
   const [scrollAsk, setScrollAsk] = useState<{ want: Scroll } | null>(null)
 
@@ -463,6 +472,7 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
               </button>
             </div>
           </header>
+          {ctx && news && <UpdateBar news={news} onLoad={() => setAttempt((n) => n + 1)} onClose={() => setNews(null)} />}
         </div>
 
         {ctx ? (

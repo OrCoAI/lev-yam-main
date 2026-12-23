@@ -8,7 +8,7 @@ import { translate } from './link/i18n'
 import { TickIcon } from './link/icons'
 import { linkUrl, waUrl } from './share-url'
 import { StepTitle } from './StagePills'
-import type { NextStep, QuoteRow } from './types'
+import type { Gap, NextStep, QuoteRow } from './types'
 
 interface Props {
   row: QuoteRow
@@ -49,6 +49,25 @@ export default function NextCard({ row, next, can, onGo, token }: Props) {
           {qt.remind}
         </a>
       ) : null}
+    </section>
+  )
+}
+
+/** The loudest thing on the quote screen: what Lev Yam sees here is not what the customer has. */
+export function GapAlert({ gap, next, onGo }: { gap: Gap; next: NextStep; onGo?: () => void }) {
+  const qt = useQT()
+  const text = qt.gap[gap]
+  return (
+    <section className="qe-gap" data-g={gap} role="alert">
+      <div>
+        <h2>{text.title}</h2>
+        <p>{text.sub(next.version ?? 0, next.seen)}</p>
+      </div>
+      {onGo && (
+        <button type="button" className="btn-primary" onClick={onGo}>
+          {text.go}
+        </button>
+      )}
     </section>
   )
 }

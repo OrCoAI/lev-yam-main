@@ -100,7 +100,9 @@ function mockStep(row: Row): NextStep {
   const past = q.event_date !== null && q.event_date < today
   const stage: Stage = ['draft', 'sent', 'approved'].includes(q.status) && contract?.status === 'signed' ? 'signed' : stageOfStatus(q.status)
   const say = (who: Turn, step: StepKey, more: Partial<NextStep> = {}): NextStep =>
-    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status), ...more })
+    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status),
+      gap: null, seen: (link?.seen_version as number | null | undefined) ?? null,
+      rev: JSON.stringify([q, contract, version, link]), ...more })
   if (q.archived) return say('none', 'archived')
   if (stage === 'declined') return say('none', 'declined')
   if (stage === 'paid') return old ? say('done', 'done') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
@@ -375,7 +377,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       const row: Row = {
         id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, quote_id: quote.id,
         contract_number: 'C-' + quote.quote_number, status: 'draft', generated_date: today,
-        sent_date: null, signed_date: null, signed_name: null, content,
+        sent_date: null, signed_date: null, signed_name: null, signed_method: null, content,
       }
       db.contracts.push(row)
       return json(row)
@@ -411,6 +413,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       quote.status = 'sent'
       return json(v)
     }
+    if (rpc[1] === 'version_changes') return json(null)
     if (rpc[1] === 'contract_gaps') return json({ fees: ['דמי ניקיון חריג'], signature: false })
     if (rpc[1] === 'set_share_link') {
       const body = (await req.json()) as { p_quote: string; p_action: string }

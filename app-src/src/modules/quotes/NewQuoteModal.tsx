@@ -13,7 +13,8 @@ const EMPTY = {
   event_type: '',
   event_date: '',
   guests: '',
-  hours: '',
+  // the usual hours of an event, so most quotes need no typing here
+  hours: '09:00–16:00',
   lead_source_id: '',
 }
 type FormState = typeof EMPTY
@@ -84,6 +85,8 @@ export default function NewQuoteModal({
             {f.required ? ' *' : ''}
             <input
               type={f.type ?? 'text'}
+              // a range in a right-to-left field would read backwards
+              {...(f.key === 'hours' && { dir: 'ltr', style: { textAlign: 'end' } })}
               value={form[f.key]}
               onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
               autoFocus={f.key === 'customer_name'}

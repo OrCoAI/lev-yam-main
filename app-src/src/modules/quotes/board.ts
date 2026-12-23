@@ -27,6 +27,18 @@ export const PLACE: Partial<Record<StepKey, Place>> = {
   expenses: 'money',
 }
 
+/** what this user may do, as the places ask it (the database checks again) */
+export interface May {
+  manage: boolean
+  contracts: boolean
+  money: boolean
+}
+export const canGo = (place: Place, may: May): boolean =>
+  place === 'contract' ? may.contracts : place === 'pay' ? may.manage && may.money : place === 'share' ? may.manage : place === 'money' ? may.money : true
+
+/** How often a staff screen asks the board whether anything moved. */
+export const STAFF_ASK_MS = 10_000
+
 /** A stored status in the stages' words. */
 export const stageOfStatus = (s: QuoteStatus): Stage => (s === 'approved' ? 'agreed' : s)
 
@@ -43,15 +55,42 @@ export const stepFacts = (n: NextStep): StepFacts => ({
 /** by event day, a quote with no date last */
 export const byDay = (a: QuoteRow, b: QuoteRow): number => (a.event_date ?? '9').localeCompare(b.event_date ?? '9')
 
-export type Filter = 'us' | Stage | null
+/** whose turn and which stage: two questions, asked apart or together */
+export interface Filter {
+  mine: boolean
+  stage: Stage | null
+}
 
-export const passes = (n: NextStep, f: Filter): boolean => f === null || (f === 'us' ? n.who === 'us' : n.stage === f)
+export const passes = (n: NextStep, f: Filter): boolean => (!f.mine || n.who === 'us') && (f.stage === null || n.stage === f.stage)
 
-/** What is Lev Yam's to do: what is late first, then by event day. */
-export const todoOf = (quotes: QuoteRow[], board: Record<string, NextStep>): QuoteRow[] =>
-  quotes
-    .filter((q) => board[q.id].who === 'us')
-    .sort((a, b) => Number(board[b.id].late) - Number(board[a.id].late) || byDay(a, b))
+/** The stages that are set by recording what happened — an approval, a signature, a payment — and
+ *  where that is recorded. The status menu offers them beside the ones a tap alone sets. */
+export interface Door {
+  stage: 'agreed' | 'signed' | 'deposit' | 'paid'
+  place: Place
+}
+export const doorsOf = (n: NextStep, vertical: boolean, may: May): Door[] => stagesAhead(n, vertical).filter((d) => canGo(d.place, may))
+
+function stagesAhead(n: NextStep, vertical: boolean): Door[] {
+  if (!vertical || n.who === 'none') return []
+  if (n.stage === 'sent' && n.version !== null) return [{ stage: 'agreed', place: 'share' }]
+  if (n.stage === 'agreed') return [{ stage: 'signed', place: 'contract' }]
+  if (n.stage === 'signed' && n.step === 'deposit') return [{ stage: 'deposit', place: 'pay' }]
+  if (n.stage === 'signed' || n.stage === 'deposit') return [{ stage: 'paid', place: 'pay' }]
+  return []
+}
+
+/** Nothing on the home moved between two answers of the board. */
+export function sameBoard(a: Record<string, NextStep>, b: Record<string, NextStep>): boolean {
+  const ids = Object.keys(a)
+  return ids.length === Object.keys(b).length && ids.every((id) => JSON.stringify(a[id]) === JSON.stringify(b[id]))
+}
+
+/** What is Lev Yam's to do: what is late first, then where the customer has another version, then by event day. */
+export const todoOf = (quotes: QuoteRow[], board: Record<string, NextStep>): QuoteRow[] => {
+  const rank = (q: QuoteRow): number => (board[q.id].late ? 0 : board[q.id].gap ? 1 : 2)
+  return quotes.filter((q) => board[q.id].who === 'us').sort((x, y) => rank(x) - rank(y) || byDay(x, y))
+}
 
 /** The customer's steps (ADR 0091), by their names on the customer's page, and the one they are at:
  *  -1 before the quote reached them, past the last once all is paid. */

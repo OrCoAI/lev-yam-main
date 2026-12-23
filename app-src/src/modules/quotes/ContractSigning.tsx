@@ -2,14 +2,16 @@
 // signing on the link — the ID or company number, the address, the device and the signature as
 // drawn; for one on paper, the signed file, opened through a short-lived address (never shown in
 // an <img>). Before: Lev Yam's fallback, a paper signature recorded with the signed file
-// (68_quotes_signing.sql, quotes.mark_signed_paper). The record is read with quotes.contracts and
+// (68_quotes_signing.sql, quotes.mark_signed_paper), or a contract the customer will not sign closed
+// with Lev Yam's own signature (quotes.sign_without_customer, the owner role's alone). The record is read with quotes.contracts and
 // quotes.view; without them the card says only what the contract row says.
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { markSignedPaper, SIGNED_FILE_TYPES, signedFileOk, signedFileUrl, uploadSignedFile } from './api'
+import { markSignedPaper, SIGNED_FILE_TYPES, signedFileOk, signedFileUrl, signWithoutCustomer, uploadSignedFile } from './api'
 import { formatDate } from './format'
 import { useQT } from './i18n'
 import { Drawn } from './link/ContractDoc'
 import { Num } from './link/format'
+import { isSignaturePng } from './link/read'
 import { IMG } from './link/icons'
 import type { ContractRow, SignatureRow } from './types'
 
@@ -56,7 +58,7 @@ function Record({ row, sig }: { row: ContractRow; sig: SignatureRow | null | und
     <section className="qe-card qe-stack">
       <h2 className="qe-h">
         <img src={IMG.signedTitle} alt="" />
-        {sig ? (sig.method === 'link' ? qt.sgOnLink : qt.sgOnPaper) : qt.sgTitle}
+        {sig ? ({ link: qt.sgOnLink, paper: qt.sgOnPaper, owner: qt.sgByUs }[sig.method]) : qt.sgTitle}
       </h2>
       {sig === null && <p className="qe-hint">{qt.sgNoRecord}</p>}
       <div className="qe-facts">
@@ -86,6 +88,7 @@ function Record({ row, sig }: { row: ContractRow; sig: SignatureRow | null | und
           <Drawn strokes={sig.strokes} />
         </div>
       )}
+      {sig?.method === 'owner' && isSignaturePng(sig.owner_signature) && <img className="sg-us" src={sig.owner_signature} alt="" />}
       {path && (
         <div className="qe-row">
           <FileButton path={path} />
@@ -151,11 +154,43 @@ function PaperForm({ row, customer, disabled, onSigned }: { row: ContractRow; cu
   )
 }
 
+/** Lev Yam closes the contract with its own signature: the customer approved the quote and will not sign. */
+function AloneForm({ row, disabled, onSigned }: { row: ContractRow; disabled: boolean; onSigned: (row: ContractRow) => void }) {
+  const qt = useQT()
+  const [busy, setBusy] = useState(false)
+  const close = async () => {
+    if (!confirm(qt.sgAloneConfirm)) return
+    setBusy(true)
+    try {
+      onSigned(await signWithoutCustomer(row))
+    } catch (err) {
+      alert((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="qe-card qe-stack">
+      <h2 className="qe-h">
+        <img src={IMG.sign} alt="" />
+        {qt.sgAloneTitle}
+      </h2>
+      <p className="qe-hint">{qt.sgAloneHint}</p>
+      <div className="qe-row">
+        <button type="button" className="btn-ghost qe-sm" disabled={disabled || busy} onClick={() => void close()}>
+          {qt.sgAloneGo}
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export default function ContractSigning({
   row,
   sig,
   customer,
   canContracts,
+  canAlone,
   disabled,
   onSigned,
 }: {
@@ -165,10 +200,18 @@ export default function ContractSigning({
   /** the name the paper form starts with */
   customer: string
   canContracts: boolean
+  /** may close it with Lev Yam's signature alone */
+  canAlone: boolean
   /** something else is on its way: nothing is recorded meanwhile */
   disabled: boolean
   onSigned: (row: ContractRow) => void
 }) {
   if (row.status === 'signed') return <Record row={row} sig={sig} />
-  return canContracts ? <PaperForm row={row} customer={customer} disabled={disabled} onSigned={onSigned} /> : null
+  if (!canContracts) return null
+  return (
+    <>
+      <PaperForm row={row} customer={customer} disabled={disabled} onSigned={onSigned} />
+      {canAlone && <AloneForm row={row} disabled={disabled} onSigned={onSigned} />}
+    </>
+  )
 }

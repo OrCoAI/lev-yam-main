@@ -35,6 +35,12 @@ export function NewPill({ next }: { next: NextStep }) {
   return next.unseen > 0 ? <span className="q-new">{qt.newFrom(next.unseen)}</span> : null
 }
 
+/** The customer has another version than Lev Yam sees; nothing when they have the same. */
+export function GapPill({ next }: { next: NextStep }) {
+  const qt = useQT()
+  return next.gap && <span className="q-gap">{qt.gapPill[next.gap]}</span>
+}
+
 /** The step on one line: whose turn, and what. */
 export function StepLine({ next }: { next: NextStep }) {
   return (

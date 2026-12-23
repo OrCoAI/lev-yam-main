@@ -111,13 +111,13 @@ export function SigBoxes({ frame }: { frame?: ReactNode }) {
         <div className="small soft">{t('sigYou')}</div>
         {signed.strokes && signed.strokes.length > 0 ? (
           <Drawn strokes={signed.strokes} />
-        ) : signed.method === 'paper' ? (
-          <div className="sig-paper soft small">{t('signedPaper')}</div>
+        ) : signed.method !== 'link' ? (
+          <div className="sig-paper soft small">{t(signed.method === 'paper' ? 'signedPaper' : 'signedAlone')}</div>
         ) : (
           isDemo && <Scribble d="M20 60c30-40 40 30 70-10s30 40 60 0 50 30 110-20" stroke="#1a3340" />
         )}
         {isDemo && <DemoMark />}
-        <div className="sig-name">{signed.name}</div>
+        <div className="sig-name">{signed.method === 'owner' ? q.parties.customer : signed.name}</div>
       </div>
       <div className="sig">
         {frame}
@@ -150,7 +150,7 @@ export function PartiesLine({ className }: { className: string }) {
   return <p className={className}>{tn('partiesFull', { co: <b>{company}</b>, c: <b>{customer || '________'}</b> })}</p>
 }
 
-/** When the contract was signed — the day, and the time when the signing recorded one — and how, on paper. */
+/** When the contract was signed — the day, and the time when the signing recorded one — and how, when not on this page. */
 export function SignedOn() {
   const { t, tn } = useT()
   const { s } = useLink()
@@ -159,7 +159,7 @@ export function SignedOn() {
   return (
     <>
       {tn(time ? 'signedOn' : 'signedOnDay', { d: <Num>{d}</Num>, t: <Num>{time}</Num> })}
-      {method === 'paper' && <> · {t('signedPaper')}</>}
+      {method !== 'link' && <> · {t(method === 'paper' ? 'signedPaper' : 'signedAlone')}</>}
     </>
   )
 }

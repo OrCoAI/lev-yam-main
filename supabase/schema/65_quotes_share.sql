@@ -316,6 +316,41 @@ begin
 end
 $$;
 
+-- What publishing now would change for the customer: the version they know and
+-- the quote as it is stored now, both as a version holds them. The version they
+-- know is the last one they opened on the link, or the latest published when
+-- they opened none: what they skipped is still new to them. Null before the
+-- first version, and when nothing changed since the latest. The screen writes
+-- the "what changed" note from it (what-changed.ts); it stores nothing.
+create or replace function quotes.version_changes(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q      quotes.quotes;
+  latest jsonb;
+  known  jsonb;
+  doc    jsonb;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select v.doc into latest from quotes.quote_versions v
+  where v.quote_id = p_quote order by v.version desc limit 1;
+  if not found then
+    return null;
+  end if;
+  select * into q from quotes.quotes where id = p_quote;
+  doc := quotes.version_doc(q);
+  if doc = latest then
+    return null;
+  end if;
+  select v.doc into known from quotes.quote_versions v
+  join quotes.share_links l on l.quote_id = v.quote_id and l.seen_version = v.version
+  where v.quote_id = p_quote;
+  return jsonb_build_object('before', coalesce(known, latest), 'now', doc);
+end
+$$;
+
 -- The link: 'create' (one per quote; a quote that has one gets it back, so a
 -- second tap never replaces what was sent), 'enable', 'disable', 'replace'
 -- (a new token: the old address stops working at once).
@@ -567,6 +602,8 @@ revoke all on function quotes.link_open(text, text, integer) from public, anon, 
 
 revoke all on function quotes.publish_version(uuid, integer, text) from public, anon, authenticated;
 grant execute on function quotes.publish_version(uuid, integer, text) to authenticated;
+revoke all on function quotes.version_changes(uuid) from public, anon, authenticated;
+grant execute on function quotes.version_changes(uuid) to authenticated;
 revoke all on function quotes.set_share_link(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.set_share_link(uuid, text) to authenticated;
 revoke all on function quotes.extend_validity(uuid, date) from public, anon, authenticated;

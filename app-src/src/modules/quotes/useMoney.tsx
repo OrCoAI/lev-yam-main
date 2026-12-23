@@ -26,7 +26,8 @@ export function useMoney(quoteId: string, at: string | null) {
     getMoney(quoteId).then(
       (m) => {
         if (!alive || writes.current.n !== n) return
-        setMoney(m)
+        // the same figures keep their object: nothing that follows them runs again
+        setMoney((was) => (JSON.stringify(was) === JSON.stringify(m) ? was : m))
         setError('')
       },
       (e: Error) => alive && writes.current.n === n && setError(e.message),

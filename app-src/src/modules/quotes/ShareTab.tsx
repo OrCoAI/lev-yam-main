@@ -19,8 +19,8 @@ import { linkUrl, waUrl } from './share-url'
 import type { Money } from './useMoney'
 import type { ContractRow, LinkAction, QuoteRow } from './types'
 import { useIsraelToday } from './useToday'
+import { NOTE_MAX } from './what-changed'
 
-const NOTE_MAX = 300
 /** how the customer approved outside the link, as Lev Yam records it (quotes.approvals.note) */
 const HOW_MAX = 140
 
@@ -39,6 +39,8 @@ const when = (iso: string): string => {
 
 interface Props {
   row: QuoteRow
+  /** the board's mark: the tab reads the sharing again when it moves */
+  rev: string
   /** the quote has at least one line */
   hasLines: boolean
   /** it has a cancellation policy: the contract's clause points at it */
@@ -64,14 +66,17 @@ interface Props {
   canWriteMoney: boolean
 }
 
-export default function ShareTab({ row, hasLines, hasCancellation, ready, locked, sharingOn, validityDays, onRow, contract, onContract, onPublished, books, canContracts, canSeeMoney, canWriteMoney }: Props) {
+export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, locked, sharingOn, validityDays, onRow, contract, onContract, onPublished, books, canContracts, canSeeMoney, canWriteMoney }: Props) {
   const qt = useQT()
   const { lang } = useI18n()
   const today = useIsraelToday()
   const [sharing, setSharing] = useState<Sharing | null>(null)
+  // said only while there is nothing to show: a later read that fails leaves the tab as it was
+  const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [note, setNote] = useState('')
+  // what Lev Yam wrote in the "what changed" note; null: the one written from the changes stands
+  const [note, setNote] = useState<string | null>(null)
   const [until, setUntil] = useState(row.valid_until ?? '')
   const [copied, setCopied] = useState(false)
   // the form that records the customer's approval by phone: closed (null) or what is typed in it
@@ -81,13 +86,14 @@ export default function ShareTab({ row, hasLines, hasCancellation, ready, locked
     let alive = true
     getSharing(row.id)
       .then((s) => alive && setSharing(s))
-      .catch((e: Error) => alive && setError(e.message))
+      .catch((e: Error) => alive && setLoadError(e.message))
     return () => {
       alive = false
     }
-  }, [row.id])
+    // `ready`: a change just saved is in what the note says, without waiting for the next ask
+  }, [row.id, rev, ready])
 
-  if (!sharing) return <div className="qe-card muted">{error || qt.loading}</div>
+  if (!sharing) return <div className="qe-card muted">{loadError || qt.loading}</div>
 
   /** What the tab shows, read again as stored: the sharing, the quote, its contract. */
   const reload = () =>
@@ -111,7 +117,7 @@ export default function ShareTab({ row, hasLines, hasCancellation, ready, locked
     setBusy(false)
   }
 
-  const { latest, link, approvals, blocker, gaps } = sharing
+  const { latest, link, approvals, blocker, gaps, autoNote } = sharing
   const next = (latest?.version ?? 0) + 1
   const ours = approvals.find((a) => a.side === 'owner')
   const theirs = approvals.find((a) => a.side === 'customer')
@@ -129,9 +135,10 @@ export default function ShareTab({ row, hasLines, hasCancellation, ready, locked
     // what the new version undoes, said before it is done
     if ((approvals.length > 0 || unsigned) && !confirm(qt.apPublishConfirm)) return
     return run(async () => {
-      await publishVersion(row.id, latest?.version ?? 0, note)
+      // the note goes out as the quote is stored this moment, not as the tab last read it
+      await publishVersion(row.id, latest?.version ?? 0, note ?? (await getSharing(row.id)).autoNote)
       onPublished()
-      setNote('')
+      setNote(null)
       setHow(null)
       // publishing sets the validity on the first version
       setUntil((await getQuote(row.id)).valid_until ?? '')
@@ -182,8 +189,18 @@ export default function ShareTab({ row, hasLines, hasCancellation, ready, locked
           <>
             <label className="qe-field">
               {qt.shNoteLabel}
-              <textarea rows={2} maxLength={NOTE_MAX} value={note} onChange={(e) => setNote(e.target.value)} />
+              <textarea rows={3} dir="rtl" maxLength={NOTE_MAX} value={note ?? autoNote} onChange={(e) => setNote(e.target.value)} />
             </label>
+            {autoNote && (
+              <div className="qe-row">
+                <span className="qe-hint">{note === null ? qt.shNoteAuto : qt.shNoteByHand}</span>
+                {note !== null && (
+                  <button type="button" className="btn-ghost qe-sm" onClick={() => setNote(null)}>
+                    {qt.shNoteReset}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="qe-row">
               <button type="button" className="btn-primary qe-sm" disabled={!idle || !hasLines} onClick={publish}>
                 {qt.shPublishBtn(next)}

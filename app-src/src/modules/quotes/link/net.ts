@@ -42,15 +42,15 @@ async function call(ask: Record<string, unknown>, signal?: AbortSignal): Promise
 
 /** open: the published version · closed: the link opens nothing (unknown, off, replaced, over) ·
  *  failed: no answer that could be read (offline, too many asks, a fault) — worth trying again */
-type LinkAnswer = { kind: 'open'; loaded: Loaded } | { kind: 'closed' } | { kind: 'failed' }
+type LinkAnswer = { kind: 'open'; loaded: Loaded; /** the answer as it came, to tell one that says nothing new */ raw: string } | { kind: 'closed' } | { kind: 'failed' }
 
-export async function fetchLink(token: string, signal: AbortSignal): Promise<LinkAnswer> {
+export async function fetchLink(token: string, signal?: AbortSignal): Promise<LinkAnswer> {
   try {
     const res = await call({ action: 'view', token }, signal)
     if (res.status === 404) return { kind: 'closed' }
     if (!res.ok) return { kind: 'failed' }
     const loaded = readLink(res.body)
-    return loaded ? { kind: 'open', loaded } : { kind: 'failed' }
+    return loaded ? { kind: 'open', loaded, raw: JSON.stringify(res.body) } : { kind: 'failed' }
   } catch {
     return { kind: 'failed' }
   }
@@ -81,8 +81,21 @@ export type LinkWrite =
   | { action: 'approve'; version: number; name: string }
   | { action: 'sign'; version: number; hash: string; name: string; id: string; strokes: Stroke[] }
 
+// the page's writes begun and ended so far
+let writes = 0
+export const writeMark = (): number => writes
+
 /** A message, a change request, the approval or the signature. The page shows what the answer says, never what it sent. */
-export async function sendWrite(token: string, write: LinkWrite): Promise<WriteAnswer> {
+export async function sendWrite(token: string, body: LinkWrite): Promise<WriteAnswer> {
+  writes++
+  try {
+    return await postWrite(token, body)
+  } finally {
+    writes++
+  }
+}
+
+async function postWrite(token: string, write: LinkWrite): Promise<WriteAnswer> {
   try {
     const { status, ok, body } = await call({ ...write, token })
     if (ok) {

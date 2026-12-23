@@ -122,11 +122,11 @@ export interface SignedInfo {
   /** dd.mm.yyyy and HH:MM in Israel; the time is '' for a signing that recorded none */
   d: string
   t: string
-  /** on this page, or on paper (recorded by Lev Yam) */
-  method: 'link' | 'paper'
+  /** on this page, on paper (recorded by Lev Yam), or by Lev Yam alone: the customer did not sign */
+  method: 'link' | 'paper' | 'owner'
   /** the signature drawn on the link; none on paper */
   strokes: Stroke[] | null
-  /** Lev Yam's signature, added when the customer signed: a PNG data URL, or none saved then */
+  /** Lev Yam's signature, added at the signing: a PNG data URL, or none saved then */
   us: string | null
 }
 

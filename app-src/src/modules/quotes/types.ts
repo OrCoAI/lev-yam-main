@@ -188,6 +188,8 @@ export interface ContractRow {
   sent_date: string | null
   signed_date: string | null
   signed_name: string | null
+  /** how it was signed, readable without the signing record; null before, and for one signed before the record existed */
+  signed_method: SignatureRow['method'] | null
   /** the signed file in quotes-docs, for a contract signed on paper (or imported) */
   document_path: string | null
   content: Record<string, unknown>
@@ -198,14 +200,15 @@ export interface ContractRow {
 /** The record of a signing (quotes.contract_signatures): read with quotes.contracts and quotes.view. */
 export interface SignatureRow {
   contract_id: string
-  method: 'link' | 'paper'
+  /** 'owner': closed by Lev Yam's signature alone, the customer did not sign */
+  method: 'link' | 'paper' | 'owner'
   version: number | null
   signer_name: string
   /** nine digits; on the link only */
   id_number: string | null
   /** the signature drawn on the link, as the database rebuilt it */
   strokes: Stroke[] | null
-  /** Lev Yam's signature added when the customer signed: a PNG data URL */
+  /** Lev Yam's signature at that moment (never on paper): a PNG data URL */
   owner_signature: string | null
   ip: string | null
   user_agent: string | null
@@ -279,6 +282,9 @@ export type StepKey =
   | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'done' | 'declined' | 'archived'
   | 'old_draft' | 'old_sent' | 'collect_old' | 'expired_old'
 
+/** changed since it was published, or published anew and not opened yet */
+export type Gap = 'changed' | 'unseen'
+
 /** One quote's place and next step (quotes.board). No screen works these out for itself. */
 export interface NextStep {
   id: string
@@ -297,4 +303,10 @@ export interface NextStep {
   version: number | null
   /** both sides approved the latest version */
   agreed: boolean
+  /** the customer has another version than Lev Yam sees; null: the same one */
+  gap: Gap | null
+  /** the latest version the customer opened on the link */
+  seen: number | null
+  /** moves with anything the quote's screens show */
+  rev: string
 }

@@ -10,7 +10,9 @@
 --      signature as strokes, the time, the address and the device, the hash of
 --      the contract signed and Lev Yam's signature as it stood at that moment;
 --      on paper ('paper', the owner's fallback) the name, the signed file in
---      quotes-docs and the user who recorded it.
+--      quotes-docs and the user who recorded it; closed by Lev Yam alone
+--      ('owner', the customer did not sign) Lev Yam's signature and the user
+--      who closed it. The signer's name then says so wherever it is shown.
 --    * The terms of a contract (quotes.contract_terms) are exactly what the link
 --      shows: the parties, Lev Yam's signer, the key facts, the clauses and the
 --      customer's declaration. The link carries their hash; signing sends it
@@ -22,7 +24,8 @@
 --      every writer of both keeps (publishing deletes an unsigned contract under
 --      the quote's lock) — and a second signature is refused.
 --    * quotes.link_sign — the quote-link Edge Function's call; quotes.mark_signed_paper
---      — Lev Yam's, with the signed file. The link's contract now carries its hash and,
+--      — Lev Yam's, with the signed file; quotes.sign_without_customer — Lev Yam's
+--      alone, for holders of quotes.sign_alone (the owner role). The link's contract now carries its hash and,
 --      once signed, the signature (quotes.link_contract, redefined here).
 --    * The money of a quote: no total below zero, no deposit past 100%, and a
 --      signed or paid quote's lines and totals never change (checked on every
@@ -51,7 +54,7 @@ create table if not exists quotes.contract_signatures (
   quote_id        uuid not null references quotes.quotes(id) on delete cascade,
   -- the published version the customer signed on the link; null on paper
   version         integer,
-  method          text not null check (method in ('link', 'paper')),
+  method          text not null,
   signer_name     text not null check (char_length(signer_name) between 1 and 80),
   -- an Israeli ID or company number, nine digits, its check digit right (quotes.id_number)
   id_number       text check (id_number ~ '^[0-9]{9}$'),
@@ -73,6 +76,17 @@ create table if not exists quotes.contract_signatures (
   check (method <> 'paper' or (document_path is not null and by_user is not null and id_number is null
                                and strokes is null and owner_signature is null and ip is null and user_agent is null))
 );
+-- apart from the table, so a table made before a kind was added takes it too
+alter table quotes.contract_signatures
+  drop constraint if exists contract_signatures_method_check,
+  drop constraint if exists contract_signatures_owner_check,
+  add constraint contract_signatures_method_check check (method in ('link', 'paper', 'owner')),
+  add constraint contract_signatures_owner_check
+    check (method <> 'owner' or (owner_signature is not null and by_user is not null and version is not null and id_number is null
+                                 and strokes is null and document_path is null and ip is null and user_agent is null));
+-- how the contract was signed, on the contract itself: the record is read only with
+-- quotes.contracts, and whoever sees the contract must see that the customer did not sign it
+alter table quotes.contracts add column if not exists signed_method text;
 create index if not exists contract_signatures_quote_idx on quotes.contract_signatures (quote_id);
 
 -- A signing is a legal record: never changed, never removed (the signed
@@ -356,6 +370,7 @@ begin
   update quotes.contracts
   set status = 'signed',
       signed_name = p_name,
+      signed_method = p_method,
       signed_at = v_at,
       signed_date = (v_at at time zone 'Asia/Jerusalem')::date,
       document_path = p_path
@@ -467,21 +482,18 @@ begin
 end
 $$;
 
--- Lev Yam records a contract signed on paper, with the signed file already
--- uploaded to quotes-docs under the quote's folder (50_storage.sql), the name
--- of who signed it, and the moment the screen last read the contract — a
--- contract changed since is refused. Needs quotes.contracts and quotes.view,
--- as building one does. Returns the contract as it now stands.
-create or replace function quotes.mark_signed_paper(p_contract uuid, p_seen timestamptz, p_path text, p_name text)
-returns quotes.contracts language plpgsql security definer
+-- The contract Lev Yam is about to record as signed: its quote and then itself
+-- locked, and refused when it is signed already, changed since the screen read
+-- it (p_seen), not what both sides approved, or held by quotes.sign_blocker.
+-- The caller has checked the permissions.
+create or replace function quotes.contract_to_sign(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql volatile
 set search_path = pg_catalog, quotes
 as $$
 declare
   qid uuid;
   c   quotes.contracts;
 begin
-  perform core.require('quotes.contracts');
-  perform core.require('quotes.view');
   select quote_id into qid from quotes.contracts where id = p_contract;
   -- the quote first, as every writer of both
   perform 1 from quotes.quotes where id = qid for update;
@@ -501,14 +513,72 @@ begin
   if quotes.sign_blocker(c) is not null then
     raise exception '%', quotes.sign_blocker(c);
   end if;
+  return c;
+end
+$$;
+
+-- Lev Yam records a contract signed on paper, with the signed file already
+-- uploaded to quotes-docs under the quote's folder (50_storage.sql), the name
+-- of who signed it, and the moment the screen last read the contract. Needs
+-- quotes.contracts and quotes.view, as building one does. Returns the contract
+-- as it now stands.
+create or replace function quotes.mark_signed_paper(p_contract uuid, p_seen timestamptz, p_path text, p_name text)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  c := quotes.contract_to_sign(p_contract, p_seen);
   if quotes.talk_text_problem(p_name, 80, true) is not null then
     raise exception 'כתבו בשורה אחת, עד 80 תווים, את שם החותם / اكتبوا بسطر واحد، حتى 80 حرفًا، اسم الموقّع';
   end if;
-  if p_path is null or p_path !~ ('^' || qid::text || '/signed-[0-9]{13}\.(pdf|jpg|png)$')
+  if p_path is null or p_path !~ ('^' || c.quote_id::text || '/signed-[0-9]{13}\.(pdf|jpg|png)$')
      or not exists (select 1 from storage.objects o where o.bucket_id = 'quotes-docs' and o.name = p_path) then
     raise exception 'הקובץ החתום לא נמצא — העלו אותו שוב / لم يُعثر على الملف الموقّع — ارفعوه مجددًا';
   end if;
   return quotes.sign_contract(c, 'paper', quotes.talk_trim(p_name), p_path => p_path, p_by => auth.uid());
+end
+$$;
+
+insert into core.permissions (key, module, action, label) values
+  ('quotes.sign_alone', 'quotes', 'sign_alone', 'סגירת הסכם בחתימת לב ים, בלי חתימת הלקוח')
+on conflict (key) do nothing;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.sign_alone'
+where r.key = 'owner'
+on conflict do nothing;
+
+-- Lev Yam closes a contract the customer will not sign: with Lev Yam's own
+-- signature, as the settings hold it now, and never as if the customer had
+-- signed. The customer's approval of the version it is built from is what
+-- stands behind it, so a quote never published and approved is refused. Needs
+-- quotes.sign_alone, the owner role's alone, beside what building one needs.
+create or replace function quotes.sign_without_customer(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c    quotes.contracts;
+  v_us text;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  perform core.require('quotes.sign_alone');
+  c := quotes.contract_to_sign(p_contract, p_seen);
+  if not quotes.is_agreed(c.quote_id) then
+    raise exception 'בלי חתימת הלקוח סוגרים רק הסכם להצעה שפורסמה ושהלקוח אישר / بدون توقيع الزبون تُغلق فقط اتفاقية لعرض منشور وافق عليه الزبون';
+  end if;
+  select o.owner_signature into v_us from quotes.owner_secrets o
+  where o.id and quotes.owner_signature_ok(o.owner_signature);
+  if v_us is null then
+    raise exception 'אין חתימה שמורה של לב ים — שמרו אותה בהגדרות / لا يوجد توقيع محفوظ لليف يام — احفظوه في الإعدادات';
+  end if;
+  return quotes.sign_contract(c, 'owner',
+    left(coalesce(nullif(btrim(c.content ->> 'signer'), ''), 'לב ים'), 45) || ' (לב ים, ללא חתימת הלקוח)',
+    p_version => quotes.latest_version(c.quote_id), p_us => v_us, p_by => auth.uid());
 end
 $$;
 
@@ -541,6 +611,9 @@ grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
 revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;
 revoke all on function quotes.link_contract(uuid) from public, anon, authenticated;
 
+revoke all on function quotes.contract_to_sign(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function quotes.sign_without_customer(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function quotes.sign_without_customer(uuid, timestamptz) to authenticated;
 revoke all on function quotes.mark_signed_paper(uuid, timestamptz, text, text) from public, anon, authenticated;
 grant execute on function quotes.mark_signed_paper(uuid, timestamptz, text, text) to authenticated;
 
