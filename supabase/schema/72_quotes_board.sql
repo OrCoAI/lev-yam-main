@@ -40,9 +40,7 @@ as $$
 declare
   today    date := quotes.local_today();
   lines    boolean := coalesce(jsonb_typeof(q.content -> 'items') = 'array' and jsonb_array_length(q.content -> 'items') > 0, false);
-  -- built before the vertical editor: it is never shared or published. Some old quotes carry only
-  -- their totals, with no lines; an empty draft is a new quote.
-  old_form boolean := not quotes.is_vertical(q.content) and (lines or q.status <> 'draft');
+  old_form boolean := quotes.is_old_form(q.content, q.status);
   c        quotes.contracts;
   signed   boolean;
   sharing  boolean := (select s.sharing_enabled from quotes.settings s where s.id);
@@ -135,7 +133,7 @@ begin
     elsif ver is not null and (not lines or quotes.unpublished_changes(q.id)) then
       -- publishing asks for a validity that has not passed
       if q.valid_until < today then step := 'extend'; day := q.valid_until; else step := 'publish_update'; end if;
-    elsif ver is not null and quotes.sign_blocker(c) is not null then
+    elsif quotes.sign_blocker(c) is not null then
       step := 'contract_fix';
     elsif q.event_date <= today then
       -- it took place, or does today, unsigned: no payment can be recorded until it is signed

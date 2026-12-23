@@ -54,6 +54,12 @@ own schema, RLS policies that call `core.has_permission('<module>.<action>')`.
   row (a label, a seed), an RLS policy, a column grant, or a file that never ran — so probe each
   such change with its own `select` (e.g. `pg_policies`, `information_schema.column_privileges`,
   the row itself). On staging the deploy's audit is advisory; the manual run above is the check.
+  **Order, where files redefine each other:** the quotes files go in as `62` → `64` → `65` → `66` → `67` → `68` →
+  `50_storage.sql` (the signed file's policies: the audit does not see policies) → `71` → `63` → `72` → `73`. Re-applying one of them alone brings back its older form of what a later one
+  redefined, so the later ones follow it again. `73_quotes_lockdown.sql` is last always, and just before
+  the client that needs it is deployed. **The way back:** `undo/73_quotes_lockdown_undo.sql` reopens the
+  direct writes for a client reverted to the one before it (a file run by hand, never by a build); then
+  reload the schema, and expect the grant audit to report those writes until `73` is applied again.
   Never `psql -f` against a tier — it autocommits statement by statement (locally, `psql -1 -f`).
 
 ## Local development (Docker stack)
@@ -201,6 +207,24 @@ repo's `workflow_dispatch` workflows on any ref; it cannot push code, read secre
 or change settings. The `github.ref` job guards on both deploy workflows and the
 `github-pages` environment's `main`-only branch policy are what keep a dispatch
 from publishing anything but the tier's own branch.
+
+## The quote link (`quote-link`)
+
+The customer's page at `/quote/` has one backend, this function ([ADR 0083](../docs/decisions/0083-a-customer-reaches-one-quote-through-a-private-link-own-surface-capability-access-through-one-function.md)).
+It has no secret of its own: Supabase gives it `SUPABASE_URL` and the service-role key.
+
+```bash
+supabase functions deploy quote-link --no-verify-jwt --use-api --project-ref <ref>
+```
+
+- **After the schema, before the page:** the function calls `quotes.link_*`, and the page expects the
+  function's newest answer.
+- **`--no-verify-jwt` is right here:** a customer has no session. The token in the body is the key, the
+  function refuses other origins, and `quotes.link_rate` limits the asks per caller and per link.
+- **Off for everyone, no deploy:** `update quotes.settings set sharing_enabled = false`; every link then
+  answers as one that does not exist. The hard stop is `supabase functions delete quote-link`.
+- Its log lines carry the action, the step and the outcome, never a token, a name or an address
+  (ARCHITECTURE §6b).
 
 ## Edge Function telemetry — none until the 2027-04-01 review
 

@@ -163,6 +163,11 @@ begin
   if new.status is not distinct from old.status then
     return new;
   end if;
+  -- an old quote that kept only its totals would open as a new, empty one. (One with no total either
+  -- is a draft of the old page that nothing was written in: it may be a draft again, and be built.)
+  if old.final_price is not null and quotes.is_old_form(old.content, old.status) and not quotes.is_old_form(new.content, new.status) then
+    raise exception 'הצעה מהמבנה הקודם אינה חוזרת לטיוטה — שינוי הוא הצעה חדשה / عرض من الشكل السابق لا يعود مسودة — التغيير عرض جديد';
+  end if;
   if new.status in ('draft', 'sent', 'expired') and quotes.is_signed(new.id) then
     raise exception 'ההסכם של ההצעה נחתם — אפשר לסמן אותה כסוכמה או כנדחתה / وُقّعت اتفاقية العرض — يمكن تعليمه كمتفق عليه أو كمرفوض';
   end if;

@@ -43,6 +43,7 @@ const dict = {
   'resetPassword.success': { he: 'הסיסמה נשמרה. מעבירים אתכם למערכת…', ar: 'تم حفظ كلمة المرور. جارٍ تحويلكم إلى النظام…' },
   'layout.system': { he: 'מערכת', ar: 'نظام' },
   'layout.signOut': { he: 'יציאה', ar: 'خروج' },
+  'layout.leaveUnsaved': { he: 'יש שינויים שלא נשמרו. לצאת בלי לשמור אותם?', ar: 'هناك تغييرات لم تُحفظ. هل تريدون الخروج دون حفظها؟' },
   'preview.viewingAs': { he: 'תצוגה כמשתמש:', ar: 'عرض كمستخدم:' },
   'preview.exit': { he: 'חזרה לתצוגה שלי', ar: 'العودة لعرضي' },
   // role display names now live in core.roles.label_he/label_ar (the single

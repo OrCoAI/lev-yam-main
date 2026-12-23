@@ -173,6 +173,15 @@ begin
   raise notice 'ok: %', label;
 end $$;
 
+-- Mark contracts signed with no signature behind them, for a test about something else (as postgres):
+-- the lockdown (73) refuses it, and has its own section. A real signing goes through sign_contract.
+create function pg_temp.sign_by_hand(variadic quote_ids uuid[]) returns void language plpgsql as $$
+begin
+  alter table quotes.contracts disable trigger quotes_contracts_signed_has_record;
+  update quotes.contracts set status = 'signed' where quote_id = any (quote_ids);
+  alter table quotes.contracts enable trigger quotes_contracts_signed_has_record;
+end $$;
+
 -- The shared "locked-out" baseline — what an identity with ZERO module grants
 -- must (not) see. Runs under whatever identity become()/become_anon() set last.
 create function pg_temp.assert_locked_out(prefix text)
@@ -1032,12 +1041,20 @@ select pg_temp.assert_raises('manager: discount kind "other" still requires a wr
           'oh_charge',0,'extras_total',0,'discount',20,'grand_total',-20,'tip',0,
           'discount_kind','other'),
         '[]'::jsonb) $q$, 'לפרט את סיבת ההנחה');
-select pg_temp.assert_raises('manager: SIGNED contract rejects UPDATE (immutable)',
+-- the lockdown (73) refuses the write itself; the immutability stands behind it, for every writer
+select pg_temp.assert_denied('manager: a contract is not updated by hand',
+  $q$ update quotes.contracts set signed_name = 'tampered'
+      where id = 'cccccccc-0000-0000-0000-000000000002' $q$);
+select pg_temp.assert_denied('manager: ...nor deleted',
+  $q$ delete from quotes.contracts where id = 'cccccccc-0000-0000-0000-000000000002' $q$);
+reset role;
+select pg_temp.assert_raises('SIGNED contract rejects UPDATE (immutable), even for the table''s owner',
   $q$ update quotes.contracts set signed_name = 'tampered'
       where id = 'cccccccc-0000-0000-0000-000000000002' $q$, 'כבר נחתם');
-select pg_temp.assert_raises('manager: SIGNED contract rejects DELETE (immutable)',
+select pg_temp.assert_raises('SIGNED contract rejects DELETE (immutable), even for the table''s owner',
   $q$ delete from quotes.contracts
       where id = 'cccccccc-0000-0000-0000-000000000002' $q$, 'לא ניתן למחוק');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_denied('manager: cannot write core catalog (roles)',
   $q$ insert into core.roles (key, label_he) values ('rls-test-role', 'nope') $q$);
 select pg_temp.assert_noop('manager: role_permissions delete is a silent noop',
@@ -1385,12 +1402,13 @@ select pg_temp.assert_ok('manager: adds a lead source',
   $q$ insert into quotes.lead_sources (label) values ('rls-test lead 2') $q$);
 select pg_temp.assert_denied('manager: cannot delete a lead source',
   $q$ delete from quotes.lead_sources where id = 'cccccccc-0000-0000-0000-0000000000c1' $q$);
+insert into quotes.quotes (customer_name) values ('rls-test lead quote');
 select pg_temp.assert_ok('manager: picks a lead source on a quote',
   $q$ update quotes.quotes set lead_source_id = 'cccccccc-0000-0000-0000-0000000000c1'
-      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+      where customer_name = 'rls-test lead quote' $q$);
 select pg_temp.assert_fk_denied('manager: a quote cannot name a lead source that does not exist',
   $q$ update quotes.quotes set lead_source_id = gen_random_uuid()
-      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+      where customer_name = 'rls-test lead quote' $q$);
 
 -- the trigger: a status flip or a note never recomputes a stored total …
 select pg_temp.assert_ok('manager: a status change on the old-style quote',
@@ -1398,14 +1416,16 @@ select pg_temp.assert_ok('manager: a status change on the old-style quote',
       where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
 select pg_temp.assert_num('totals: a status change keeps the stored total',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 999);
--- … but writing a total, or the content, derives it from the lines
-select pg_temp.assert_ok('manager: writes a total by hand',
+-- … but writing a total, or the content, derives it from the lines. As the table's owner from here:
+-- the rules below hold for every writer, and what a client may write at all is the lockdown's (73)
+reset role;
+select pg_temp.assert_ok('totals: writes a total by hand',
   $q$ update quotes.quotes set final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
 select pg_temp.assert_num('totals: a hand-written total is replaced by the lines'' total',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1180);
 select pg_temp.assert_num('totals: the subtotal is derived too',
   (select subtotal from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1000);
-select pg_temp.assert_ok('manager: creates a quote with lines and a made-up total',
+select pg_temp.assert_ok('totals: creates a quote with lines and a made-up total',
   $q$ insert into quotes.quotes (id, quote_number, customer_name, content, final_price, deposit_pct)
       values ('cccccccc-0000-0000-0000-0000000000b2', 'RLS-TEST-NEW', 'rls-test new',
               '{"layout":"verticals","items":[{"vertical":"venue","qty":"1","price":"1005"}],
@@ -1414,16 +1434,14 @@ select pg_temp.assert_num('totals: a new quote stores its lines'' total',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1005);
 select pg_temp.assert_num('totals: and its content''s deposit percent',
   (select deposit_pct from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 30);
-select pg_temp.assert_ok('manager: creates a quote with no body yet',
+select pg_temp.assert_ok('totals: creates a quote with no body yet',
   $q$ insert into quotes.quotes (id, quote_number, customer_name, final_price)
       values ('cccccccc-0000-0000-0000-0000000000b3', 'RLS-TEST-EMPTY', 'rls-test empty', 5) $q$);
 select pg_temp.assert_rows('totals: a quote with no lines has no total',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b3' and final_price is null $q$, 1);
 -- one quote takes both shapes of body below; the rule that a layout stays (71) has its own check
-reset role;
 alter table quotes.quotes disable trigger quotes_quotes_layout_stays;
-select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
-select pg_temp.assert_ok('manager: replaces a body with one that has no lines',
+select pg_temp.assert_ok('totals: replaces a body with one that has no lines',
   $q$ update quotes.quotes set content = '{"greeting":"x"}' where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_rows('totals: content without lines clears the stored total',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2' and final_price is null and deposit_pct is null $q$, 1);
@@ -1460,7 +1478,7 @@ select pg_temp.assert_raises('totals: ...and a deposit with three decimals',
 select pg_temp.assert_raises('totals: ...and a VAT rate with four decimals',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"vatRate":0.1785}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
-select pg_temp.assert_ok('manager: a VAT rate of three decimals is a rate the column stores',
+select pg_temp.assert_ok('totals: a VAT rate of three decimals is a rate the column stores',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"vatRate":0.175,"depositPct":"12.50"}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: ...and is the rate the total is computed with',
@@ -1471,12 +1489,12 @@ select pg_temp.assert_raises('totals: ...and a VAT switch that is not true or fa
 select pg_temp.assert_raises('totals: ...a JSON null included',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":{"showVat":null}}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'כן או לא');
-select pg_temp.assert_ok('manager: a vertical quote whose tweaks hold no switch is saved',
+select pg_temp.assert_ok('totals: a vertical quote whose tweaks hold no switch is saved',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":"none"}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: ...with VAT, the default',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1180);
-select pg_temp.assert_ok('manager: an old flat quote keeps any switch',
+select pg_temp.assert_ok('totals: an old flat quote keeps any switch',
   $q$ update quotes.quotes set content = '{"items":[{"qty":1,"price":1000}],"tweaks":{"showVat":0}}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: ...read by its truthiness, as the old page read it',
@@ -1496,7 +1514,7 @@ select pg_temp.assert_raises('totals: ...a quantity that is missing',
 select pg_temp.assert_raises('totals: ...and a quantity that is true',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":true,"price":10}]}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
-select pg_temp.assert_ok('manager: saves a vertical quote the way the editor writes it',
+select pg_temp.assert_ok('totals: saves a vertical quote the way the editor writes it',
   $q$ update quotes.quotes set content = '{"layout":"verticals","items":[
         {"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":1000},
         {"id":"b","vertical":"food","name":"y","desc":"","qty":2.5,"price":99.9}],
@@ -1505,13 +1523,12 @@ select pg_temp.assert_ok('manager: saves a vertical quote the way the editor wri
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: the editor''s quote stores its total to the agora',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1327.23);
-select pg_temp.assert_ok('manager: an old flat quote still takes a price written as text',
+select pg_temp.assert_ok('totals: an old flat quote still takes a price written as text',
   $q$ update quotes.quotes set content = '{"items":[{"qty":"1","price":"1,250 ₪"}],"tweaks":{"showVat":false}}'
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: ...read the way the old page read it',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1250);
 
-reset role;
 alter table quotes.quotes enable trigger quotes_quotes_layout_stays;
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 
@@ -1819,7 +1836,7 @@ select pg_temp.assert_raises('contract text: ...nor a line''s name or origin',
         '[{"key":"cap","value":"1","note":"","src":"quote"}]') from quotes.contracts
       where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
 select pg_temp.assert_ok('manager: marks the contract sent',
-  $q$ update quotes.contracts set status = 'sent' where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
 select pg_temp.assert_ok('manager: edits the contract''s clauses and a template line',
   $q$ select quotes.save_contract_text(id,
         '[{"id":"a","title":"T1","text":"X1 edited"},{"id":"new","title":"T3","text":"X3"}]',
@@ -1838,7 +1855,7 @@ select pg_temp.assert_ok('manager: the quote changes',
   $q$ update quotes.quotes set customer_name = 'rls-test contract renamed', guests = ''
       where id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
 select pg_temp.assert_ok('manager: marks the contract sent again',
-  $q$ update quotes.contracts set status = 'sent' where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
 select pg_temp.assert_ok('manager: refreshes the contract from the quote, keeping its text',
   $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'refresh') $q$);
 select pg_temp.assert_rows('contract: the quote''s lines and the appendix follow the quote; the edited text stays; a draft again',
@@ -1930,18 +1947,12 @@ where r.key = 'rls-quotes-reader';
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000007');
 select pg_temp.assert_raises('contracts without quotes.view: cannot build a contract, which reads the whole quote',
   $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000003'::uuid) $q$, '(quotes.view)');
-select pg_temp.assert_rows('contracts without quotes.view: reads no contract (the write policies grant no SELECT)',
+select pg_temp.assert_rows('contracts without quotes.view: reads no contract',
   $q$ select 1 from quotes.contracts $q$, 0);
-do $$
-declare got jsonb;
-begin
-  -- an update that reads a column needs the select policy too: it reaches no row, so returns nothing
-  update quotes.contracts set status = status where id = 'cccccccc-0000-0000-0000-000000000002' returning content into got;
-  if got is not null then
-    raise exception 'FAIL: contracts without quotes.view: an update returned a contract';
-  end if;
-  raise notice 'ok: contracts without quotes.view: ...nor through an update that returns it';
-end $$;
+select pg_temp.assert_denied('contracts without quotes.view: ...nor through an update that returns it',
+  $q$ update quotes.contracts set status = status where id = 'cccccccc-0000-0000-0000-000000000002' returning content $q$);
+select pg_temp.assert_raises('contracts without quotes.view: cannot mark a contract sent, which returns it whole',
+  $q$ select quotes.set_contract_status('cccccccc-0000-0000-0000-000000000002'::uuid, 'sent') $q$, '(quotes.view)');
 select pg_temp.assert_raises('contracts without quotes.view: cannot edit a contract''s text, which returns it whole',
   $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-000000000002'::uuid, '[]', '[]') $q$, '(quotes.view)');
 reset role;
@@ -3682,10 +3693,12 @@ select pg_temp.assert_raises('signed: a new version is refused',
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000006c1', 1, '') $q$, 'ההסכם נחתם');
 select pg_temp.assert_raises('signed: the lines do not change',
   $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+reset role;
 select pg_temp.assert_ok('signed: a total written by hand is worked out again from the lines',
   $q$ update quotes.quotes set deposit_pct = 50, final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
 select pg_temp.assert_rows('signed: ...so it stays as signed',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and deposit_pct <> 50 and final_price <> 1 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_ok('signed: a note still does',
   $q$ update quotes.quotes set notes = 'rls after signing' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
 select pg_temp.assert_ok('signed: ...and the same content written again changes nothing, so it passes',
@@ -3694,6 +3707,11 @@ select pg_temp.assert_ok('paid: an unsigned quote marked paid by hand (an old qu
   $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$);
 select pg_temp.assert_raises('paid: ...keeps its lines',
   $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '60') where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$, 'הצעה שנחתמה או שולמה');
+reset role;   -- the money rules (68), for every writer; a client meets the lockdown's (73) first
+select pg_temp.assert_raises('signed: the lines are frozen for the table''s owner too (68)',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '61') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('paid: ...and those of a paid one',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '61') where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$, 'הצעה שנחתמה או שולמה');
 select pg_temp.assert_raises('money: a deposit past 100% is refused, in words',
   $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '150') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'המקדמה היא בין 0');
 select pg_temp.assert_raises('money: ...and so is a total below zero (a credit line may not outweigh the rest)',
@@ -3701,7 +3719,6 @@ select pg_temp.assert_raises('money: ...and so is a total below zero (a credit l
 select pg_temp.assert_ok('money: a credit line within the total is fine',
   $q$ update quotes.quotes set content = jsonb_set(content, '{items}', content -> 'items' || '[{"id":"p2","vertical":"venue","name":"credit","desc":"","qty":1,"price":-10}]')
       where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
-reset role;
 -- the paper quote back as it was agreed (the paper signing below needs it so)
 update quotes.quotes set content = jsonb_set(content, '{items}',
     (select jsonb_agg(e order by o) from jsonb_array_elements(content -> 'items') with ordinality x(e, o) where e ->> 'id' <> 'p2'))
@@ -3827,7 +3844,7 @@ reset role;
 -- =====================================================================
 do $$
 declare
-  helpers text[] := array['quotes.is_vertical(jsonb)', 'quotes.event_of(uuid)', 'quotes.is_signed(uuid)', 'quotes.received(uuid,text)',
+  helpers text[] := array['quotes.is_vertical(jsonb)', 'quotes.is_old_form(jsonb,text)', 'quotes.event_of(uuid)', 'quotes.is_signed(uuid)', 'quotes.received(uuid,text)',
                           'quotes.planned_deposit(quotes.quotes)', 'quotes.deposit_due(uuid)', 'quotes.take_money(uuid,uuid)', 'quotes.book_amount(uuid)', 'quotes.require_money(boolean)',
                           'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
                           'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
@@ -3922,7 +3939,8 @@ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 -- 'paid' is not a choice
 select pg_temp.assert_raises('paid: a signed quote is not marked paid by hand',
   $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
-select pg_temp.assert_raises('paid: ...nor with a total of the client''s own',
+reset role;   -- columns a client no longer writes (73): the rule holds without that
+select pg_temp.assert_raises('paid: ...nor with a total of the writer''s own',
   $q$ update quotes.quotes set status = 'paid', final_price = 0 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
 select pg_temp.assert_raises('paid: ...nor by cancelling the plan in the same write',
   $q$ update quotes.quotes set status = 'paid', final_price = 0, event_confirmed = false where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
@@ -3933,6 +3951,7 @@ select pg_temp.assert_raises('paid: ...nor does an unsigned one drop its layout 
 select pg_temp.assert_raises('paid: ...nor is a shared quote born paid',
   $q$ insert into quotes.quotes (quote_number, customer_name, status, content)
       values ('RLS-TEST-BP', 'x', 'paid', '{"layout":"verticals","items":[]}') $q$, 'כשכל הסכום נרשם');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 -- what is refused
 select pg_temp.assert_raises('payment: the balance waits for the deposit',
   $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 118, current_date, 'bank') $q$, 'אחרי המקדמה');
@@ -3985,10 +4004,12 @@ select pg_temp.assert_rows('paid: the quote is paid, with the day of the last pa
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid' and paid_date = current_date $q$, 1);
 select pg_temp.assert_raises('paid: ...and no other status is chosen for it',
   $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
-select pg_temp.assert_raises('paid: ...nor with a total of the client''s own',
+reset role;
+select pg_temp.assert_raises('paid: ...nor with a total of the writer''s own',
   $q$ update quotes.quotes set status = 'declined', final_price = 99999999 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
 select pg_temp.assert_raises('paid: ...nor with none',
   $q$ update quotes.quotes set status = 'declined', final_price = null where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_raises('paid: ...so the lines stay as they were signed',
   $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
 select pg_temp.assert_raises('payment: the deposit is not taken back before the balance',
@@ -4146,13 +4167,11 @@ select pg_temp.assert_rows('profit: a discount is spread so the verticals sum to
       where (select sum((e ->> 'income')::numeric) from jsonb_array_elements(p) e)
           = (quotes.compute_totals('{"layout":"verticals","discountPct":33.33,"items":[{"id":"a","vertical":"venue","qty":1,"price":0.01},{"id":"b","vertical":"food","qty":1,"price":33.33},{"id":"c","vertical":"content","qty":3,"price":7.77}]}') ->> 'net')::numeric $q$, 1);
 -- a quote that comes to 0 is paid once signed, and may leave that; one with money in the books is not deleted
-select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
 insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
   values ('cccccccc-0000-0000-0000-0000000006c9', 'RLS-TEST-FREE', 'rls free', current_date + 20,
           '{"layout":"verticals","discountPct":100,"depositPct":30,"items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
-reset role;
 insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000006c9', 'draft', '{"v":2}');
-update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000006c9';
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000006c9');
 select pg_temp.assert_rows('paid: a signed quote that comes to 0 is paid at once',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c9' and status = 'paid' and final_price = 0 and paid_date is not null $q$, 1);
 select pg_temp.assert_rows('link: signed but never agreed, neither the contract nor a payment is shown',
@@ -4341,7 +4360,7 @@ alter table quotes.approvals enable trigger user;
 select pg_temp.is_next('approved with an approval missing: answered, not raised', 'agreed us approve');
 rollback to savepoint nx;
 
-update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b1');
 select pg_temp.is_next('signed', 'signed us deposit');
 select pg_temp.assert_rows('board: ...the deposit''s amount and day are the plan''s',
   $q$ select 1 from quotes.quotes q, quotes.next_step(q, true) s where q.id = 'cccccccc-0000-0000-0000-0000000007b1'
@@ -4474,14 +4493,22 @@ values ('cccccccc-0000-0000-0000-0000000007b2', 'RLS-TEST-BN', 'rls-test nodep',
        ('cccccccc-0000-0000-0000-0000000007b3', 'RLS-TEST-BL', 'rls-test late', 'approved', pg_temp.lines());
 insert into quotes.contracts (quote_id, status, content)
   select id, 'draft', '{"v":2}' from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+-- the contract holds the quote as it stands (sign_blocker, 68)
+create function pg_temp.refresh(qid uuid) returns void language sql as $$
+  update quotes.contracts c set content = c.content || jsonb_build_object('appendix', quotes.contract_appendix(q))
+  from quotes.quotes q where q.id = c.quote_id and q.id = qid $$;
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
 select pg_temp.is_next('approved outside the link: the contract is offered to sign', 'agreed customer sign', 'cccccccc-0000-0000-0000-0000000007b2');
 savepoint nx;
 update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('the date changed since the contract was built: refresh it', 'agreed us contract_fix', 'cccccccc-0000-0000-0000-0000000007b2');
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
 select pg_temp.is_next('the event''s day, still unsigned: ours', 'agreed us sign_now', 'cccccccc-0000-0000-0000-0000000007b2');
 update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
 select pg_temp.is_next('...and the day after', 'agreed us sign_now late', 'cccccccc-0000-0000-0000-0000000007b2');
 rollback to savepoint nx;
-update quotes.contracts set status = 'signed' where quote_id in ('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
 select pg_temp.is_next('no deposit, no date', 'signed us balance', 'cccccccc-0000-0000-0000-0000000007b2');
 update quotes.quotes set event_date = pg_temp.tdy() + 9 where id = 'cccccccc-0000-0000-0000-0000000007b2';
 select pg_temp.is_next('no deposit, the event ahead', 'signed later collect_later', 'cccccccc-0000-0000-0000-0000000007b2');
@@ -4489,7 +4516,7 @@ select pg_temp.is_next('no deposit, the event ahead', 'signed later collect_late
 insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
 values ('cccccccc-0000-0000-0000-0000000007b7', 'RLS-TEST-BW', 'rls-test whole', 'approved', pg_temp.tdy() + 9, pg_temp.lines() || '{"depositPct":100}');
 insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b7', 'draft', '{"v":2}');
-update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b7');
 select pg_temp.owner();
 select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b7', 'deposit', 50, pg_temp.tdy(), 'bank');
 reset role;
@@ -4572,13 +4599,200 @@ select pg_temp.is_ev('...its quote declined too', 'done -1', 'cccccccc-0000-0000
 update events.events set status = 'confirmed' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';
 select pg_temp.old('approved', 9);
 insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b4', 'draft', '{}');
-update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b4');
 select pg_temp.old('declined', 9);
 select pg_temp.old('paid', 9);
 select pg_temp.assert_rows('spine: ...declined and then paid by hand: every planned row is income',
   $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b4'
       and q.final_price = (select sum(n.amount) from finance.entries n join finance.expected e on n.source_ref like 'expected:' || e.id || '%' where e.source_ref like q.id || ':%' and e.status = 'fulfilled') $q$, 1);
 rollback to savepoint quotes_board;
+
+-- =====================================================================
+--  QUOTES: THE LOCKDOWN (73_quotes_lockdown.sql) — what a client may still write
+--  by hand. Every rule is checked as the manager, who holds every quotes permission.
+-- =====================================================================
+savepoint quotes_lockdown;
+select pg_temp.seed_actor();
+do $$
+declare
+  helpers text[] := array['quotes.signed_has_record()', 'quotes.assert_vertical_body(jsonb)', 'quotes.client_write()'];
+  bad     text;
+begin
+  select string_agg(r || ':' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(helpers) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: lockdown: a helper is open to a client role: %', bad;
+  end if;
+  if not has_function_privilege('authenticated', 'quotes.set_contract_status(uuid,text)', 'execute')
+     or has_function_privilege('anon', 'quotes.set_contract_status(uuid,text)', 'execute') then
+    raise exception 'FAIL: lockdown: set_contract_status is for signed-in users alone';
+  end if;
+  if has_any_column_privilege('authenticated', 'quotes.contracts', 'insert, update')
+     or has_table_privilege('authenticated', 'quotes.contracts', 'delete') then
+    raise exception 'FAIL: lockdown: a client can write quotes.contracts';
+  end if;
+  raise notice 'ok: lockdown: the helpers are closed, contracts take no direct write';
+end $$;
+select pg_temp.assert_rows('lockdown: contracts keep one policy, to read (30 alone brings the others back)',
+  $q$ select 1 from pg_policies where schemaname = 'quotes' and tablename = 'contracts' having string_agg(policyname, ',') = 'quotes_contracts_select' $q$, 1);
+select pg_temp.assert_rows('lockdown: exactly these quote columns are inserted by a client',
+  $q$ select 1 from pg_attribute where attrelid = 'quotes.quotes'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('authenticated', attrelid, attnum, 'insert')
+      having string_agg(attname, ',' order by attname) = 'contact_person,content,customer_name,email,event_date,event_type,guests,hours,lead_source_id,phone' $q$, 1);
+select pg_temp.assert_rows('lockdown: ...and exactly these updated',
+  $q$ select 1 from pg_attribute where attrelid = 'quotes.quotes'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('authenticated', attrelid, attnum, 'update')
+      having string_agg(attname, ',' order by attname) = 'archived,contact_person,content,customer_name,email,event_date,event_type,guests,hours,lead_source_id,notes,phone,prep_checklist,status' $q$, 1);
+
+-- LD-S signed · LD-P paid by hand · LD-F an old flat quote · LD-T an old one, only its totals kept
+create function pg_temp.ld(n text) returns uuid language sql stable as $$
+  select id from quotes.quotes where quote_number = 'RLS-LD-' || n $$;
+create function pg_temp.body(patch jsonb default '{}', line jsonb default '{}') returns jsonb language sql immutable as $$
+  select '{"layout":"verticals","vatRate":0.18,"discountPct":0,"depositPct":30}'::jsonb
+    || jsonb_build_object('items', jsonb_build_array('{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":100}'::jsonb || line)) || patch $$;
+insert into quotes.quotes (quote_number, customer_name, status, content)
+values ('RLS-LD-S', 'rls ld', 'approved', pg_temp.body()), ('RLS-LD-F', 'rls ld', 'sent', '{"items":[{"qty":1,"price":10}]}'),
+       ('RLS-LD-P', 'rls ld', 'approved', '{"items":[{"qty":1,"price":10}]}'), ('RLS-LD-T', 'rls ld', 'sent', '{}');
+-- a total with no lines, as the import left it: the totals trigger would clear it
+alter table quotes.quotes disable trigger quotes_quotes_totals;
+update quotes.quotes set final_price = 5000 where quote_number = 'RLS-LD-T';
+alter table quotes.quotes enable trigger quotes_quotes_totals;
+update quotes.quotes set status = 'paid' where id = pg_temp.ld('P');
+insert into quotes.contracts (quote_id, status, content) values (pg_temp.ld('S'), 'draft', '{"v":2}'), (pg_temp.ld('F'), 'draft', '{}');
+
+-- a contract: sent, and a draft again
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('contract status: staff cannot',
+  $q$ select quotes.set_contract_status(gen_random_uuid(), 'sent') $q$, 'quotes.contracts');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('contract status: the manager marks it sent',
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = pg_temp.ld('F') $q$);
+select pg_temp.assert_rows('contract status: ...with the day it was sent',
+  $q$ select 1 from quotes.contracts where quote_id = pg_temp.ld('F') and status = 'sent' and sent_date is not null $q$, 1);
+select pg_temp.assert_ok('contract status: ...and a draft again',
+  $q$ select quotes.set_contract_status(id, 'draft') from quotes.contracts where quote_id = pg_temp.ld('F') $q$);
+select pg_temp.assert_raises('contract status: signed is not a choice',
+  $q$ select quotes.set_contract_status(id, 'signed') from quotes.contracts where quote_id = pg_temp.ld('F') $q$, 'חתימה נרשמת');
+select pg_temp.assert_raises('contract status: ...nor is none',
+  $q$ select quotes.set_contract_status(id, null) from quotes.contracts where quote_id = pg_temp.ld('F') $q$, 'חתימה נרשמת');
+select pg_temp.assert_raises('contract status: an unknown contract',
+  $q$ select quotes.set_contract_status(gen_random_uuid(), 'sent') $q$, 'לא נמצא');
+select pg_temp.assert_denied('contracts: not made by hand',
+  $q$ insert into quotes.contracts (quote_id, status, content) values (pg_temp.ld('T'), 'draft', '{}') $q$);
+reset role;
+select pg_temp.assert_raises('signed: refused without its record, even for the table''s owner',
+  $q$ update quotes.contracts set status = 'signed' where quote_id = pg_temp.ld('S') $q$, 'רישום של החתימה');
+select pg_temp.sign_by_hand(pg_temp.ld('S'));
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('contract status: a signed one keeps its own',
+  $q$ select quotes.set_contract_status(id, 'draft') from quotes.contracts where quote_id = pg_temp.ld('S') $q$, 'כבר נחתם');
+
+-- a new quote, the way the screen saves it
+select pg_temp.assert_ok('quote: made with its details and its lines',
+  $q$ insert into quotes.quotes (customer_name, phone, event_date, content) values ('rls ld new', '050', current_date + 9, pg_temp.body()) $q$);
+select pg_temp.assert_rows('quote: ...numbered, totalled and signed by its author in the database',
+  $q$ select 1 from quotes.quotes where customer_name = 'rls ld new' and quote_number is not null and final_price = 118
+        and status = 'draft' and created_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 1);
+select pg_temp.assert_denied('quote: its number is not the client''s to choose',
+  $q$ insert into quotes.quotes (quote_number, customer_name) values ('RLS-LD-X', 'x') $q$);
+select pg_temp.assert_denied('quote: ...nor its first status',
+  $q$ insert into quotes.quotes (customer_name, status) values ('x', 'sent') $q$);
+do $$
+declare col text;
+begin
+  foreach col in array array['subtotal', 'discount_pct', 'final_price', 'vat_rate', 'deposit_pct', 'valid_until', 'event_confirmed',
+                             'sent_date', 'paid_date', 'quote_number', 'created_by', 'issue_date'] loop
+    perform pg_temp.assert_denied('quote: ' || col || ' is not written by a client',
+      format('update quotes.quotes set %1$I = %1$I where quote_number = ''RLS-LD-F''', col));
+  end loop;
+end $$;
+
+-- the body: only what the editor can open again
+create function pg_temp.assert_body(label text, body jsonb, fragment text) returns void language plpgsql as $$
+begin
+  perform pg_temp.assert_raises('body: ' || label, format('update quotes.quotes set content = %L where customer_name = ''rls ld new''', body), fragment);
+  perform pg_temp.assert_raises('body: ' || label || ' (a new quote)', format('insert into quotes.quotes (customer_name, content) values (''x'', %L)', body), fragment);
+end $$;
+select pg_temp.assert_body('a vertical nobody knows', pg_temp.body('{}', '{"vertical":"zoo"}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('a line with no id', pg_temp.body('{}', '{"id":null}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('a line that is not one', pg_temp.body('{"items":["x"]}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('no list of lines', pg_temp.body('{"items":{}}'), 'אינו תקין');
+select pg_temp.assert_body('a price below zero', pg_temp.body('{}', '{"price":-1}'), 'אינם מתחת לאפס');
+select pg_temp.assert_body('a quantity below zero', pg_temp.body('{}', '{"qty":-1}'), 'אינם מתחת לאפס');
+select pg_temp.assert_body('a discount above 100', pg_temp.body('{"discountPct":101}'), 'בין 0 ל־100');
+select pg_temp.assert_body('...below zero', pg_temp.body('{"discountPct":-1}'), 'בין 0 ל־100');
+select pg_temp.assert_body('a deposit above 100', pg_temp.body('{"depositPct":101}'), 'בין 0 ל־100');
+select pg_temp.assert_body('...with no lines yet too', pg_temp.body('{"items":[],"depositPct":150}'), 'בין 0 ל־100');
+select pg_temp.assert_body('a VAT rate above 1', pg_temp.body('{"vatRate":18}'), 'בין 0 ל־1');
+select pg_temp.assert_body('a price that is no number', pg_temp.body('{}', '{"price":"abc"}'), 'שאינם מספר');
+
+-- an old quote: read, its status and notes, never its body
+select pg_temp.assert_raises('old quote: no new one in the flat shape',
+  $q$ insert into quotes.quotes (customer_name, content) values ('x', '{"items":[{"qty":1,"price":10}]}') $q$, 'במבנה החדש');
+select pg_temp.assert_raises('old quote: its lines do not change',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1,"price":20}]}' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor are they emptied',
+  $q$ update quotes.quotes set content = '{}' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor does one that kept only its totals take a body',
+  $q$ update quotes.quotes set content = pg_temp.body() where id = pg_temp.ld('T') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor its details',
+  $q$ update quotes.quotes set customer_name = 'y' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor does it become an empty draft, to be built anew',
+  $q$ update quotes.quotes set status = 'draft' where id = pg_temp.ld('T') $q$, 'אינה חוזרת לטיוטה');
+select pg_temp.assert_ok('old quote: ...marked expired',
+  $q$ update quotes.quotes set status = 'expired' where id = pg_temp.ld('T') $q$);
+select pg_temp.assert_raises('old quote: ...nor does a longer validity make it one',
+  $q$ select quotes.extend_validity(pg_temp.ld('T'), current_date + 30) $q$, 'אינה חוזרת לטיוטה');
+insert into quotes.quotes (customer_name) values ('rls ld blank');
+select pg_temp.assert_ok('blank: a draft nothing was written in, marked sent by mistake',
+  $q$ update quotes.quotes set status = 'sent' where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('blank: ...is a draft again',
+  $q$ update quotes.quotes set status = 'draft' where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('blank: ...and is built',
+  $q$ update quotes.quotes set phone = '050', content = pg_temp.body() where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('old quote: one with lines may be a draft again',
+  $q$ update quotes.quotes set status = 'draft' where id = pg_temp.ld('F') $q$);
+select pg_temp.assert_raises('old quote: ...its lines still closed',
+  $q$ update quotes.quotes set content = pg_temp.body() where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_ok('old quote: marked paid by hand, with a note',
+  $q$ update quotes.quotes set status = 'paid', notes = 'rls' where id = pg_temp.ld('F') $q$);
+
+-- after signing or payment: the offer is closed, the work around it is not
+do $$
+declare n text; chg text;
+begin
+  foreach n in array array['S', 'P'] loop
+    foreach chg in array array['customer_name = ''y''', 'contact_person = ''y''', 'phone = ''y''', 'email = ''y''', 'event_type = ''y''', 'event_date = current_date + 77',
+                               'guests = ''y''', 'hours = ''y''', 'lead_source_id = (select id from quotes.lead_sources limit 1)', 'content = pg_temp.body(''{"depositPct":10}'')'] loop
+      perform pg_temp.assert_raises('closed (' || n || '): ' || chg, format('update quotes.quotes set %s where id = pg_temp.ld(%L)', chg, n), 'הצעה שנחתמה או שולמה');
+    end loop;
+    perform pg_temp.assert_ok('closed (' || n || '): notes, preparations, archive stay open',
+      format('update quotes.quotes set notes = ''y'', prep_checklist = ''[]'', archived = true, customer_name = customer_name where id = pg_temp.ld(%L)', n));
+  end loop;
+end $$;
+select pg_temp.assert_raises('body: a content that is no object',
+  $q$ update quotes.quotes set content = '"x"' where customer_name = 'rls ld new' $q$, 'אינו תקין');
+select pg_temp.assert_raises('body: ...nor a preparations list that is no list',
+  $q$ update quotes.quotes set prep_checklist = '"x"' where customer_name = 'rls ld new' $q$, 'אינו תקין');
+select pg_temp.assert_raises('closed: ...nor in the same write that takes the paid status away',
+  $q$ update quotes.quotes set status = 'approved', customer_name = 'y' where id = pg_temp.ld('P') $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_ok('closed: an old quote''s paid mark can be taken back',
+  $q$ update quotes.quotes set status = 'approved' where id = pg_temp.ld('P') $q$);
+select pg_temp.assert_raises('closed: ...and it stays closed',
+  $q$ update quotes.quotes set customer_name = 'y', event_date = current_date + 77 where id = pg_temp.ld('P') $q$, 'מהמבנה הקודם');
+-- a quote never published: a contract that no longer holds its quote is not signed
+select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'));
+select pg_temp.assert_rows('sign blocker: none for a contract just built',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+update quotes.quotes set content = pg_temp.body('{}', '{"price":900}') where customer_name = 'rls ld new';
+select pg_temp.assert_rows('sign blocker: ...the price changed since: refresh it first',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) like '%השתנתה אחרי שההסכם נבנה%' $q$, 1);
+select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'), 'refresh');
+select pg_temp.assert_rows('sign blocker: ...refreshed, it can be signed',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+reset role;
+rollback to savepoint quotes_lockdown;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)
@@ -4903,6 +5117,7 @@ delete from pos.day_pins where business_date = '2000-07-07';
 --  plan_money_for_quote() gates on quotes.contracts whenever auth.uid() is set.
 -- ---------------------------------------------------------------------
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000005');
+reset role;   -- a client makes no contract by hand (73); the claim stays the owner's
 do $$
 declare q uuid;
 begin
@@ -4918,7 +5133,7 @@ begin
   returning id into q;
   insert into quotes.contracts (quote_id, contract_number, status)
   values (q, 'C-LY-RLS-GUARD', 'draft');
-  update quotes.contracts set status = 'signed' where quote_id = q;   -- fires the trigger
+  perform pg_temp.sign_by_hand(q);   -- fires the trigger
 end $$;
 select pg_temp.assert_rows('quotes seam: signing a contract still plans BOTH expectations',
   $q$ select 1 from finance.expected e, quotes.quotes q

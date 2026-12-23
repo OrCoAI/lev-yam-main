@@ -174,10 +174,9 @@ export async function getContractByQuote(quoteId: string): Promise<ContractRow |
 /** The contract as it now stands: a draft or sent. Signing is the customer's on the link, or
  *  Lev Yam's record of a paper signature (markSignedPaper) — never a status picked here. */
 export async function setContractStatus(id: string, status: SettableStatus): Promise<ContractRow> {
-  const { data, error } = await quotes().from('contracts').update({ status }).eq('id', id).select('*')
+  const { data, error } = await quotes().rpc('set_contract_status', { p_contract: id, p_status: status })
   if (error) throw new Error(error.message)
-  assertWritten(data)
-  return data[0] as ContractRow
+  return data as ContractRow
 }
 
 export async function getSettings(): Promise<QuoteSettings> {

@@ -1,7 +1,7 @@
 // Module-local dictionary (module chrome only — quote/contract *content* is
 // customer data and stays as entered). Hebrew is the source; Arabic follows the
 // platform register. Months/day names use the Levantine set.
-import { useI18n } from '../../lib/i18n'
+import { makeDictHook } from '../../lib/i18n'
 import { LIMITS } from './contract'
 import type { TemplateProblem } from './contract'
 import type { ContractStatus, Stage, StepKey, Turn, Vertical } from './types'
@@ -130,7 +130,6 @@ const he = {
   edSaveFailed: (why: string) => `השמירה נכשלה, וההצעה נטענה מחדש כפי שהיא שמורה. \u2068${why}\u2069`,
   edNotSaved: (why: string) => `השמירה נכשלה, וגם לא ניתן היה לטעון את ההצעה מחדש. מה שעל המסך עדיין לא נשמר: לחצו "נסו שוב", או רעננו את הדף כדי לחזור למה ששמור. \u2068${why}\u2069`,
   edRetry: 'נסו שוב',
-  edLeaveUnsaved: 'יש שינויים שלא נשמרו. לצאת בלי לשמור אותם?',
   edLockedSigned: 'ההסכם נחתם. ההצעה נעולה לשינויים; שינוי אחרי חתימה הוא הצעה חדשה.',
   edLockedPaid: 'ההצעה שולמה במלואה ונעולה לשינויים.',
   edLockedPerm: 'כדי לשנות הצעה צריך הרשאת עריכה.',
@@ -614,7 +613,6 @@ const ar: QuotesStrings = {
   edSaveFailed: (why: string) => `لم يتم الحفظ، وأُعيد تحميل العرض كما هو محفوظ. \u2068${why}\u2069`,
   edNotSaved: (why: string) => `لم يتم الحفظ، ولم يمكن إعادة تحميل العرض. ما على الشاشة لم يُحفظ بعد: اضغطوا "حاولوا مجددًا"، أو حدّثوا الصفحة للعودة إلى المحفوظ. \u2068${why}\u2069`,
   edRetry: 'حاولوا مجددًا',
-  edLeaveUnsaved: 'هناك تغييرات لم تُحفظ. هل تريدون الخروج دون حفظها؟',
   edLockedSigned: 'تم توقيع العقد. العرض مقفل للتعديل؛ أي تغيير بعد التوقيع هو عرض جديد.',
   edLockedPaid: 'العرض مدفوع بالكامل ومقفل للتعديل.',
   edLockedPerm: 'لتعديل عرض تحتاجون صلاحية التحرير.',
@@ -989,12 +987,8 @@ const ar: QuotesStrings = {
   dow: ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'],
 }
 
-const STRINGS = { he, ar }
-
 /** The strings of one language whatever the screen is in: a quote's document is written in Hebrew. */
-export const quotesStrings = (lang: keyof typeof STRINGS): QuotesStrings => STRINGS[lang]
+export const quotesStrings = (lang: 'he' | 'ar'): QuotesStrings => (lang === 'ar' ? ar : he)
 
 /** Module-scoped strings for the current platform language. */
-export function useQT(): QuotesStrings {
-  return STRINGS[useI18n().lang]
-}
+export const useQT = makeDictHook(he, ar)

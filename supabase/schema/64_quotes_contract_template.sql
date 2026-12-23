@@ -29,9 +29,9 @@
 --      "facts":    [{ "key", "label", "value", "note", "src": "quote" | "template" }],
 --      "appendix": { the quote's document columns and its content } }
 --
---  Direct writes to quotes.contracts by a 'quotes.contracts' holder still
---  work (the status select, and a client that predates this file): the
---  lockdown (73) is where contracts become writable through functions only.
+--  This file leaves direct writes to quotes.contracts open to a
+--  'quotes.contracts' holder: the lockdown (73) closes them, so 73 is applied
+--  again after this file.
 --  No prices here: the fee lines are seeded empty and typed per tier.
 -- =====================================================================
 

@@ -231,10 +231,6 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
         content: {}, prep_checklist: [], sent_date: null, paid_date: null, lead_source_id: null,
         issue_date: today, quote_number: `LY-MOCK-${String(++seq)}`,
       },
-      contracts: {
-        contract_number: 'C-' + String((db.quotes.find((q) => q.id === body.quote_id) ?? {}).quote_number ?? 'LY-MOCK'),
-        status: 'draft', generated_date: today, sent_date: null, signed_date: null, signed_name: null,
-      },
       entries: {
         source_module: null, source_ref: null, event_id: null, note: null,
         created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
@@ -261,12 +257,6 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     hit.forEach((r) => Object.assign(r, patch))
     // mirror the DB triggers the UI relies on
     if (table === 'quotes' && 'content' in patch) hit.forEach(applyTotals)
-    if (table === 'contracts' && patch.status === 'signed')
-      hit.forEach((r) => {
-        r.signed_date ??= new Date().toISOString().slice(0, 10)
-        const quote = db.quotes.find((q) => q.id === r.quote_id)
-        if (quote) quote.event_confirmed = true
-      })
     return wantsRows(req) ? respond(hit, req) : noContent()
   }
   if (req.method === 'DELETE') {
@@ -499,6 +489,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       })
       Object.assign(c, { content: { ...content, clauses: body.p_clauses, facts }, status: 'draft', sent_date: null })
       return json(c)
+    }
+    if (rpc[1] === 'set_contract_status') {
+      const body = (await req.json()) as { p_contract: string; p_status: 'draft' | 'sent' }
+      const c = db.contracts.find((r) => r.id === body.p_contract)
+      if (!c) return json({ message: 'ההסכם לא נמצא' }, 400)
+      if (c.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      return json(Object.assign(c, { status: body.p_status }))
     }
     // 71_quotes_money.sql: the preview reads a quote's money with nothing recorded on it; its writes
     // (quotes.record_payment shares its name with finance's, below) are the local stack's to check

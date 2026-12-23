@@ -96,6 +96,16 @@ as $$
   select content ->> 'layout' is not distinct from 'verticals'
 $$;
 
+-- Built before the vertical editor: read, never shared, published or changed. Some old quotes carry
+-- only their totals, with no lines; an empty draft is a new quote.
+create or replace function quotes.is_old_form(content jsonb, status text)
+returns boolean language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select not quotes.is_vertical(content)
+     and (status <> 'draft' or coalesce(jsonb_typeof(content -> 'items') = 'array' and content -> 'items' <> '[]', false))
+$$;
+
 create or replace function quotes.is_signed(p_quote uuid)
 returns boolean language sql stable
 set search_path = pg_catalog, quotes
@@ -816,6 +826,7 @@ $$;
 --  9) Grants: the doors to a signed-in user, everything else to nobody
 -- ---------------------------------------------------------------------
 revoke all on function quotes.is_vertical(jsonb) from public, anon, authenticated;
+revoke all on function quotes.is_old_form(jsonb, text) from public, anon, authenticated;
 revoke all on function quotes.is_signed(uuid) from public, anon, authenticated;
 revoke all on function quotes.received(uuid, text) from public, anon, authenticated;
 revoke all on function quotes.event_of(uuid) from public, anon, authenticated;

@@ -266,12 +266,13 @@ as $$
                  where q.id = p_quote and v.doc is distinct from quotes.version_doc(q))
 $$;
 
--- Why a contract built for a published quote cannot be signed now, in Lev
+-- Why a contract cannot be signed now, in Lev
 -- Yam's words, or null: the quote holds changes not published (an edit, a
 -- change request accepted), or the contract's appendix (נספח א׳) is not the
 -- version both sides agreed to — the money signing plans, and the appendix
--- the signed copy prints, are the agreed ones or nothing is signed. The caller
--- has checked that both sides agreed.
+-- the signed copy prints, are the agreed ones or nothing is signed. A quote
+-- never published has no version: its contract must hold the quote as it stands.
+-- The caller has checked that both sides agreed to a published one.
 create or replace function quotes.sign_blocker(c quotes.contracts)
 returns text language sql stable
 set search_path = pg_catalog, quotes
@@ -280,10 +281,13 @@ as $$
     when quotes.unpublished_changes(c.quote_id) then
       'בהצעה יש שינויים שלא פורסמו — פרסמו ואשרו אותם, או בטלו אותם, לפני החתימה / في العرض تغييرات غير منشورة — انشروها ووافقوا عليها، أو ألغوها، قبل التوقيع'
     when c.content ->> 'v' = '2'
-         and exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id)
          and c.content -> 'appendix' is distinct from
              (select quotes.contract_appendix(quotes.contract_basis(q)) from quotes.quotes q where q.id = c.quote_id) then
-      'נספח ההסכם אינו הגרסה שאושרה — רעננו את ההסכם מההצעה / ملحق الاتفاقية ليس النسخة المعتمدة — حدّثوا الاتفاقية من العرض'
+      case when exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id) then
+        'נספח ההסכם אינו הגרסה שאושרה — רעננו את ההסכם מההצעה / ملحق الاتفاقية ليس النسخة المعتمدة — حدّثوا الاتفاقية من العرض'
+      else
+        'ההצעה השתנתה אחרי שההסכם נבנה — רעננו את ההסכם מההצעה / تغيّر العرض بعد إنشاء الاتفاقية — حدّثوا الاتفاقية من العرض'
+      end
   end
 $$;
 

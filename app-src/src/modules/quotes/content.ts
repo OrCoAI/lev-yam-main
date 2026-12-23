@@ -154,7 +154,7 @@ export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_pric
   return STATUSES.filter(
     (s) =>
       s === q.status ||
-      !((s === 'paid' && !byHand) || (has.signed && ['draft', 'sent', 'expired'].includes(s)) || (has.published && s === 'draft')),
+      !((s === 'paid' && !byHand) || (has.signed && ['draft', 'sent', 'expired'].includes(s)) || (s === 'draft' && (has.published || (!isVertical(q.content) && !hasLines(q.content) && q.final_price !== null)))),
   )
 }
 

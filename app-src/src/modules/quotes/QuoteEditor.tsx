@@ -174,7 +174,7 @@ function Editor({ id }: { id: string }) {
   if (loadError) return <div className="qe muted">{qt.docNotFound}</div>
   if (!row || !loaded || !body) return <div className="qe muted">{qt.loading}</div>
 
-  // why nothing can be changed, if so: a UI rule until the database holds it (the plan's last stage)
+  // why nothing can be changed, if so — the database refuses it too (73_quotes_lockdown.sql)
   const lockNote =
     loaded.contract?.status === 'signed' ? qt.edLockedSigned : row.status === 'paid' ? qt.edLockedPaid : !canManage ? qt.edLockedPerm : ''
   const notes = (

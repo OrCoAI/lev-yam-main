@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
+import { useLeaveGuard } from '../../lib/leave-guard'
 import { getSettings, saveContractTemplate } from './api'
 import ClauseList, { clauseId } from './ClauseList'
 import { LIMITS, blankTemplate, readTemplate, templateProblem } from './contract'
@@ -16,7 +17,6 @@ import FactList, { factKey } from './FactList'
 import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import { IMG } from './link/icons'
-import { useLeaveGuard } from './useSaveQueue'
 import './quotes.css'
 import './quote-editor.css'
 import './contract-doc.css'
@@ -89,13 +89,7 @@ export default function ContractTemplate() {
   return (
     <div className="qe">
       <div className="qe-top">
-        <Link
-          to={`/quotes${homePlace.search}`}
-          className="ql-back"
-          onClick={(e) => {
-            if (dirty && !window.confirm(qt.edLeaveUnsaved)) e.preventDefault()
-          }}
-        >
+        <Link to={`/quotes${homePlace.search}`} className="ql-back">
           → {qt.listsBack}
         </Link>
       </div>

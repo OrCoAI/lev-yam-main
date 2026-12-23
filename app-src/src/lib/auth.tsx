@@ -54,8 +54,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // on every auth change just to see the latest value
   const sessionRef = useRef<Session | null>(null)
 
+  // whose permissions the mirror holds
+  const loadedFor = useRef<string | null>(null)
+
+  // A read that fails keeps what the same user already had: with the connection lost for a moment, an
+  // empty mirror would close the screen they are on, and what is typed in it. The DB still decides.
   async function loadPermissions(active: Session | null) {
     if (!active) {
+      loadedFor.current = null
       setPermissions([])
       setRoles([])
       return
@@ -65,19 +71,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // !inner: the FK guarantees a match, so `roles` comes back non-null
       core().from('user_roles').select('roles!inner(key, label_he, label_ar, sort)').eq('user_id', active.user.id),
     ])
+    // someone else signed in meanwhile: this answer is not theirs
+    if (sessionRef.current?.user.id !== active.user.id) return
     if (permsRes.error) {
       console.error('Failed to load permissions:', permsRes.error.message)
-      setPermissions([])
+      if (loadedFor.current !== active.user.id) setPermissions([])
     } else {
       setPermissions((permsRes.data as string[] | null) ?? [])
     }
     if (rolesRes.error) {
       console.error('Failed to load roles:', rolesRes.error.message)
-      setRoles([])
+      if (loadedFor.current !== active.user.id) setRoles([])
     } else {
       const rs = ((rolesRes.data ?? []) as unknown as { roles: MyRole }[]).map((r) => r.roles)
       setRoles(rs.sort((a, b) => a.sort - b.sort))
     }
+    if (!permsRes.error) loadedFor.current = active.user.id
+    else if (loadedFor.current !== active.user.id) loadedFor.current = null
   }
 
   useEffect(() => {

@@ -13,6 +13,7 @@ import {
   newContent,
   openBody,
   parseAmount,
+  statusesFor,
   parsePct,
   pct,
   readDefaults,
@@ -299,5 +300,22 @@ describe('strictNum, the mirror of quotes.strict_num', () => {
       expect(() => contentTotals(vertical({ showVat: odd }))).toThrow()
       expect(openBody(vertical({ showVat: odd }), D).kind).toBe('unreadable')
     }
+  })
+})
+
+describe('statusesFor', () => {
+  const none = { signed: false, published: false }
+  const lines = { items: [{ qty: '1', price: '10' }] }
+  it('an old quote that kept only its totals does not go back to an empty draft', () => {
+    expect(statusesFor({ content: {}, status: 'sent', final_price: 5000 }, none)).not.toContain('draft')
+  })
+  it('one that nothing was ever written in does, and so does an old one with lines', () => {
+    expect(statusesFor({ content: {}, status: 'sent', final_price: null }, none)).toContain('draft')
+    expect(statusesFor({ content: lines, status: 'sent', final_price: 10 }, none)).toContain('draft')
+  })
+  it('a published quote is no draft again, and a signed one neither waits nor expires', () => {
+    const q = { content: { layout: 'verticals', items: [] }, status: 'approved', final_price: 100 } as const
+    expect(statusesFor(q, { signed: false, published: true })).not.toContain('draft')
+    expect(statusesFor(q, { signed: true, published: true })).toEqual(['approved', 'declined'])
   })
 })
