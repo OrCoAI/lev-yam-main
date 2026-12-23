@@ -8,7 +8,8 @@ import { computeTotals, VAT_RATE } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './link/types'
 import { isObject, isPlainNumber, showsVat } from './totals'
-import type { CatalogItem, QuoteRow, Vertical } from './types'
+import { STATUSES } from './types'
+import type { CatalogItem, QuoteRow, QuoteStatus, Vertical } from './types'
 
 export interface VLine {
   id: string
@@ -140,8 +141,17 @@ export type Body =
   /** a vertical body the editor cannot show as it is (readVertical) */
   | { kind: 'unreadable' }
 
+/** Built in the vertical editor (quotes.is_vertical, 71_quotes_money.sql). */
+export const isVertical = (content: unknown): content is Record<string, unknown> => isObject(content) && content.layout === 'verticals'
+
+/** The statuses set by hand on a quote. A vertical quote is 'paid' when its
+ *  payments are recorded and until one is taken back, never by hand; an old one, and a signed one that
+ *  comes to 0 (no payment to record or take back), keep the manual step. */
+export const statusesFor = (q: Pick<QuoteRow, 'content' | 'status' | 'final_price' | 'event_confirmed'>): QuoteStatus[] =>
+  !isVertical(q.content) || (q.final_price === 0 && q.event_confirmed) ? STATUSES : q.status === 'paid' ? ['paid'] : STATUSES.filter((s) => s !== 'paid')
+
 export function openBody(content: unknown, d: QuoteDefaults): Body {
-  if (isObject(content) && content.layout === 'verticals') {
+  if (isVertical(content)) {
     const read = readVertical(content)
     return read ? { kind: 'vertical', content: read } : { kind: 'unreadable' }
   }

@@ -14,8 +14,10 @@ import { dbDate, formatDate, parseDbDate } from './format'
 import { useI18n } from '../../lib/i18n'
 import { useQT } from './i18n'
 import { whyIn } from './link/store'
+import PaymentsCard from './PaymentsCard'
+import type { Money } from './useMoney'
 import type { ContractRow, LinkAction, QuoteRow } from './types'
-import { useToday } from './useToday'
+import { useIsraelToday } from './useToday'
 
 const NOTE_MAX = 300
 /** how the customer approved outside the link, as Lev Yam records it (quotes.approvals.note) */
@@ -58,13 +60,16 @@ interface Props {
   /** the quote's contract, if any: the agreement builds it, a new version deletes one not signed */
   contract: ContractRow | null
   onContract: (c: ContractRow | null) => void
+  /** the payments show to whoever sees the books, and are recorded with finance.manage too */
+  books: Money
+  canSeeMoney: boolean
+  canWriteMoney: boolean
 }
 
-export default function ShareTab({ row, hasLines, ready, locked, sharingOn, validityDays, onRow, contract, onContract }: Props) {
+export default function ShareTab({ row, hasLines, ready, locked, sharingOn, validityDays, onRow, contract, onContract, books, canSeeMoney, canWriteMoney }: Props) {
   const qt = useQT()
   const { lang } = useI18n()
-  // the database's day is Israel's (quotes.local_today), whatever the device's zone
-  const today = useToday().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })
+  const today = useIsraelToday()
   const [sharing, setSharing] = useState<Sharing | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -157,6 +162,7 @@ export default function ShareTab({ row, hasLines, ready, locked, sharingOn, vali
           {error}
         </div>
       )}
+      {contract?.status === 'signed' && canSeeMoney && <PaymentsCard row={row} books={books} canWrite={canWriteMoney} ready={ready} onChanged={() => getQuote(row.id).then(onRow, () => undefined)} />}
       {!sharingOn && <div className="qe-note">{qt.shSharingOff}</div>}
 
       <section className="qe-card qe-stack">

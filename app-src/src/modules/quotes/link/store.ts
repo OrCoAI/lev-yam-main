@@ -96,6 +96,7 @@ export function blankState(quote: Quote, view: View): LinkState {
     sg: { name: '', id: '', read: false },
     threads: {},
     agreement: NOBODY,
+    payment: null,
     quote,
   }
 }

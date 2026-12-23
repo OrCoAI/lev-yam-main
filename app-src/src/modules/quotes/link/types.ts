@@ -3,8 +3,9 @@
 
 export type Lang = 'he' | 'ar'
 
-/** The page's five states. `deposit` = the deposit was received, the balance is left (ADR 0091). */
-export type View = 'quote' | 'contract' | 'signed' | 'deposit' | 'expired'
+/** The page's six states. Signed, the payment decides: `signed` = the deposit is due, `deposit` = it was
+ *  received (or the quote has none) and the balance is left, `paid` = nothing is left (ADR 0091). */
+export type View = 'quote' | 'contract' | 'signed' | 'deposit' | 'paid' | 'expired'
 
 /** Inside a contract view the customer can flip between the contract and its appendix (the quote). */
 export type Sub = 'contract' | 'quote'
@@ -70,8 +71,6 @@ export interface Quote {
   vat: number
   discountPct: number
   depositPct: number
-  /** dd.mm.yyyy; '' until the contract is signed (signing sets it, 40_events.sql) */
-  depositDue: string
   verticals: QuoteVertical[]
   terms: string
   cancel: string
@@ -139,6 +138,16 @@ export interface Stroke {
   pts: number[]
 }
 
+/** Where the payment of a signed quote stands (71_quotes_money.sql, quotes.link_payment). */
+export interface Payment {
+  /** the deposit: as received, or as planned until then; 0 = the quote has none */
+  deposit: number
+  /** dd.mm.yyyy; '' when none was set */
+  depositDue: string
+  got: number
+  left: number
+}
+
 export interface SignDraft {
   name: string
   id: string
@@ -172,5 +181,7 @@ export interface LinkState {
   /** the threads by their anchor ('line:<id>', 'clause:<id>', 'general') */
   threads: Record<string, Message[]>
   agreement: Agreement
+  /** null until the contract is signed */
+  payment: Payment | null
   quote: Quote
 }

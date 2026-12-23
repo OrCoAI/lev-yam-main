@@ -467,6 +467,22 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       Object.assign(c, { content: { ...content, clauses: body.p_clauses, facts }, status: 'draft', sent_date: null })
       return json(c)
     }
+    // 71_quotes_money.sql: the preview reads a quote's money with nothing recorded on it; its writes
+    // (quotes.record_payment shares its name with finance's, below) are the local stack's to check
+    if (rpc[1] === 'quote_money') {
+      const body = (await req.json()) as { p_quote: string }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      const t = quote && contentTotals(quote.content)
+      if (!quote || !t || !t.byVertical) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      return json({
+        open: ['approved', 'paid'].includes(String(quote.status)), total: t.total, got: 0, left: t.total,
+        deposit: Math.round(t.total * t.depositPct) / 100, depositDue: null, payments: [], expenses: [],
+        profit: Object.entries(t.byVertical).map(([vertical, n]) => ({ vertical, income: n * (1 - t.discountPct / 100), expense: 0 })),
+      })
+    }
+    if (['void_payment', 'add_expense', 'void_expense', 'attach_expense'].includes(rpc[1]) || (rpc[1] === 'record_payment' && req.headers.get('Content-Profile') === 'quotes'))
+      return json({ message: 'רישום כספים אינו זמין בתצוגה המקדימה / تسجيل الأموال غير متاح في المعاينة' }, 400)
+    if (rpc[1] === 'attachable_expenses') return json([])
     if (rpc[1] === 'record_payment') {
       // mirror finance.record_payment: post the entry + fulfill the expectation
       const body = (await req.json()) as Row

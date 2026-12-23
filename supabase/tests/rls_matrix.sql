@@ -1419,6 +1419,10 @@ select pg_temp.assert_ok('manager: creates a quote with no body yet',
       values ('cccccccc-0000-0000-0000-0000000000b3', 'RLS-TEST-EMPTY', 'rls-test empty', 5) $q$);
 select pg_temp.assert_rows('totals: a quote with no lines has no total',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b3' and final_price is null $q$, 1);
+-- one quote takes both shapes of body below; the rule that a layout stays (71) has its own check
+reset role;
+alter table quotes.quotes disable trigger quotes_quotes_layout_stays;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_ok('manager: replaces a body with one that has no lines',
   $q$ update quotes.quotes set content = '{"greeting":"x"}' where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_rows('totals: content without lines clears the stored total',
@@ -1506,6 +1510,10 @@ select pg_temp.assert_ok('manager: an old flat quote still takes a price written
       where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
 select pg_temp.assert_num('totals: ...read the way the old page read it',
   (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1250);
+
+reset role;
+alter table quotes.quotes enable trigger quotes_quotes_layout_stays;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 
 -- what a new quote starts with is in the settings row (62 §6)
 select pg_temp.assert_rows('settings: the quote defaults carry the deposit, the VAT rate and both texts',
@@ -3510,8 +3518,8 @@ values ('cccccccc-0000-0000-0000-0000000006c1', 'RLS-TEST-SG', 'rls-test sign', 
         '{"layout":"verticals","items":[{"id":"p1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":50}],
           "vatRate":0.18,"discountPct":0,"depositPct":30}'),
        ('cccccccc-0000-0000-0000-0000000006c3', 'RLS-TEST-SG-M', 'rls-test money', current_date + 25,
-        '{"layout":"verticals","items":[{"id":"m1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":50}],
-          "vatRate":0.18,"discountPct":0,"depositPct":30}');
+        -- a flat body: an old quote, which keeps its manual 'paid' step
+        '{"items":[{"id":"m1","desc":"rls venue","qty":"1","price":"50"}],"vatRate":0.18,"depositPct":"30"}');
 update quotes.settings set sharing_enabled = true, validity_days = 14;
 update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
@@ -3811,6 +3819,353 @@ select pg_temp.assert_ok('the Edge Function''s role signs as the customer',
 select pg_temp.assert_denied('...and reads no signing record', $q$ select 1 from quotes.contract_signatures $q$);
 select pg_temp.assert_denied('...nor records a paper one',
   $q$ select quotes.mark_signed_paper(gen_random_uuid(), now(), 'x', 'x') $q$);
+reset role;
+
+-- =====================================================================
+--  MONEY — the two payments, the expenses, the profit (71_quotes_money.sql)
+--  On the two quotes signed above: 6c1 (118 = 100 + VAT, deposit 35.40), 6c2.
+-- =====================================================================
+do $$
+declare
+  helpers text[] := array['quotes.is_vertical(jsonb)', 'quotes.event_of(uuid)', 'quotes.is_signed(uuid)', 'quotes.received(uuid,text)',
+                          'quotes.planned_deposit(quotes.quotes)', 'quotes.book_amount(uuid)', 'quotes.require_money(boolean)',
+                          'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
+                          'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
+                          'quotes.expense_turn(uuid,text)', 'quotes.attached_entry_guard()', 'quotes.profit(quotes.quotes)',
+                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)'];
+  doors   text[] := array['quotes.quote_money(uuid)', 'quotes.record_payment(uuid,text,numeric,date,text,text)',
+                          'quotes.void_payment(uuid)', 'quotes.add_expense(uuid,uuid,text,text,numeric,date,text,text)',
+                          'quotes.attachable_expenses(uuid)', 'quotes.attach_expense(uuid,text,uuid)', 'quotes.void_expense(uuid)'];
+  bad     text;
+begin
+  select string_agg(r || ' ' || f, ', ') into bad from unnest(helpers) f, unnest(array['anon', 'authenticated', 'service_role']) r
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then raise exception 'FAIL: a money helper is executable by a client role: %', bad; end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('service_role', f, 'execute')
+     or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then raise exception 'FAIL: a money door is open to anon or the link, or closed to a signed-in user: %', bad; end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || helpers);
+  if bad is not null then raise exception 'FAIL: a money function has an overload the matrix does not check: %', bad; end if;
+  select string_agg(r || ':' || t || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['quotes.payments', 'quotes.expenses']) t,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) priv
+  where has_table_privilege(r, t, priv);
+  if bad is not null then raise exception 'FAIL: the money tables are open to a client role: %', bad; end if;
+  if (select count(*) from pg_class where oid in ('quotes.payments'::regclass, 'quotes.expenses'::regclass) and relrowsecurity) <> 2 then
+    raise exception 'FAIL: RLS is off on a money table';
+  end if;
+  raise notice 'ok: the money tables are closed; their helpers are nobody''s; the doors are a signed-in user''s';
+end $$;
+
+create function pg_temp.exp(qid uuid, k text) returns finance.expected language sql as $$
+  select * from finance.expected where source_module = 'quotes' and source_ref = qid || ':' || k
+$$;
+-- what the books hold for a quote's payments, or for its expenses
+create function pg_temp.booked(qid uuid, knd text) returns numeric language sql as $$
+  select coalesce(sum(amount), 0) from finance.entries
+  where kind = knd and event_id = (select id from events.events where source_module = 'quotes' and source_id = qid)
+$$;
+create function pg_temp.pay(qid uuid, k text) returns uuid language sql as $$
+  select id from quotes.payments where quote_id = qid and kind = k and voided_at is null
+$$;
+
+-- each permission is needed: the reader's two, the writer's four
+create function pg_temp.hold(keys text[]) returns void language sql as $$
+  delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-sign');
+  insert into core.role_permissions (role_id, permission_id)
+  select r.id, p.id from core.roles r join core.permissions p on p.key = any (keys) where r.key = 'rls-sign';
+$$;
+select pg_temp.hold(array['quotes.view', 'quotes.manage', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('money: no finance.view, no reading',
+  $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$, '(finance.view)');
+reset role;
+select pg_temp.hold(array['finance.view', 'quotes.manage', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('money: no quotes.view, no reading',
+  $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$, '(quotes.view)');
+reset role;
+select pg_temp.hold(array['quotes.view', 'finance.view', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('money: the two view permissions read it', $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$);
+select pg_temp.assert_raises('payment: no quotes.manage, no recording',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 35.4, current_date, 'bank') $q$, '(quotes.manage)');
+reset role;
+select pg_temp.hold(array['quotes.view', 'finance.view', 'quotes.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('payment: no finance.manage, no recording',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 35.4, current_date, 'bank') $q$, '(finance.manage)');
+select pg_temp.assert_raises('payment: ...no taking back',
+  $q$ select quotes.void_payment(gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no adding',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', 'x', 5, current_date, 'cash') $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no attaching',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'food', gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no list of finance''s expenses',
+  $q$ select quotes.attachable_expenses('cccccccc-0000-0000-0000-0000000006c1') $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no taking back', $q$ select quotes.void_expense(gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_denied('staff: the payments cannot be read directly', $q$ select 1 from quotes.payments $q$);
+reset role;
+
+-- before anything is paid
+select pg_temp.assert_rows('link: a signed quote says what the deposit is, by when, and that nothing came',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment'
+      = jsonb_build_object('deposit', 35.40, 'depositDue', current_date + 7, 'got', 0, 'left', 118) $q$, 1);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- 'paid' is not a choice
+select pg_temp.assert_raises('paid: a signed quote is not marked paid by hand',
+  $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+select pg_temp.assert_raises('paid: ...nor with a total of the client''s own',
+  $q$ update quotes.quotes set status = 'paid', final_price = 0 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+select pg_temp.assert_raises('paid: ...nor by cancelling the plan in the same write',
+  $q$ update quotes.quotes set status = 'paid', final_price = 0, event_confirmed = false where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+insert into quotes.quotes (quote_number, customer_name, content)
+  values ('RLS-TEST-UN', 'x', '{"layout":"verticals","items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+select pg_temp.assert_raises('paid: ...nor does an unsigned one drop its layout to borrow the manual step',
+  $q$ update quotes.quotes set content = content - 'layout' where quote_number = 'RLS-TEST-UN' $q$, 'מבנה ההצעה');
+select pg_temp.assert_raises('paid: ...nor is a shared quote born paid',
+  $q$ insert into quotes.quotes (quote_number, customer_name, status, content)
+      values ('RLS-TEST-BP', 'x', 'paid', '{"layout":"verticals","items":[]}') $q$, 'כשכל הסכום נרשם');
+-- what is refused
+select pg_temp.assert_raises('payment: the balance waits for the deposit',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 118, current_date, 'bank') $q$, 'אחרי המקדמה');
+select pg_temp.assert_raises('payment: more than is owed is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 118.01, current_date, 'bank') $q$, 'גבוה ממה שנותר');
+select pg_temp.assert_raises('payment: zero is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 0, current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: ...as is NaN',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 'NaN', current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: ...and a part of an agora, never rounded',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10.005, current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: a day to come is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10, current_date + 2, 'bank') $q$, 'התאריך הוא היום');
+select pg_temp.assert_raises('payment: a method finance does not know is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10, current_date, 'cheque') $q$, 'אמצעי תשלום');
+select pg_temp.assert_raises('payment: a quote not signed takes none',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c3', 'deposit', 10, current_date, 'bank') $q$, 'שההסכם שלה נחתם');
+select pg_temp.assert_raises('payment: finance''s own screen cannot record it behind the quote',
+  $q$ select finance.record_payment((select id from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit')) $q$, 'נרשם במסך ההצעה');
+reset role;
+select pg_temp.assert_num('payment: none of those reached the books', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+
+-- a deposit smaller than planned: the rest moves to the balance
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: the deposit, less than planned',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 30, current_date - 1, 'bank', ' 4411 ') $q$);
+select pg_temp.assert_raises('payment: a second deposit is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 5, current_date, 'bank') $q$, 'כבר נרשם');
+select pg_temp.assert_raises('payment: a part of the balance is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 87.99, current_date, 'bank') $q$, 'במלואה');
+reset role;
+select pg_temp.assert_rows('payment: one entry in the books — the amount, the day, how, the event — and the plan closed by it',
+  $q$ select 1 from quotes.payments p join finance.entries e on e.id = p.entry_id
+      join events.events v on v.source_module = 'quotes' and v.source_id = p.quote_id
+      where p.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and p.reference = '4411' and p.created_by = 'aaaaaaaa-0000-0000-0000-000000000002'
+        and e.kind = 'income' and e.category = 'events' and e.amount = 30 and e.entry_date = current_date - 1
+        and e.payment_method = 'bank' and e.source_module = 'quotes' and e.event_id = v.id
+        and (pg_temp.exp(p.quote_id, 'deposit')).status = 'fulfilled' and (pg_temp.exp(p.quote_id, 'deposit')).fulfilled_by = e.id
+        and (pg_temp.exp(p.quote_id, 'deposit')).amount = 30 and (pg_temp.exp(p.quote_id, 'balance')).amount = 88
+        and (pg_temp.exp(p.quote_id, 'balance')).status = 'open' $q$, 1);
+select pg_temp.assert_rows('payment: ...and the quote is still approved; the link says what came and what is left',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and paid_date is null
+      and pg_temp.slv(id) -> 'payment' @> '{"deposit":30,"got":30,"left":88}' $q$, 1);
+
+-- the balance completes it
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: the balance, in full',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 88, current_date, 'cash') $q$);
+select pg_temp.assert_rows('paid: the quote is paid, with the day of the last payment',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid' and paid_date = current_date $q$, 1);
+select pg_temp.assert_raises('paid: ...and no other status is chosen for it',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.assert_raises('paid: ...nor with a total of the client''s own',
+  $q$ update quotes.quotes set status = 'declined', final_price = 99999999 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.assert_raises('paid: ...nor with none',
+  $q$ update quotes.quotes set status = 'declined', final_price = null where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.assert_raises('paid: ...so the lines stay as they were signed',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('payment: the deposit is not taken back before the balance',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$, 'קודם את רישום היתרה');
+reset role;
+select pg_temp.assert_num('paid: the books hold the total, once', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 118);
+select pg_temp.assert_rows('paid: nothing is expected any more; the link says it is all here, and never how',
+  $q$ select 1 where not exists (select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000006c1:%' and status = 'open')
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment' @> '{"got":118,"left":0}'
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1')::text not like '%4411%' $q$, 1);
+
+-- taken back, the last first
+create temp table pays as select kind, id from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+grant select on pays to authenticated;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('void: the balance', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$);
+select pg_temp.assert_raises('void: ...once', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$, 'כבר בוטל');
+select pg_temp.assert_rows('void: the quote waits for payment again',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and paid_date is null $q$, 1);
+select pg_temp.assert_ok('void: then the deposit', $q$ select quotes.void_payment((select id from pays where kind = 'deposit')) $q$);
+reset role;
+select pg_temp.assert_num('void: the books net to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('void: the owner cannot correct what was taken back',
+  $q$ select finance.post_correction((select id from finance.entries where source_module = 'quotes' and amount = 88 and note like '%RLS-TEST-SG)%'), 0, 'rls') $q$, 'אין מה לתקן');
+select pg_temp.assert_raises('void: ...nor its reversal',
+  $q$ select finance.post_correction((select id from finance.entries where source_module = 'quotes' and amount = -88 and note like '%RLS-TEST-SG)%'), 0, 'rls') $q$, 'אין מה לתקן');
+reset role;
+select pg_temp.assert_rows('void: ...by reversals in the period of what they reverse; nothing was edited',
+  $q$ select 1 where (select count(*) from finance.entries where note like 'ביטול רישום תשלום%' and amount in (-30, -88)
+                      and entry_date = case amount when -30 then current_date - 1 else current_date end) = 2 $q$, 1);
+select pg_temp.assert_rows('void: the plan is as signing made it',
+  $q$ select 1 where (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).amount = 35.40
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).status = 'open'
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).fulfilled_by is null
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).paid_amount = 0
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 82.60
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).status = 'open' $q$, 1);
+
+-- everything at once: the deposit takes the balance's place, and gives it back
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: all of it as the deposit',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 118, current_date, 'bank') $q$);
+reset role;
+select pg_temp.assert_rows('payment: ...is paid, with no balance expected',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid'
+      and (pg_temp.exp(id, 'balance')).status = 'cancelled' $q$, 1);
+-- the owner corrected the entry in finance (56): the void takes back what the books hold
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select finance.post_correction((select id from finance.entries where amount = 118 and source_module = 'quotes' and note like '%RLS-TEST-SG)%'), 100, 'rls');
+select pg_temp.assert_ok('void: a payment the owner corrected in finance',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$);
+reset role;
+select pg_temp.assert_num('void: ...nets to nothing with its correction', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+select pg_temp.assert_rows('void: ...and the balance is expected again',
+  $q$ select 1 where (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).status = 'open'
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 82.60 $q$, 1);
+
+-- the owner's override does not reach it either, by its amount or by its name
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('plan: the owner cannot mark a quote''s deposit paid in finance',
+  $q$ update finance.expected set paid_amount = amount, status = 'fulfilled' where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit' $q$, 'נרשם במסך ההצעה');
+select pg_temp.assert_raises('plan: ...nor by renaming the row first',
+  $q$ update finance.expected set paid_amount = amount, status = 'fulfilled', source_ref = 'zz' where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit' $q$, 'נרשם במסך ההצעה');
+reset role;
+
+-- a balance signing did not plan (the deposit was the whole amount) is planned once the deposit falls short
+select set_config('levyam.finance_posting', 'on', true);
+delete from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:balance';
+select set_config('levyam.finance_posting', '', true);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: a short deposit, with no balance planned',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 30, current_date, 'bank') $q$);
+reset role;
+select pg_temp.assert_rows('payment: ...plans the balance, by the event day, on its event',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and (pg_temp.exp(q.id, 'balance')).amount = 88 and (pg_temp.exp(q.id, 'balance')).status = 'open'
+      and (pg_temp.exp(q.id, 'balance')).due_date is not distinct from q.event_date
+      and (pg_temp.exp(q.id, 'balance')).event_id = (pg_temp.exp(q.id, 'deposit')).event_id $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('void: that deposit',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$);
+reset role;
+
+-- expenses: posted once, reversed by a void
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('expense: a quote not agreed takes none',
+  $q$ select quotes.add_expense(id, gen_random_uuid(), 'food', 'x', 5, current_date, 'cash') from quotes.quotes where quote_number = 'RLS-TEST-SG-M' $q$, 'ששני הצדדים אישרו');
+select pg_temp.assert_raises('expense: it says what it was for',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', ' ', 5, current_date, 'cash') $q$, 'על מה ההוצאה');
+select pg_temp.assert_ok('expense: added',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', 'חומרי גלם', 40.5, current_date, 'cash', 'ספק') $q$);
+select pg_temp.assert_raises('expense: its category is the module''s: finance cannot type into it',
+  $q$ insert into finance.entries (kind, category, amount) values ('expense', 'event_food', 5) $q$, 'נרשמת אוטומטית');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 20, 'rls by hand');
+insert into finance.entries (kind, category, amount, note) values ('income', 'bookings', 21, 'rls income');
+select pg_temp.assert_rows('expense: finance''s free expenses are offered; income and the module''s own are not',
+  $q$ select 1 from (select jsonb_array_elements(quotes.attachable_expenses('cccccccc-0000-0000-0000-0000000006c1')) as e) s
+      where e ->> 'note' in ('rls by hand', 'rls income') or e ->> 'note' like 'חומרי גלם%' $q$, 1);
+select pg_temp.assert_ok('expense: one from finance attached',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls by hand')) $q$);
+select pg_temp.assert_raises('expense: ...to one quote only',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c2', 'venue', (select id from finance.entries where note = 'rls by hand')) $q$, 'לא פנויה');
+select pg_temp.assert_raises('expense: income is not attached',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls income')) $q$, 'לא פנויה');
+select pg_temp.assert_raises('expense: an attached one is not deleted in finance',
+  $q$ delete from finance.entries where note = 'rls by hand' $q$, 'מצורפת להצעה');
+select pg_temp.assert_ok('expense: ...its amount is still finance''s to fix',
+  $q$ update finance.entries set amount = 25 where note = 'rls by hand' $q$);
+select pg_temp.assert_rows('profit: income before VAT and the expenses, per vertical, as the books hold them',
+  $q$ select 1 where quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'profit'
+      = '[{"vertical":"venue","income":100,"expense":25},{"vertical":"food","income":0,"expense":40.5},{"vertical":"content","income":0,"expense":0}]' $q$, 1);
+reset role;
+select pg_temp.assert_num('expense: the event''s books hold each once', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'expense'), 65.5);
+-- the answer was lost and the form sent again: one expense, one entry
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', 'dddddddd-0000-0000-0000-0000000007e1', 'food', 'rls twice', 3, current_date, 'cash') from generate_series(1, 2);
+reset role;
+select pg_temp.assert_rows('expense: the same form sent twice posts once',
+  $q$ select 1 from finance.entries where note like 'rls twice%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('expense: ...sent again with another amount, it says the first was saved',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', 'dddddddd-0000-0000-0000-0000000007e1', 'food', 'rls twice', 4, current_date, 'cash') $q$, 'כבר נשמרה');
+select quotes.void_expense('dddddddd-0000-0000-0000-0000000007e1');
+reset role;
+
+-- finance moved an attached entry to another event: taking it back leaves that alone
+create temp table other_event as select id from events.events
+  where id is distinct from (select id from events.events where source_module = 'quotes' and source_id = 'cccccccc-0000-0000-0000-0000000006c1') limit 1;
+do $$ begin if not exists (select 1 from other_event) then raise exception 'FAIL: no second event to test with'; end if; end $$;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 7, 'rls moved');
+select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls moved'));
+reset role;
+update finance.entries set event_id = (select id from other_event) where note = 'rls moved';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+create temp table moved_x as select e ->> 'id' as id from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'expenses') e where (e ->> 'amount')::numeric = 7;
+select pg_temp.assert_ok('expense: one finance has moved, taken back', $q$ select quotes.void_expense((select id::uuid from moved_x)) $q$);
+reset role;
+select pg_temp.assert_rows('expense: ...stays on the event finance chose',
+  $q$ select 1 from finance.entries where note = 'rls moved' and event_id = (select id from other_event) $q$, 1);
+
+create temp table exps as select id from quotes.expenses where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and voided_at is null;
+grant select on exps to authenticated;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('expense: both taken back', $q$ select quotes.void_expense(id) from exps $q$);
+select pg_temp.assert_raises('expense: ...once', $q$ select quotes.void_expense(id) from exps $q$, 'כבר בוטלה');
+reset role;
+select pg_temp.assert_num('expense: the event''s books net to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'expense'), 0);
+select pg_temp.assert_rows('expense: ...the attached one is finance''s again, whole, and free',
+  $q$ select 1 from finance.entries where note = 'rls by hand' and amount = 25 and event_id is null and source_module is null $q$, 1);
+select pg_temp.assert_rows('profit: a discount is spread so the verticals sum to the net, to the agora',
+  $q$ select 1 from (select quotes.profit(jsonb_populate_record(null::quotes.quotes, jsonb_build_object('id', gen_random_uuid(), 'content',
+        '{"layout":"verticals","discountPct":33.33,"items":[{"id":"a","vertical":"venue","qty":1,"price":0.01},{"id":"b","vertical":"food","qty":1,"price":33.33},{"id":"c","vertical":"content","qty":3,"price":7.77}]}'::jsonb))) as p) s
+      where (select sum((e ->> 'income')::numeric) from jsonb_array_elements(p) e)
+          = (quotes.compute_totals('{"layout":"verticals","discountPct":33.33,"items":[{"id":"a","vertical":"venue","qty":1,"price":0.01},{"id":"b","vertical":"food","qty":1,"price":33.33},{"id":"c","vertical":"content","qty":3,"price":7.77}]}') ->> 'net')::numeric $q$, 1);
+-- a quote that comes to 0 is paid once signed, and may leave that; one with money in the books is not deleted
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+  values ('cccccccc-0000-0000-0000-0000000006c9', 'RLS-TEST-FREE', 'rls free', current_date + 20,
+          '{"layout":"verticals","discountPct":100,"depositPct":30,"items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+reset role;
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000006c9', 'draft', '{"v":2}');
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000006c9';
+select pg_temp.assert_rows('paid: a signed quote that comes to 0 is paid at once',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c9' and status = 'paid' and final_price = 0 and paid_date is not null $q$, 1);
+select pg_temp.assert_rows('link: signed but never agreed, neither the contract nor a payment is shown',
+  $q$ select 1 where quotes.link_payment('cccccccc-0000-0000-0000-0000000006c9') is null and quotes.link_contract('cccccccc-0000-0000-0000-0000000006c9') is null $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('paid: ...and may still be declined',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000006c9' $q$);
+select pg_temp.assert_ok('delete: an approved quote for the next check', $q$ update quotes.quotes set status = 'approved' where quote_number = 'RLS-TEST-UN' $q$);
+select quotes.attach_expense((select id from quotes.quotes where quote_number = 'RLS-TEST-UN'), 'venue', (select id from finance.entries where note = 'rls by hand'));
+select pg_temp.assert_raises('delete: a quote holding an expense is archived instead',
+  $q$ delete from quotes.quotes where quote_number = 'RLS-TEST-UN' $q$, 'לארכיון');
+select quotes.void_expense((quotes.quote_money((select id from quotes.quotes where quote_number = 'RLS-TEST-UN')) -> 'expenses' -> 0 ->> 'id')::uuid);
+select pg_temp.assert_ok('delete: ...one that let go of it is deleted', $q$ delete from quotes.quotes where quote_number = 'RLS-TEST-UN' $q$);
 reset role;
 rollback to savepoint quotes_sign;
 

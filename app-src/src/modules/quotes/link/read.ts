@@ -6,7 +6,8 @@ import { dmy, splitHours } from './format'
 import type { Loaded } from './load'
 import { blankState, FACT_INPUT, INK_MAX, INK_MIN, STROKES_MAX } from './store'
 import type { Totals } from './totals'
-import { VERTICAL_NAMES, VERTICALS, type Agreement, type ChangeRequest, type FactKey, type KeyFact, type Message, type Quote, type QuoteLine, type QuoteVertical, type SignedInfo, type Stroke, type VerticalKey } from './types'
+import { VERTICAL_NAMES, VERTICALS, type Agreement, type ChangeRequest, type FactKey, type KeyFact, type Message, type Payment, type Quote, type QuoteLine, type QuoteVertical, type SignedInfo, type Stroke, type VerticalKey } from './types'
+import { signedView } from './view'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -177,12 +178,30 @@ export const withContract = <S extends { quote: Quote; signed: SignedInfo | null
   signed: c?.signed ?? null,
 })
 
-/** What a write answers beside the conversation: the agreement and the contract, when it sends them. */
+function readPaymentOrThrow(raw: unknown): Payment | null {
+  if (raw === null) return null
+  const p = obj(raw)
+  return { deposit: amount(p.deposit), depositDue: optDate(p.depositDue), got: amount(p.got), left: amount(p.left) }
+}
+
+/** The contract and the payment, which go together: a payment exactly once the contract is signed. */
+export interface Deal {
+  contract: ContractPart | null
+  payment: Payment | null
+}
+
+function readDealOrThrow(r: Obj): Deal {
+  const contract = readContractOrThrow(r.contract)
+  const payment = readPaymentOrThrow(r.payment)
+  return need(!!contract?.signed === (payment !== null), { contract, payment })
+}
+
+/** What a write answers beside the conversation: the agreement, and the contract with its payment, when it sends them. */
 export interface More {
   talk: Talk
   agreement?: Agreement
-  /** null: no contract on the link (yet); absent: the answer did not say */
-  contract?: ContractPart | null
+  /** its contract is null when there is none on the link (yet); absent: the answer did not say */
+  deal?: Deal
 }
 
 /** A write's answer, read as strictly as the quote; null if any part of it is off. */
@@ -192,7 +211,7 @@ export function readMore(raw: unknown): More | null {
     return {
       talk: readTalkOrThrow(r.talk),
       ...('agreement' in r ? { agreement: readAgreementOrThrow(r.agreement) } : null),
-      ...('contract' in r ? { contract: readContractOrThrow(r.contract) } : null),
+      ...('contract' in r ? { deal: readDealOrThrow(r) } : null),
     }
   } catch (e) {
     if (e === BAD) return null
@@ -223,9 +242,9 @@ export function readLink(raw: unknown): Loaded | null {
   try {
     const r = obj(raw)
     need(r.state === 'open' || r.state === 'expired', null)
-    // once both sides agreed the link carries the contract, and the page opens on it — signed, once it is
-    const contract = readContractOrThrow(r.contract)
-    const view = contract?.signed ? 'signed' : contract ? 'contract' : r.state === 'open' ? 'quote' : 'expired'
+    // once both sides agreed the link carries the contract, and the page opens on it — once signed, on where the payment stands
+    const { contract, payment } = readDealOrThrow(r)
+    const view = payment ? signedView(payment) : contract ? 'contract' : r.state === 'open' ? 'quote' : 'expired'
     const version = need(typeof r.version === 'number' && Number.isInteger(r.version) && r.version >= 1, r.version as number)
     const d = obj(r.doc)
     const verticals = readLines(d.lines)
@@ -252,8 +271,6 @@ export function readLink(raw: unknown): Loaded | null {
       vat: showVat ? tot.vatRate : 0,
       discountPct: tot.discountPct,
       depositPct: tot.depositPct,
-      // set when the contract is signed (the events spine); unknown until then
-      depositDue: '',
       verticals,
       terms: text(d.terms, 4000),
       cancel: text(d.cancel, 4000),
@@ -265,7 +282,7 @@ export function readLink(raw: unknown): Loaded | null {
     }
     const talk = readTalkOrThrow(r.talk)
     return {
-      state: withContract({ ...blankState(quote, view), ...talk, agreement: readAgreementOrThrow(r.agreement) }, contract),
+      state: withContract({ ...blankState(quote, view), ...talk, agreement: readAgreementOrThrow(r.agreement), payment }, contract),
       isDemo: false,
       totals: tot.totals,
     }

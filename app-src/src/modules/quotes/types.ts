@@ -1,4 +1,5 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
+import type { FinancePaymentMethod } from '../../types'
 import { todayDbDate } from './format'
 import type { FactKey as RequestField, Stroke, VerticalKey } from './link/types'
 
@@ -212,6 +213,46 @@ export interface SignatureRow {
   document_path: string | null
   content_hash: string
   signed_at: string
+}
+
+export type PaymentKind = 'deposit' | 'balance'
+
+/** The money of a quote, as quotes.quote_money answers it (71_quotes_money.sql). */
+export interface QuoteMoney {
+  /** both sides agreed: expenses can be written */
+  open: boolean
+  total: number
+  got: number
+  left: number
+  /** the deposit as planned; 0 = the quote has none */
+  deposit: number
+  depositDue: string | null
+  /** the recorded ones, the deposit first */
+  payments: { id: string; kind: PaymentKind; amount: number; date: string; method: FinancePaymentMethod; reference: string }[]
+  /** a row per vertical: what it brings in before VAT and after the discount, and what was spent */
+  profit: { vertical: Vertical; income: number; expense: number }[]
+  expenses: {
+    id: string
+    vertical: Vertical
+    what: string
+    supplier: string
+    /** typed in finance and attached here */
+    attached: boolean
+    voided: boolean
+    amount: number
+    date: string
+    method: FinancePaymentMethod | null
+  }[]
+}
+
+/** An expense typed in finance that no quote holds: its note, and its category's name. */
+export interface AttachableExpense {
+  id: string
+  amount: number
+  date: string
+  note: string
+  he: string | null
+  ar: string | null
 }
 
 export interface QuoteSettings {

@@ -47,7 +47,11 @@ const answer = () => ({
   },
   agreement: { us: true, you: false, canApprove: true },
   contract: null as null | Record<string, unknown>,
+  payment: null as null | Record<string, unknown>,
 })
+
+/** the payment as the link carries it once signed: the deposit due, unless told otherwise */
+const payment = (over: Record<string, unknown> = {}) => ({ deposit: 177, depositDue: '2026-12-30', got: 0, left: 590, ...over })
 
 /** the contract the link carries once both sides agreed */
 const contract = () => ({
@@ -198,6 +202,7 @@ describe('readLink', () => {
     const a = answer()
     a.agreement = { us: true, you: true, canApprove: false }
     a.contract = { ...contract(), signed: signedOnLink() }
+    a.payment = payment()
     const s = readLink(a)!.state
     expect(s.view).toBe('signed')
     expect(s.signed).toEqual({ ...signedOnLink(), strokes: [{ aspect: 2.5, pts: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] }] })
@@ -206,13 +211,39 @@ describe('readLink', () => {
   it('reads a paper signing: no strokes, no Lev Yam signature, and maybe no time', () => {
     const a = answer()
     a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'paper', strokes: null, us: null, t: '' } }
+    a.payment = payment()
     expect(readLink(a)!.state.signed).toMatchObject({ method: 'paper', strokes: null, us: null, t: '' })
   })
 
+  it('once signed, the payment decides the view: deposit due, balance left, all paid', () => {
+    const view = (over: Record<string, unknown>) => {
+      const a = answer()
+      a.contract = { ...contract(), signed: signedOnLink() }
+      a.payment = payment(over)
+      return readLink(a)!.state
+    }
+    expect(view({}).view).toBe('signed')
+    expect(view({}).payment).toEqual({ deposit: 177, depositDue: '30.12.2026', got: 0, left: 590 })
+    expect(view({ deposit: 100, got: 100, left: 490 }).view).toBe('deposit')
+    expect(view({ got: 590, left: 0 }).view).toBe('paid')
+    // no deposit in the quote: straight to the one payment
+    expect(view({ deposit: 0, depositDue: null }).view).toBe('deposit')
+  })
+
+  const signedWith = (a: Answer, pay: Record<string, unknown> | null) => {
+    a.contract = { ...contract(), signed: signedOnLink() }
+    a.payment = pay
+  }
   const brokenMore: [string, (a: Answer) => void][] = [
     ['no agreement', (a) => { delete (a as Record<string, unknown>).agreement }],
     ['an agreement flag not a boolean', (a) => { (a.agreement as Record<string, unknown>).you = 1 }],
     ['no contract key at all', (a) => { delete (a as Record<string, unknown>).contract }],
+    ['a signed contract without its payment', (a) => signedWith(a, null)],
+    ['a payment before the signing', (a) => { a.contract = contract(); a.payment = payment() }],
+    ['an amount left below zero', (a) => signedWith(a, payment({ left: -1 }))],
+    ['an amount received as text', (a) => signedWith(a, payment({ got: '0' }))],
+    ['a due date out of shape', (a) => signedWith(a, payment({ depositDue: '30.12.2026' }))],
+    ['no payment key at all', (a) => { delete (a as Record<string, unknown>).payment }],
     ['a contract with no clauses', (a) => { a.contract = { ...contract(), clauses: [] } }],
     ['two clauses with one id', (a) => { const c = contract(); c.clauses[1].id = 'k1'; a.contract = c }],
     ['a clause id out of shape', (a) => { const c = contract(); c.clauses[0].id = 'K 1'; a.contract = c }],
@@ -223,14 +254,14 @@ describe('readLink', () => {
     ['a declaration too long', (a) => { a.contract = { ...contract(), declaration: 'x'.repeat(2001) } }],
     ['a contract without its hash', (a) => { a.contract = { ...contract(), hash: undefined as unknown as string } }],
     ['a hash out of shape', (a) => { a.contract = { ...contract(), hash: 'AB'.repeat(32) } }],
-    ['a signing of an unknown kind', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'fax' } } }],
-    ['a signing day out of shape', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), d: '2026-12-23' } } }],
-    ['a point off the pad', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 1.2] }] } } }],
-    ['a stroke with an odd count', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3] }] } } }],
-    ['a signature of a single tap', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3, 0.4] }] } } }],
-    ['strokes past the cap', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: Array(4002).fill(0.5) }] } } }],
-    ['Lev Yam\'s signature as an address', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'https://example.com/s.png' } } }],
-    ['Lev Yam\'s signature as another picture', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'data:image/svg+xml;base64,PHN2Zz4=' } } }],
+    ['a signing of an unknown kind', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'fax' } } }],
+    ['a signing day out of shape', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), d: '2026-12-23' } } }],
+    ['a point off the pad', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 1.2] }] } } }],
+    ['a stroke with an odd count', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3] }] } } }],
+    ['a signature of a single tap', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3, 0.4] }] } } }],
+    ['strokes past the cap', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: Array(4002).fill(0.5) }] } } }],
+    ['Lev Yam\'s signature as an address', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'https://example.com/s.png' } } }],
+    ['Lev Yam\'s signature as another picture', (a) => { a.payment = payment(); a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'data:image/svg+xml;base64,PHN2Zz4=' } } }],
   ]
   it.each(brokenMore)('opens nothing for %s', (_name, spoil) => {
     const a = answer()
@@ -241,11 +272,11 @@ describe('readLink', () => {
   it('reads a write\'s answer on its own, with what it says of the agreement and the contract, and refuses one out of shape', () => {
     const talk = answer().talk
     expect(readMore({ talk })?.talk.requests.guests).toEqual({ a: '45', b: '' })
-    expect(readMore({ talk })).not.toHaveProperty('contract')
-    const more = readMore({ talk, agreement: { us: true, you: true, canApprove: false }, contract: contract() })
+    expect(readMore({ talk })).not.toHaveProperty('deal')
+    const more = readMore({ talk, agreement: { us: true, you: true, canApprove: false }, contract: contract(), payment: null })
     expect(more?.agreement).toEqual({ us: true, you: true, canApprove: false })
-    expect(more?.contract?.clauses).toHaveLength(2)
-    expect(readMore({ talk, contract: null })?.contract).toBeNull()
+    expect(more?.deal?.contract?.clauses).toHaveLength(2)
+    expect(readMore({ talk, contract: null, payment: null })?.deal?.contract).toBeNull()
     expect(readMore({ talk: { threads: [], requests: [], changed: false } })).toBeNull()
     expect(readMore({ talk, agreement: {} })).toBeNull()
   })

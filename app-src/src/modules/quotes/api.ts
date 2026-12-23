@@ -2,11 +2,13 @@
 // user's JWT — RLS + the triggers in 30_quotes.sql enforce all invariants
 // (stamps, immutability, event confirmation); this file just moves data.
 import { quotes, supabase } from '../../lib/supabase'
+import type { FinancePaymentMethod } from '../../types'
 import { newContent, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
 import type { Clause, Fact, Template } from './contract'
 import type {
   ApprovalRow,
+  AttachableExpense,
   CatalogItem,
   ChangeRequestRow,
   ChecklistItem,
@@ -15,6 +17,8 @@ import type {
   SettableStatus,
   LeadSource,
   LinkAction,
+  PaymentKind,
+  QuoteMoney,
   QuoteRow,
   QuoteSettings,
   QuoteStatus,
@@ -22,6 +26,7 @@ import type {
   ShareLinkRow,
   SignatureRow,
   ThreadRow,
+  Vertical,
 } from './types'
 
 export interface AllData {
@@ -352,6 +357,28 @@ export const listLeadSources = () => listRows<LeadSource>('lead_sources')
 export const listAllLeadSources = () => listRows<LeadSource>('lead_sources', true)
 export const addLeadSource = (label: string, sort: number) => insertRow<LeadSource>('lead_sources', { label, sort })
 export const archiveLeadSource = (id: string) => archiveRow('lead_sources', id)
+
+// ── the money (71_quotes_money.sql): every door checks the quotes and finance permissions itself, and
+//    a write answers with the money as it then stands ──
+
+async function moneyDoor<T = QuoteMoney>(name: string, args: Record<string, unknown>): Promise<T> {
+  const { data, error } = await quotes().rpc(name, args)
+  if (error) throw new Error(error.message)
+  return data as T
+}
+
+export const getMoney = (quoteId: string) => moneyDoor('quote_money', { p_quote: quoteId })
+export const recordPayment = (quoteId: string, kind: PaymentKind, amount: number, day: string, method: FinancePaymentMethod, reference: string) =>
+  moneyDoor('record_payment', { p_quote: quoteId, p_kind: kind, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
+export const voidPayment = (id: string) => moneyDoor('void_payment', { p_payment: id })
+/** `id` is the form's own: a second send of the same form posts nothing */
+export const addExpense = (quoteId: string, id: string, vertical: Vertical, what: string, amount: number, day: string, method: FinancePaymentMethod, supplier: string) =>
+  moneyDoor('add_expense', { p_quote: quoteId, p_id: id, p_vertical: vertical, p_what: what, p_amount: amount, p_day: day, p_method: method, p_supplier: supplier })
+export const voidExpense = (id: string) => moneyDoor('void_expense', { p_expense: id })
+export const attachExpense = (quoteId: string, vertical: Vertical, entryId: string) =>
+  moneyDoor('attach_expense', { p_quote: quoteId, p_vertical: vertical, p_entry: entryId })
+/** the newest 60 expenses in finance that no quote holds and no other event claims */
+export const listAttachable = (quoteId: string) => moneyDoor<AttachableExpense[]>('attachable_expenses', { p_quote: quoteId })
 
 // ---------------------------------------------------------------------
 //  Signing (68_quotes_signing.sql, the quotes-docs policies of 50_storage.sql)

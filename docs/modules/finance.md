@@ -35,6 +35,13 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 ## Done
 
+- **2026-12-23 — a shared quote's payments and expenses reach the books from the quote screen** (on the
+  branch `quotes-shared-quote`, stage 7 of [the shared quote](../plans/quotes-shared-document.md),
+  `71_quotes_money.sql`). Three expense categories owned by the quotes module (event: venue, food,
+  content). An expected deposit or balance of such a quote is recorded on the quote, not on the
+  Expected tab, which refuses it and says where. An expense attached to a quote cannot be deleted
+  here until the quote lets go of it.
+
 - **2026-08-26 — overpay allowed with a stated reason** (owner decision, from the staging
   review of §B: "it is ok that the customer will pay more than it should, a box with
   reasoning should pop up"). §B originally refused any payment above the remainder; prod's

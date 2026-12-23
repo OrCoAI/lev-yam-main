@@ -28,7 +28,7 @@ import { LinkContext, clauseAnchor, clauseOf, enter, lineAnchor, factRaw, hoursI
 import { computeTotals } from './totals'
 import type { FoldKey, Lang, LinkState, View } from './types'
 import { useDemoHash } from './useDemoHash'
-import { hasContract, isSignedView } from './view'
+import { hasContract, isSignedView, signedView } from './view'
 
 /**
  * `ids`: the first of these elements that is on the page. `within`: a part of it to bring into
@@ -56,12 +56,11 @@ const keepRead = (was: LinkState['threads'], now: LinkState['threads']): LinkSta
  *  once it is signed). */
 function applyMore(p: LinkState, more: More): LinkState {
   const next: LinkState = { ...p, ...more.talk, threads: keepRead(p.threads, more.talk.threads), agreement: more.agreement ?? p.agreement }
-  if (more.contract === undefined) return next
-  const c = more.contract
-  const shown = withContract(next, c)
-  // a signed contract keeps a signed view (signed, or deposit), an unsigned one the contract; its absence leaves the contract
-  const view = c?.signed
-    ? isSignedView(next.view) ? next.view : 'signed'
+  if (!more.deal) return next
+  const { contract: c, payment } = more.deal
+  const shown = { ...withContract(next, c), payment }
+  // signed, the payment decides; an unsigned contract opens the contract; its absence leaves it
+  const view = payment ? signedView(payment)
     : c ? 'contract' : next.view === 'contract' ? 'quote' : next.view
   return view === next.view ? shown : enter(shown, view)
 }

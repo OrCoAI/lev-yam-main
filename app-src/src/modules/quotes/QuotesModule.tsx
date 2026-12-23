@@ -17,6 +17,7 @@ import Calendar from './Calendar'
 import ChecklistModal from './ChecklistModal'
 import { dbDate, eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
+import { statusesFor } from './content'
 import NewQuoteModal from './NewQuoteModal'
 import SettingsModal from './SettingsModal'
 import { showsVat } from './totals'
@@ -186,18 +187,20 @@ function StatusBadge({
   const qt = useQT()
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLSpanElement>(null)
+  const statuses = statusesFor(quote)
+  const editable = canEdit && statuses.length > 1
 
   return (
     <span ref={ref} className="q-badge-anchor">
-      <button className="q-pill" data-s={quote.status} disabled={!canEdit} onClick={() => setOpen(!open)}>
+      <button className="q-pill" data-s={quote.status} disabled={!editable} onClick={() => setOpen(!open)}>
         {qt.status[quote.status]}
-        {canEdit && <Caret />}
+        {editable && <Caret />}
       </button>
       <StatusMenu
         open={open}
         title={qt.thProgress}
         anchorRef={ref}
-        options={STATUSES.filter((s) => s !== quote.status).map((s) => ({
+        options={statuses.filter((s) => s !== quote.status).map((s) => ({
           key: s,
           label: qt.status[s],
           attr: 'data-s',

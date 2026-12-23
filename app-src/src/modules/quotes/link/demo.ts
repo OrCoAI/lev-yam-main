@@ -6,8 +6,8 @@
 // Production builds leave this file out (DEMO in load.ts); scripts/check-quote-build.mjs proves it
 // by refusing three of its strings — 'LY-DEMO', 'demo-contract', 'חברת הדגמה' — so keep them here.
 import { blankState, enter } from './store'
-import { VAT_RATE } from './totals'
-import { VERTICAL_NAMES, type ChangeRequest, type FactKey, type LinkState, type Quote, type SignedInfo, type View } from './types'
+import { computeTotals, VAT_RATE } from './totals'
+import { VERTICAL_NAMES, type ChangeRequest, type FactKey, type LinkState, type Payment, type Quote, type SignedInfo, type View } from './types'
 import { isSignedView } from './view'
 
 export const DEMO_QUOTE: Quote = {
@@ -27,7 +27,6 @@ export const DEMO_QUOTE: Quote = {
   vat: VAT_RATE,
   discountPct: 10,
   depositPct: 30,
-  depositDue: '17.02.2027',
   verticals: [
     {
       key: 'venue', ...VERTICAL_NAMES.venue, lines: [
@@ -93,7 +92,7 @@ export const DEMO_QUOTE: Quote = {
 /** Shown in the signed states when nobody signed in this session. */
 const DEMO_SIGNED: SignedInfo = { name: 'דנה לדוגמה', d: '10.02.2027', t: '14:32', method: 'link', strokes: null, us: null }
 
-export const DEMO_VIEWS: View[] = ['quote', 'contract', 'signed', 'deposit', 'expired']
+export const DEMO_VIEWS: View[] = ['quote', 'contract', 'signed', 'deposit', 'paid', 'expired']
 
 /** `#demo` → quote, `#demo-contract` → contract, …; anything else is not a demo link. */
 export function viewFromHash(hash: string): View | null {
@@ -126,8 +125,16 @@ const base = (): LinkState => ({
 
 /** Entering a view of the demo. Its switcher can land on a signed state nobody signed, which then shows a made-up signer. */
 export function enterDemo(s: LinkState, view: View): LinkState {
-  const next = { ...enter(s, view), agreement: agreementIn(view) }
+  const next = { ...enter(s, view), agreement: agreementIn(view), payment: paymentIn(view, s.quote) }
   return isSignedView(view) && !next.signed ? { ...next, signed: DEMO_SIGNED } : next
+}
+
+/** What the demo's customer has paid in each view: nothing, the deposit, all of it. */
+function paymentIn(view: View, q: Quote): Payment | null {
+  if (!isSignedView(view)) return null
+  const { total, deposit } = computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct })
+  const got = view === 'paid' ? total : view === 'deposit' ? deposit : 0
+  return { deposit, depositDue: '17.02.2027', got, left: total - got }
 }
 
 /** Where the demo's agreement stands in each view: Lev Yam approved first; from the contract on, both have. */

@@ -8,10 +8,15 @@ import { FwdIcon, TickIcon } from './icons'
 import { useLink } from './store'
 import { hasNew } from './Thread'
 import type { FactKey, View } from './types'
-import { currentStep, useDue, usePayLines } from './view'
+import { hasDeposit, useDue, usePayLines, useSteps } from './view'
 
 /** What the card's WhatsApp button has already typed, per step: the one thing the customer comes to ask. */
-const WA_CTA: Record<'signed' | 'deposit' | 'expired', DictKey> = { signed: 'waPay', deposit: 'waBalance', expired: 'waExtend' }
+const WA_CTA: Record<'signed' | 'deposit' | 'paid' | 'expired', readonly [text: DictKey, label: DictKey]> = {
+  signed: ['waPay', 'payWa'],
+  deposit: ['waBalance', 'payWa'],
+  paid: ['waAskContract', 'writeWa'],
+  expired: ['waExtend', 'askExtend'],
+}
 
 /** Where the open quote stands for the customer, as the function's answer has it: their approval
  *  is in and Lev Yam's is not yet; they can approve here; or the page cannot take it (WhatsApp). */
@@ -23,7 +28,7 @@ const quoteStep = (you: boolean, canApprove: boolean): QuoteStep => (you ? 'wait
  *  and so is the wait for Lev Yam once the customer has approved. */
 export function Cta({ wide = false }: { wide?: boolean }) {
   const { t } = useT()
-  const { s, q, canApprove, act } = useLink()
+  const { s, q, tot, canApprove, act } = useLink()
   const cls = `btn cta${wide ? ' wide' : ''}`
   if (s.view === 'quote') {
     const step = quoteStep(s.agreement.you, canApprove)
@@ -49,9 +54,10 @@ export function Cta({ wide = false }: { wide?: boolean }) {
       </button>
     )
   }
+  const [text, label] = WA_CTA[s.view]
   return (
-    <WaLink className={cls} text={t(WA_CTA[s.view], { n: q.number })}>
-      {s.view === 'expired' ? t('askExtend') : t('payWa')}
+    <WaLink className={cls} text={t(s.view === 'deposit' && !hasDeposit(tot) ? 'waFull' : text, { n: q.number })}>
+      {t(label)}
     </WaLink>
   )
 }
@@ -65,7 +71,7 @@ export function PayRow({ label, n }: { label: ReactNode; n: number }) {
   )
 }
 
-/** The quote's two payments: the deposit by its due date, the balance on the event day. */
+/** The quote's payments as agreed (usePayLines). */
 export function PayRows() {
   return usePayLines().map((row) => <PayRow key={row.key} label={row.label} n={row.n} />)
 }
@@ -94,6 +100,7 @@ const NOW: Record<View, readonly [title: DictKey, body: DictKey]> = {
   contract: ['nowContractT', 'nowContractB'],
   signed: ['nowSignedT', 'nowSignedB'],
   deposit: ['nowDepositT', 'nowDepositB'],
+  paid: ['nowPaidT', 'nowPaidB'],
   expired: ['nowExpiredT', 'nowExpiredB'],
 }
 
@@ -106,11 +113,12 @@ const NOW_QUOTE: Record<QuoteStep, readonly [title: DictKey, body: DictKey]> = {
 
 export function ActionCard() {
   const { t, tn } = useT()
-  const { s, q, canWrite, canApprove, label, act } = useLink()
+  const { s, q, tot, canWrite, canApprove, label, act } = useLink()
   const due = useDue()
+  const steps = useSteps()
   const v = s.view
   const { us, you } = s.agreement
-  const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)] : NOW[v]
+  const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)] : v === 'deposit' && !hasDeposit(tot) ? (['nowFullT', 'nowFullB'] as const) : NOW[v]
 
   const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
   const pending = Object.keys(s.requests) as FactKey[]
@@ -118,7 +126,7 @@ export function ActionCard() {
   return (
     <section className="now" data-tone={v === 'expired' ? 'warm' : ''}>
       <div className="now-top">
-        <span className="eyebrow">{t('stepOf', { n: currentStep(v) + 1 })}</span>
+        <span className="eyebrow">{v === 'paid' ? t('stepsDone') : t('stepOf', { n: steps.now + 1, m: steps.labels.length })}</span>
         <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
         <p>{t(body)}</p>
         {v === 'quote' && q.validUntil && <p className="small soft valid">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
@@ -144,11 +152,13 @@ export function ActionCard() {
           </div>
           <p className="amt-sub">{due.sub}</p>
         </div>
-        <div className="pay">
-          {due.rows.map((row) => (
-            <PayRow key={row.key} label={row.label} n={row.n} />
-          ))}
-        </div>
+        {due.rows.length > 0 && (
+          <div className="pay">
+            {due.rows.map((row) => (
+              <PayRow key={row.key} label={row.label} n={row.n} />
+            ))}
+          </div>
+        )}
         <div className="desk-cta">
           <Cta wide />
         </div>
@@ -158,12 +168,10 @@ export function ActionCard() {
           <ul className="oks">
             {v === 'contract' ? (
               <Ok>{t('bothOk')}</Ok>
-            ) : v === 'signed' ? (
-              <Ok>{t('bothSigned')}</Ok>
-            ) : v === 'deposit' ? (
+            ) : v !== 'quote' ? (
               <>
                 <Ok>{t('bothSigned')}</Ok>
-                <Ok>{t('depositOk')}</Ok>
+                {v === 'paid' ? <Ok>{t('paidOk')}</Ok> : v === 'deposit' && hasDeposit(tot) && <Ok>{t('depositOk')}</Ok>}
               </>
             ) : (
               <>

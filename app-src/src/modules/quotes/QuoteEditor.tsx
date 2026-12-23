@@ -1,7 +1,8 @@
 // The quote screen (/quotes/:id): one working column, phone-first — who the quote is for and
 // where it stands, then the tabs: עריכה (EditTab), שיחה (TalkTab: what the customer wrote and asked
 // to change on the link), for a holder of quotes.manage שיתוף (ShareTab: publishing, the customer's
-// link, validity), and מסמך (the A4 sheet, printed to a PDF).
+// link, validity, and the payments once signed), מסמך (the A4 sheet, printed to a PDF), and for a
+// holder of finance.view רווח (MoneyTab: expenses and profit).
 // Every change is saved at once; changes made while a write is on its way go out together in
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
@@ -11,20 +12,21 @@ import type { ReactNode } from 'react'
 import { useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
 import { getContractByQuote, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
-import { FACT_COL, openBody, readDefaults, totalsOf } from './content'
+import { FACT_COL, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
 import EditTab, { TextBlock } from './EditTab'
 import FlatSheet from './FlatSheet'
 import { formatDate } from './format'
 import { useQT } from './i18n'
+import MoneyTab from './MoneyTab'
 import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
 import ShareTab from './ShareTab'
+import { useMoney } from './useMoney'
 import { threadsOf, waitingCount } from './talk'
 import TalkTab from './TalkTab'
 import SaveLine from './SaveLine'
-import { STATUSES } from './types'
 import type { CatalogItem, ContractRow, LeadSource, QuoteRow, QuoteStatus } from './types'
 import './quotes.css'
 import './quote-doc.css' // the page rules of a printed document, the old sheet's and the new one's
@@ -43,7 +45,7 @@ interface Loaded {
 
 const NOTES_MAX = 2000
 
-type Tab = 'edit' | 'talk' | 'share' | 'doc'
+type Tab = 'edit' | 'talk' | 'share' | 'doc' | 'money'
 
 /** One screen per quote: a jump from one quote straight to another starts afresh, so nothing
  *  typed on the first (a change still waiting to be saved) can be written to the second. */
@@ -55,6 +57,8 @@ export default function QuoteEditor() {
 function Editor({ id }: { id: string }) {
   const qt = useQT()
   const canManage = useCan(PERM.quotesManage)
+  const canSeeMoney = useCan(PERM.financeView)
+  const canWriteMoney = useCan(PERM.financeManage) && canManage && canSeeMoney
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -107,6 +111,8 @@ function Editor({ id }: { id: string }) {
     }
   }, [id])
 
+  const books = useMoney(id, canSeeMoney && (tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed')) ? tab : null)
+
   usePaperPage(row?.quote_number)
 
   // show the change now and write it (useSaveQueue.ts, save-queue.ts)
@@ -137,6 +143,8 @@ function Editor({ id }: { id: string }) {
       <TextBlock label={qt.notesTitle} text={row.notes} empty={qt.notesEmpty} max={NOTES_MAX} canEdit={canManage} onSave={(notes) => save({ notes })} />
     </section>
   )
+  const statuses = statusesFor(row)
+  const tabs: Tab[] = ['edit', 'talk', ...(canManage ? (['share'] as const) : []), 'doc', ...(canSeeMoney ? (['money'] as const) : [])]
   const paper = (sheet: ReactNode) => (
     <>
       <div className="qe-row">
@@ -157,10 +165,10 @@ function Editor({ id }: { id: string }) {
           <label className="qe-status">
             <span className="q-pill" data-s={row.status}>
               {qt.status[row.status]}
-              <ChevIcon />
+              {statuses.length > 1 && <ChevIcon />}
             </span>
-            <select value={row.status} aria-label={qt.docStatus} onChange={(e) => save({ status: e.target.value as QuoteStatus })}>
-              {STATUSES.map((s) => (
+            <select value={row.status} disabled={statuses.length === 1} aria-label={qt.docStatus} onChange={(e) => save({ status: e.target.value as QuoteStatus })}>
+              {statuses.map((s) => (
                 <option key={s} value={s}>
                   {qt.status[s]}
                 </option>
@@ -187,7 +195,7 @@ function Editor({ id }: { id: string }) {
       {body.kind === 'vertical' && totals ? (
         <>
           <div className="qe-tabs" role="tablist">
-            {(canManage ? (['edit', 'talk', 'share', 'doc'] as const) : (['edit', 'talk', 'doc'] as const)).map((k) => (
+            {tabs.map((k) => (
               <button
                 key={k}
                 type="button"
@@ -198,7 +206,7 @@ function Editor({ id }: { id: string }) {
                   setTab(k)
                 }}
               >
-                {{ edit: qt.edit, talk: qt.tabTalk, doc: qt.tabDoc, share: qt.tabShare }[k]}
+                {{ edit: qt.edit, talk: qt.tabTalk, doc: qt.tabDoc, share: qt.tabShare, money: qt.tabMoney }[k]}
                 {k === 'talk' && waiting > 0 && (
                   <span className="badge qe-badge-new" aria-label={qt.tkWaiting(waiting)}>
                     {waiting}
@@ -274,7 +282,12 @@ function Editor({ id }: { id: string }) {
               onRow={setRow}
               contract={loaded.contract}
               onContract={(contract) => setLoaded((l) => l && { ...l, contract })}
+              books={books}
+              canSeeMoney={canSeeMoney}
+              canWriteMoney={canWriteMoney}
             />
+          ) : tab === 'money' && canSeeMoney ? (
+            <MoneyTab quoteId={row.id} books={books} canWrite={canWriteMoney} />
           ) : (
             paper(<QuoteSheet row={row} content={body.content} totals={totals} />)
           )}
