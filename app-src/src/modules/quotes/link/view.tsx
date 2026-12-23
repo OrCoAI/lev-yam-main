@@ -68,8 +68,15 @@ export function useDue(): Due {
     }
   }
   if (s.view === 'signed') {
+    // the due date comes with the money's planning; until the page knows it, none is shown
     const d = <Num>{q.depositDue}</Num>
-    return { label: t('depositNow'), amount: tot.deposit, sub: tn('until', { d }), dockLabel: tn('dockDeposit', { d }), rows: [total, balance] }
+    return {
+      label: t('depositNow'),
+      amount: tot.deposit,
+      sub: q.depositDue ? tn('until', { d }) : null,
+      dockLabel: q.depositDue ? tn('dockDeposit', { d }) : t('depositNow'),
+      rows: [total, balance],
+    }
   }
   return {
     label: t('total'),

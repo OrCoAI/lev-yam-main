@@ -3,29 +3,34 @@
 // contract — and מסמך — the contract as a document with its appendix, the quote as it stood,
 // printed to a PDF. The database builds the contract and stores every change
 // (64_quotes_contract_template.sql): what comes from the quote is changed on the quote, then
-// refreshed here. A signed contract is closed; a contract the old page wrote is shown as written,
-// and can only be built again from the template.
+// refreshed here. A contract is signed by the customer on the link, or recorded by Lev Yam as
+// signed on paper with the signed file (ContractSigning); a signed contract is closed. A contract
+// the old page wrote is shown as written, and can only be built again from the template.
 import { useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { useI18n } from '../../lib/i18n'
 import { PERM, useCan } from '../../lib/permissions'
-import { generateContract, getContractByQuote, getOwnerSignature, saveContractText, setContractStatus } from './api'
+import { generateContract, getContractByQuote, getOwnerSignature, getSignature, getSignBlocker, saveContractText, setContractStatus } from './api'
 import type { BuildMode } from './api'
 import ClauseList, { clauseId } from './ClauseList'
 import { openBody, readDefaults, totalsOf } from './content'
-import { PNG_DATA_URL, factOk, readContract, setFactValue, templateFactsOf } from './contract'
+import { factOk, readContract, setFactValue, templateFactsOf } from './contract'
 import type { Appendix, Clause, ContractDoc, Fact } from './contract'
 import ContractSheet from './ContractSheet'
+import ContractSigning from './ContractSigning'
 import { FormButtons, liveOpen } from './EditList'
 import { FactFields, factKey } from './FactList'
 import FlatSheet from './FlatSheet'
 import { formatDate } from './format'
 import { useQT } from './i18n'
 import { Num } from './link/format'
+import { isSignaturePng, PNG_DATA_URL } from './link/read'
+import { whyIn } from './link/store'
 import { ChevIcon, IMG, PenIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
 import SaveLine from './SaveLine'
-import type { ContractRow, ContractStatus } from './types'
+import type { ContractRow, ContractStatus, SettableStatus, SignatureRow } from './types'
 import { usePaperPage } from './usePaperPage'
 import { useSaveQueue } from './useSaveQueue'
 import './quotes.css'
@@ -33,7 +38,8 @@ import './quote-doc.css'
 import './quote-editor.css'
 import './contract-doc.css'
 
-const STATUSES: ContractStatus[] = ['draft', 'sent', 'signed']
+// what the select sets: signing is the customer's, or Lev Yam's record of a paper one (ContractSigning)
+const STATUSES: readonly SettableStatus[] = ['draft', 'sent']
 /** the status pill's colour, in the quote statuses' palette (quotes.css): signed reads as agreed */
 const PILL: Record<ContractStatus, string> = { draft: 'draft', sent: 'sent', signed: 'approved' }
 
@@ -126,6 +132,7 @@ function Facts({
 
 function Contract({ quoteId }: { quoteId: string }) {
   const qt = useQT()
+  const { lang } = useI18n()
   const canContracts = useCan(PERM.quotesContracts)
   const canSettings = useCan(PERM.quotesSettings)
   // null once loaded: the quote has no contract
@@ -136,6 +143,8 @@ function Contract({ quoteId }: { quoteId: string }) {
   // a build, a refresh or a status change is on its way
   const [busy, setBusy] = useState(false)
   const [ownerSig, setOwnerSig] = useState('')
+  // the signing record read for a signed contract, by its id (null: none, or not readable without quotes.contracts)
+  const [read, setRead] = useState<{ id: string; record: SignatureRow | null } | null>(null)
   // the line and the clause open in a form: nothing replaces the contract meanwhile, or what is typed there would be lost
   const [openFact, setOpenFact] = useState<string | null>(null)
   const [openClause, setOpenClause] = useState<string | null>(null)
@@ -153,6 +162,34 @@ function Contract({ quoteId }: { quoteId: string }) {
       alive = false
     }
   }, [quoteId])
+
+  // read when the contract is signed — on opening, or once it was signed here
+  const signedId = row?.status === 'signed' ? row.id : null
+  useEffect(() => {
+    if (!signedId || !canContracts) return
+    let alive = true
+    getSignature(signedId).then((s) => alive && setRead({ id: signedId, record: s }), () => undefined)
+    return () => {
+      alive = false
+    }
+  }, [signedId, canContracts])
+
+  // undefined until it is read (or when reading it failed): the card waits rather than say there is none
+  const record = !signedId ? null : !canContracts ? null : read?.id === signedId ? read.record : undefined
+
+  // why the customer cannot sign now, read again whenever the contract changes; by the contract and its moment
+  const [blocked, setBlocked] = useState<{ id: string; at: string; why: string | null } | null>(null)
+  const unsignedId = row && row.status !== 'signed' ? row.id : null
+  const seenAt = row?.updated_at ?? ''
+  useEffect(() => {
+    if (!unsignedId) return
+    let alive = true
+    getSignBlocker(unsignedId).then((why) => alive && setBlocked({ id: unsignedId, at: seenAt, why }), () => undefined)
+    return () => {
+      alive = false
+    }
+  }, [unsignedId, seenAt])
+  const signBlocker = blocked && blocked.id === unsignedId && blocked.at === seenAt ? blocked.why : null
 
   usePaperPage(row?.contract_number)
 
@@ -220,10 +257,7 @@ function Contract({ quoteId }: { quoteId: string }) {
   // a build or a status change replaces what is on the screen: nothing is changed meanwhile
   const canEdit = canContracts && !signed && !busy
   const edit = (next: { clauses?: Clause[]; facts?: Fact[] }) => save({ content: { ...row.content, ...next } })
-  const changeStatus = (s: ContractStatus) => {
-    if (s === 'signed' && !confirm(qt.markSignedConfirm)) return
-    void act(() => setContractStatus(row.id, s))
-  }
+  const changeStatus = (s: SettableStatus) => void act(() => setContractStatus(row.id, s))
   const withSig = async (on: boolean) => {
     if (!on) return setOwnerSig('')
     try {
@@ -237,6 +271,13 @@ function Contract({ quoteId }: { quoteId: string }) {
   const rebuild = () => {
     if (confirm(qt.ctRebuildConfirm)) void build('rebuild')
   }
+  // a contract signed on the link prints the signature Lev Yam had when the customer signed, never today's
+  const onLink = record?.method === 'link'
+  // Lev Yam's signature is chosen for the print only once it is known whether the customer signed on
+  // the link — never for a signed contract whose record this user cannot read
+  const sigKnown = !signed || (canContracts && record !== undefined)
+  const usSig = (d: ContractDoc) =>
+    onLink ? (isSignaturePng(record.owner_signature) ? record.owner_signature : '') : d.legacy ? d.ownerSignature : ownerSig
   const lockNote = signed ? qt.ctLockedSigned : !canContracts ? qt.ctLockedPerm : row.status === 'sent' ? qt.ctSentNote : ''
 
   const paper = (d: ContractDoc) => (
@@ -245,7 +286,7 @@ function Contract({ quoteId }: { quoteId: string }) {
         <button type="button" className="btn-ghost qe-sm" onClick={() => window.print()}>
           {qt.docPrint}
         </button>
-        {canSettings && !d.legacy && (
+        {canSettings && !d.legacy && sigKnown && !onLink && (
           <label className="qe-check">
             <input type="checkbox" checked={ownerSig !== ''} onChange={(e) => void withSig(e.target.checked)} />
             {qt.ctWithSig}
@@ -254,7 +295,7 @@ function Contract({ quoteId }: { quoteId: string }) {
       </div>
       {!d.appendix && !d.legacy && <div className="qe-note">{qt.ctNoAppendix}</div>}
       <div className="qe-paper">
-        <ContractSheet doc={d} row={row} ownerSignature={d.legacy ? d.ownerSignature : ownerSig} />
+        <ContractSheet doc={d} row={row} strokes={record?.strokes ?? null} signedOnLink={onLink} ownerSignature={usSig(d)} />
         {d.appendix && (
           <section className="cs-appx">
             <h2 className="qe-h cs-appx-h">{qt.ctAppendix}</h2>
@@ -278,7 +319,7 @@ function Contract({ quoteId }: { quoteId: string }) {
               {qt.contractStatus[row.status]}
               <ChevIcon />
             </span>
-            <select value={row.status} aria-label={qt.docStatus} disabled={!idle} onChange={(e) => changeStatus(e.target.value as ContractStatus)}>
+            <select value={row.status} aria-label={qt.docStatus} disabled={!idle} onChange={(e) => changeStatus(e.target.value as SettableStatus)}>
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
                   {qt.contractStatus[s]}
@@ -303,6 +344,19 @@ function Contract({ quoteId }: { quoteId: string }) {
           )}
         </div>
       )}
+
+      {signBlocker && <div className="qe-note">{whyIn(lang, signBlocker)}</div>}
+      <ContractSigning
+        row={row}
+        sig={record}
+        customer={doc?.customer ?? ''}
+        canContracts={canContracts}
+        disabled={!idle || !!signBlocker}
+        onSigned={(next) => {
+          setRow(next)
+          setTab('edit')
+        }}
+      />
 
       {!doc || doc.legacy ? (
         <>

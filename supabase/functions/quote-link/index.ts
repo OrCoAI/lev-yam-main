@@ -10,11 +10,15 @@
 //             null takes the request back                  (quotes.link_request)
 //   approve → { version, name }: the customer approves the version on their
 //             screen                                       (quotes.link_approve)
+//   sign    → { version, hash, name, id, strokes }: the customer signs the
+//             contract whose hash their screen shows; this function adds the
+//             caller's address and device               (quotes.link_sign)
 // There is no login: the token, carried in the link's fragment, is the key.
 // Every rule — the link on or off, sharing as a whole, validity, the rate
 // limits, the agreement — is the database's (65–67); this function checks the
-// request's shape, passes the token and a keyed hash of the caller, and maps the
-// answer to a status. In the quotes schema the service role reaches those five
+// request's shape, passes the token and a keyed hash of the caller (and, to a
+// signing alone, the address and the device, which its record keeps), and maps the
+// answer to a status. In the quotes schema the service role reaches those six
 // functions and nothing else (rls_matrix.sql checks it); the key it holds is
 // the platform's, so this file calls nothing but them.
 //
@@ -27,7 +31,7 @@
 // 409 a version that is no longer the latest, or a quote that no longer takes
 // what was sent · 422 a message or a value that cannot be stored · 429 too many asks ·
 // 502 the database did not answer. Neither an answer nor a log line ever
-// carries the token, the address or anything from the quote.
+// carries the token, the address, the ID number or anything from the quote.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import * as http from '../_shared/http.ts'
@@ -47,10 +51,13 @@ const admin = createClient(
 const db = admin.schema('quotes')
 
 const TOKEN = /^[A-Za-z0-9_-]{22}$/
-// a message of 2000 characters, each up to four bytes in UTF-8, with its name and the envelope
-const MAX_BODY = 12 * 1024
+// a signature's strokes: up to 4,000 numbers of three decimals (the database's cap is 60,000
+// bytes of them), with the envelope; every other ask is far smaller (a message of 2000
+// characters, each up to four bytes in UTF-8, is 8 KB)
+const MAX_BODY = 64 * 1024
 const STATUS: Record<string, number> = { not_found: 404, stale: 409, closed: 409, invalid: 422, rate_limited: 429 }
-const ACTIONS = new Set(['view', 'seen', 'comment', 'request', 'approve'])
+const ACTIONS = new Set(['view', 'seen', 'comment', 'request', 'approve', 'sign'])
+const HASH = /^[0-9a-f]{64}$/
 
 /** a whole number from 1 to a million, or null */
 const versionOf = (v: unknown): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1_000_000 ? v : null)
@@ -117,49 +124,63 @@ function v6Groups(s: string): number[] | null {
   return groups.map((g) => parseInt(g, 16))
 }
 
+/** An address, read: IPv4 as its four numbers, IPv6 as its eight groups. */
+type Addr = { v4: number[] } | { v6: number[] }
+
 /** An address the platform's own network gives, not a customer's: a proxy hop in its place
  *  would put every customer in one count, so the log says so (by kind, never the value). */
-function isPrivate(v4: number[] | null, v6: number[] | null): boolean {
-  if (v4) {
-    const [a, b] = v4
+function isPrivate(addr: Addr): boolean {
+  if ('v4' in addr) {
+    const [a, b] = addr.v4
     return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
       (a === 100 && b >= 64 && b <= 127)
   }
-  return !!v6 && ((v6[0] & 0xfe00) === 0xfc00 || (v6[0] & 0xffc0) === 0xfe80 || v6.slice(0, 7).every((x) => x === 0))
+  const g = addr.v6
+  return (g[0] & 0xfe00) === 0xfc00 || (g[0] & 0xffc0) === 0xfe80 || g.slice(0, 7).every((x) => x === 0)
 }
 
-/** One caller, as the rate limit counts callers: an IPv4 address whole (a port dropped), an IPv6
- *  one by its /64 — a single line or server holds a whole /64, so a full IPv6 address would be a
- *  fresh caller per ask — and an IPv4 address inside IPv6 notation as that IPv4 address. null for
- *  an address that cannot be read: such asks are counted by the address asked for alone, never
- *  as one caller shared by all of them. The log names the kind, never the value. */
-function callerKey(raw: string | null): string | null {
+/** An address as the platform gave it, read: IPv4 as its four numbers (a port dropped), IPv6 as
+ *  its eight groups — an IPv4 address inside IPv6 notation read as that IPv4 address — or null for
+ *  one that cannot be read (the log names the kind, never the value). */
+function readAddress(raw: string | null): Addr | null {
   if (raw === null) return null
   const a = raw.trim().toLowerCase()
   const v4 = /^([\d.]+)(?::\d{1,5})?$/.exec(a)
-  let octets: number[] | null = v4 && isV4(v4[1]) ? v4[1].split('.').map(Number) : null
-  let groups: number[] | null = null
-  if (!octets) {
-    const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(a)
-    groups = v6Groups((bracketed ? bracketed[1] : a).split('%')[0])
-    if (!groups) {
-      console.warn(`quote-link: caller address ${a === '' ? 'missing' : 'unparsed'}`)
-      return null
-    }
-    // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible) are IPv4 callers
-    const g = groups
-    if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || (g[5] === 0 && (g[6] !== 0 || g[7] > 1)))) {
-      octets = [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255]
-      groups = null
-    }
+  if (v4 && isV4(v4[1])) return { v4: v4[1].split('.').map(Number) }
+  const bracketed = /^\[([^\]]+)\](?::\d{1,5})?$/.exec(a)
+  const g = v6Groups((bracketed ? bracketed[1] : a).split('%')[0])
+  if (!g) {
+    console.warn(`quote-link: caller address ${a === '' ? 'missing' : 'unparsed'}`)
+    return null
   }
-  if (isPrivate(octets, groups)) console.warn('quote-link: caller address private')
-  return octets ? octets.join('.') : `${groups!.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`
+  // ::ffff:a.b.c.d (mapped) and ::a.b.c.d (compatible) are IPv4 callers
+  if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || (g[5] === 0 && (g[6] !== 0 || g[7] > 1)))) {
+    return { v4: [g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255] }
+  }
+  return { v6: g }
 }
 
-// The database never receives the address: only a keyed hash of the caller, which nobody who
+/** One caller, as the rate limit counts callers: an IPv4 address whole, an IPv6 one by its /64 — a
+ *  single line or server holds a whole /64, so a full IPv6 address would be a fresh caller per ask.
+ *  null for an address that cannot be read: such asks are counted by the address asked for alone,
+ *  never as one caller shared by all of them. */
+function callerKey(addr: Addr | null): string | null {
+  if (addr === null) return null
+  if (isPrivate(addr)) console.warn('quote-link: caller address private')
+  return 'v4' in addr ? addr.v4.join('.') : `${addr.v6.slice(0, 4).map((x) => x.toString(16)).join(':')}::/64`
+}
+
+/** The address a signing's record keeps, whole, in a form Postgres reads as an inet; null when unread. */
+const recordAddress = (addr: Addr | null): string | null =>
+  addr === null ? null : 'v4' in addr ? addr.v4.join('.') : addr.v6.map((x) => x.toString(16)).join(':')
+
+/** The device, as its browser names itself, cut to a size worth sending: the database makes it one line of 300. */
+const deviceOf = (req: Request): string => (req.headers.get('user-agent') ?? '').slice(0, 1000)
+
+// The rate limits never receive the address: only a keyed hash of the caller, which nobody who
 // reads the counters can turn back into an address (an unkeyed hash of an IPv4 address can be
-// reversed by trying them all). The key is the service-role key the platform gives the function; a new key only starts
+// reversed by trying them all). The address itself goes to a signing alone, whose record keeps it
+// (the privacy line under the signature form says so). The key is the service-role key the platform gives the function; a new key only starts
 // the minute's counters afresh.
 const HMAC_KEY = await crypto.subtle.importKey(
   'raw',
@@ -168,8 +189,8 @@ const HMAC_KEY = await crypto.subtle.importKey(
   false,
   ['sign'],
 )
-async function callerDigest(req: Request): Promise<string | null> {
-  const key = callerKey(clientAddress(req))
+async function callerDigest(addr: Addr | null): Promise<string | null> {
+  const key = callerKey(addr)
   if (key === null) return null
   const mac = await crypto.subtle.sign('HMAC', HMAC_KEY, new TextEncoder().encode(key))
   return Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('')
@@ -197,7 +218,8 @@ Deno.serve(async (req) => {
     const token = body.token
     if (typeof token !== 'string' || !TOKEN.test(token)) return reply({ error: 'not_found' }, 404, origin)
 
-    const ip = await callerDigest(req)
+    const addr = readAddress(clientAddress(req))
+    const ip = await callerDigest(addr)
     let res
     const v = versionOf(body.version)
     if (body.action === 'view') {
@@ -216,6 +238,16 @@ Deno.serve(async (req) => {
       const name = str(body.name, 160)
       if (name === null) return reply({ error: 'bad_request' }, 400, origin)
       res = await db.rpc('link_approve', { p_token: token, p_ip: ip, p_version: v, p_name: name })
+    } else if (body.action === 'sign') {
+      // the ID number goes to the database and nowhere else: never into a log line or an answer
+      const hash = typeof body.hash === 'string' && HASH.test(body.hash) ? body.hash : null
+      const name = str(body.name, 160)
+      const id = str(body.id, 40)
+      if (hash === null || name === null || id === null || !Array.isArray(body.strokes)) return reply({ error: 'bad_request' }, 400, origin)
+      res = await db.rpc('link_sign', {
+        p_token: token, p_ip: ip, p_version: v, p_hash: hash, p_name: name, p_id: id,
+        p_strokes: body.strokes, p_addr: recordAddress(addr), p_agent: deviceOf(req),
+      })
     } else {
       const field = str(body.field, 20)
       const a = body.a === null ? null : str(body.a, 160)

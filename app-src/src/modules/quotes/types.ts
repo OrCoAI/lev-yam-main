@@ -1,10 +1,12 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
 import { todayDbDate } from './format'
-import type { FactKey as RequestField, VerticalKey } from './link/types'
+import type { FactKey as RequestField, Stroke, VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
 export const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
 export type ContractStatus = 'draft' | 'sent' | 'signed'
+/** what Lev Yam sets by hand: 'signed' comes only with a signing (68_quotes_signing.sql) */
+export type SettableStatus = Exclude<ContractStatus, 'signed'>
 
 export interface ChecklistItem {
   text: string
@@ -186,7 +188,30 @@ export interface ContractRow {
   sent_date: string | null
   signed_date: string | null
   signed_name: string | null
+  /** the signed file in quotes-docs, for a contract signed on paper (or imported) */
+  document_path: string | null
   content: Record<string, unknown>
+  /** what a paper signing sends back: the contract as the screen last read it */
+  updated_at: string
+}
+
+/** The record of a signing (quotes.contract_signatures): read with quotes.contracts and quotes.view. */
+export interface SignatureRow {
+  contract_id: string
+  method: 'link' | 'paper'
+  version: number | null
+  signer_name: string
+  /** nine digits; on the link only */
+  id_number: string | null
+  /** the signature drawn on the link, as the database rebuilt it */
+  strokes: Stroke[] | null
+  /** Lev Yam's signature added when the customer signed: a PNG data URL */
+  owner_signature: string | null
+  ip: string | null
+  user_agent: string | null
+  document_path: string | null
+  content_hash: string
+  signed_at: string
 }
 
 export interface QuoteSettings {

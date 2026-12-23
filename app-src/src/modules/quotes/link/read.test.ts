@@ -46,11 +46,15 @@ const answer = () => ({
     canRequest: true,
   },
   agreement: { us: true, you: false, canApprove: true },
-  contract: null as null | { clauses: Record<string, unknown>[]; facts: Record<string, unknown>[] },
+  contract: null as null | Record<string, unknown>,
 })
 
 /** the contract the link carries once both sides agreed */
 const contract = () => ({
+  company: 'חברה בע״מ',
+  customer: 'לקוח בדיקה',
+  signer: 'החותם',
+  declaration: 'קראתי והבנתי.',
   clauses: [
     { id: 'k1', title: 'מטרת ההסכם', text: 'הסכם זה מסדיר…' },
     { id: 'k2', title: 'תשלום', text: 'כמפורט בעיקרי ההסכם.' },
@@ -59,6 +63,18 @@ const contract = () => ({
     { label: 'שם הלקוח', value: 'לקוח בדיקה', note: '' },
     { label: 'זמן חסד לפינוי', value: '30 דקות', note: '' },
   ] as Record<string, unknown>[],
+  hash: 'ab'.repeat(32),
+  signed: null as Record<string, unknown> | null,
+})
+
+/** a signing on the link as the function answers it (68_quotes_signing.sql's link_contract) */
+const signedOnLink = () => ({
+  name: 'דנה לוי',
+  d: '23.12.2026',
+  t: '14:05',
+  method: 'link',
+  strokes: [{ aspect: 2.5, pts: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] }] as Record<string, unknown>[],
+  us: 'data:image/png;base64,iVBORw0KGgo=' as string | null,
 })
 
 type Answer = ReturnType<typeof answer>
@@ -174,6 +190,23 @@ describe('readLink', () => {
     expect(s.quote.clauses.map((c) => [c.id, c.t])).toEqual([['k1', 'מטרת ההסכם'], ['k2', 'תשלום']])
     expect(s.quote.keyFacts[1]).toEqual({ label: 'זמן חסד לפינוי', value: '30 דקות', note: '' })
     expect(Object.keys(s.threads)).toContain('clause:k2')
+    expect([s.quote.contractHash, s.signed]).toEqual(['ab'.repeat(32), null])
+    expect([s.quote.parties, s.quote.declaration]).toEqual([{ company: 'חברה בע״מ', customer: 'לקוח בדיקה', signer: 'החותם' }, 'קראתי והבנתי.'])
+  })
+
+  it('once signed it opens on the signed view, with the signing as the function sent it', () => {
+    const a = answer()
+    a.agreement = { us: true, you: true, canApprove: false }
+    a.contract = { ...contract(), signed: signedOnLink() }
+    const s = readLink(a)!.state
+    expect(s.view).toBe('signed')
+    expect(s.signed).toEqual({ ...signedOnLink(), strokes: [{ aspect: 2.5, pts: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6] }] })
+  })
+
+  it('reads a paper signing: no strokes, no Lev Yam signature, and maybe no time', () => {
+    const a = answer()
+    a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'paper', strokes: null, us: null, t: '' } }
+    expect(readLink(a)!.state.signed).toMatchObject({ method: 'paper', strokes: null, us: null, t: '' })
   })
 
   const brokenMore: [string, (a: Answer) => void][] = [
@@ -186,6 +219,18 @@ describe('readLink', () => {
     ['a clause too long', (a) => { const c = contract(); c.clauses[0].text = 'x'.repeat(8001); a.contract = c }],
     ['a fact with no note', (a) => { const c = contract(); delete c.facts[0].note; a.contract = c }],
     ['facts not a list', (a) => { a.contract = { ...contract(), facts: {} as Record<string, unknown>[] } }],
+    ['a contract without its declaration', (a) => { const c: Record<string, unknown> = contract(); delete c.declaration; a.contract = c }],
+    ['a declaration too long', (a) => { a.contract = { ...contract(), declaration: 'x'.repeat(2001) } }],
+    ['a contract without its hash', (a) => { a.contract = { ...contract(), hash: undefined as unknown as string } }],
+    ['a hash out of shape', (a) => { a.contract = { ...contract(), hash: 'AB'.repeat(32) } }],
+    ['a signing of an unknown kind', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), method: 'fax' } } }],
+    ['a signing day out of shape', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), d: '2026-12-23' } } }],
+    ['a point off the pad', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 1.2] }] } } }],
+    ['a stroke with an odd count', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3] }] } } }],
+    ['a signature of a single tap', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: [0.1, 0.2, 0.3, 0.4] }] } } }],
+    ['strokes past the cap', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), strokes: [{ aspect: 2, pts: Array(4002).fill(0.5) }] } } }],
+    ['Lev Yam\'s signature as an address', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'https://example.com/s.png' } } }],
+    ['Lev Yam\'s signature as another picture', (a) => { a.contract = { ...contract(), signed: { ...signedOnLink(), us: 'data:image/svg+xml;base64,PHN2Zz4=' } } }],
   ]
   it.each(brokenMore)('opens nothing for %s', (_name, spoil) => {
     const a = answer()

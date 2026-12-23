@@ -6,6 +6,7 @@
 // counts UTF-16 units where the database counts characters, and trims all white space where the
 // database trims spaces), so a template the screen lets through is one the database stores. The
 // template vectors in supabase/tests/rls_matrix.sql hold the database and this file to one answer.
+import { PNG_DATA_URL } from './link/read'
 import { isObject, isPlainNumber } from './totals'
 import type { QuoteRow } from './types'
 
@@ -154,6 +155,12 @@ function readAppendix(v: unknown): Appendix | null {
 }
 
 /** A stored contract as the screen shows it; null when it is not a shape the screen knows. */
+/** The lines a signed contract carries, as the customer's link shows them and the signature's hash
+ *  covers them (68_quotes_signing.sql, quotes.contract_terms): not the customer's own phone and
+ *  e-mail, nor a line with no value (Postgres' btrim drops spaces only). */
+export const termFacts = <F extends { key: string; value: string }>(facts: readonly F[]): F[] =>
+  facts.filter((f) => f.key !== 'phone' && f.key !== 'email' && f.value.replace(/^ +| +$/g, '') !== '')
+
 export function readContract(content: unknown): ContractDoc | null {
   if (!isObject(content)) return null
   if (content.v === 2) {
@@ -198,8 +205,6 @@ export function readContract(content: unknown): ContractDoc | null {
   }
 }
 
-/** A picture of a signature as the settings store it; anything else is not shown. */
-export const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
 
 // ── the template ───────────────────────────────────────────────────────────
 

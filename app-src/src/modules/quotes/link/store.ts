@@ -34,8 +34,8 @@ export interface LinkActions {
   showClauses: (all: boolean) => void
   setSub: (sub: Sub) => void
   setSignDraft: (patch: Partial<SignDraft>) => void
-  setSignature: (strokes: Stroke[], pngDataUrl: string) => void
-  sign: () => void
+  setSignature: (strokes: Stroke[]) => void
+  sign: () => Promise<WriteResult>
 }
 
 export interface DemoActions {
@@ -59,9 +59,6 @@ export interface LinkContextValue {
   canApprove: boolean
   /** the contract was signed (deposit due, or deposit received) */
   isSigned: boolean
-  /** the page takes a signature: the demo only, until signing on the link is built (the plan's
-   *  stage 6) — a real link's contract is signed through WhatsApp until then */
-  canSign: boolean
   /** the document on screen is the contract, not the quote / its appendix */
   isContractDoc: boolean
   /** the name of the line or clause a thread hangs on, by its anchor */
@@ -95,7 +92,6 @@ export function blankState(quote: Quote, view: View): LinkState {
     canRequest: true,
     requests: {},
     signed: null,
-    sigData: '',
     sigStrokes: [],
     sg: { name: '', id: '', read: false },
     threads: {},
@@ -112,14 +108,12 @@ export const clauseOf = (anchor: string): string | null => (anchor.startsWith('c
 
 /**
  * Entering a view: back to the contract side, nothing open, the clauses folded, the sign form
- * knowing the customer's name. A drawn signature lives only in the signed views: stepping back
- * to before the signing leaves an empty pad.
+ * knowing the customer's name and its pad empty (a signature drawn and not sent is not kept).
  */
 export function enter(s: LinkState, view: View): LinkState {
-  const keepsSignature = view === 'signed' || view === 'deposit'
   return {
     ...s,
-    ...(keepsSignature ? null : { sigData: '', sigStrokes: [] }),
+    sigStrokes: [],
     view,
     sub: 'contract',
     open: null,
@@ -155,4 +149,32 @@ export function factDisp(k: FactKey, a: string, b: string): string {
   if (k === 'date') return dmy(a)
   if (k === 'hours') return hoursOf({ hoursFrom: a, hoursTo: b })
   return a
+}
+
+/** The most numbers a signature's strokes may hold, and the most strokes (68_quotes_signing.sql). */
+/** the limits of a drawn signature, as quotes.sig_strokes keeps them: numbers (two a point) and strokes */
+export const INK_MIN = 6
+export const INK_MAX = 4000
+export const STROKES_MAX = 80
+
+/** a signature with ink enough to be one: a tap or a dot is not */
+export const inkEnough = (strokes: readonly Stroke[]): boolean => strokes.reduce((n, s) => n + s.pts.length, 0) >= INK_MIN
+
+/**
+ * A drawn signature as it is sent: every point to three decimals (the database keeps three), and a
+ * signature drawn with more points than it takes thinned evenly — every stroke keeps its first and
+ * last point — rather than refused.
+ */
+export function packStrokes(drawn: readonly Stroke[]): Stroke[] {
+  // past the limit, the strokes drawn last are left out
+  const strokes = drawn.slice(0, STROKES_MAX)
+  const total = strokes.reduce((n, s) => n + s.pts.length, 0)
+  // a stroke keeps at most one point (two numbers) past every step-th, and may round one more up
+  const step = Math.ceil(total / (INK_MAX - 4 * strokes.length))
+  const r = (v: number) => Math.round(v * 1000) / 1000
+  return strokes.map((s) => {
+    const n = s.pts.length / 2
+    const keep = step <= 1 || n <= 2 ? [...Array(n).keys()] : [...Array(n).keys()].filter((i) => i % step === 0 || i === n - 1)
+    return { aspect: r(s.aspect), pts: keep.flatMap((i) => [r(s.pts[2 * i]), r(s.pts[2 * i + 1])]) }
+  })
 }

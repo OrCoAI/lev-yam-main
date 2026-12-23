@@ -1,26 +1,48 @@
 // Signing on the link: full name, ID or company number, a drawn signature and the "I read it"
-// tick. A live line under the button says what is still missing. Nothing is sent anywhere.
+// tick under the customer's declaration. A live line under the button says what is still missing.
+// On a real link the signature goes to the quote-link function with the hash of the contract's terms
+// on screen; the page turns signed only when its answer says so, and says why when it refuses.
 import type { FormEvent } from 'react'
 import { useT } from './i18n'
 import { SectionTitle } from './icons'
 import { SignaturePad } from './SignaturePad'
-import { useLink } from './store'
+import { inkEnough, useLink } from './store'
+import { useWrite, WriteNote } from './WriteNote'
+
+/** The customer's declaration, as the contract writes it: part of what is signed, shown over the signatures. */
+export function Declaration() {
+  const { t } = useT()
+  const { q } = useLink()
+  if (!q.declaration) return null
+  return (
+    <div className="decl">
+      <div className="small soft">{t('declTitle')}</div>
+      <p dir="auto">{q.declaration}</p>
+    </div>
+  )
+}
 
 export function SignForm() {
   const { t } = useT()
   const { s, act } = useLink()
-  const { sg, sigData, sigStrokes } = s
+  const { sg, sigStrokes } = s
+  const { sending, result, run, clear } = useWrite()
+  // a change after a refusal: the reason goes, and the line says again what is missing
+  const draft = (d: Parameters<typeof act.setSignDraft>[0]) => {
+    clear()
+    act.setSignDraft(d)
+  }
 
   const missing: string[] = []
   if (!sg.name.trim()) missing.push(t('fullName'))
   if (!sg.id.trim()) missing.push(t('idNum'))
-  if (!sigData || sigStrokes.length === 0) missing.push(t('sigLab'))
+  if (!inkEnough(sigStrokes)) missing.push(t('sigLab'))
   if (!sg.read) missing.push(t('readWord'))
   const ready = missing.length === 0
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (ready) act.sign()
+    if (ready) void run(act.sign)
   }
 
   return (
@@ -29,25 +51,43 @@ export function SignForm() {
         <SectionTitle k="sign" />
       </div>
       <form className="stack" onSubmit={submit}>
-        <div className="fields">
-          <div className="field">
-            <label htmlFor="sgName">{t('fullName')}</label>
-            <input id="sgName" autoComplete="name" maxLength={80} required value={sg.name} onChange={(e) => act.setSignDraft({ name: e.target.value })} />
+        <fieldset className="stack plain" disabled={sending}>
+          <div className="fields">
+            <div className="field">
+              <label htmlFor="sgName">{t('fullName')}</label>
+              <input id="sgName" autoComplete="name" maxLength={80} required value={sg.name} onChange={(e) => draft({ name: e.target.value })} />
+            </div>
+            <div className="field">
+              <label htmlFor="sgId">{t('idNum')}</label>
+              <input id="sgId" inputMode="numeric" autoComplete="off" maxLength={20} required value={sg.id} onChange={(e) => draft({ id: e.target.value })} />
+            </div>
           </div>
-          <div className="field">
-            <label htmlFor="sgId">{t('idNum')}</label>
-            <input id="sgId" inputMode="numeric" autoComplete="off" maxLength={20} required value={sg.id} onChange={(e) => act.setSignDraft({ id: e.target.value })} />
-          </div>
-        </div>
-        <SignaturePad strokes={sigStrokes} onChange={act.setSignature} label={t('sigLab')} hint={t('drawHere')} clearLabel={t('clear')} />
-        <label className="check" htmlFor="sgRead">
-          <input type="checkbox" id="sgRead" required checked={sg.read} onChange={(e) => act.setSignDraft({ read: e.target.checked })} />
-          <span>{t('read')}</span>
-        </label>
-        <button className="btn sign wide" type="submit" disabled={!ready}>{t('signGo')}</button>
-        <p className={ready ? 'small sign-hint ready' : 'small sign-hint'} aria-live="polite">
-          {ready ? t('ready') : `${t('missing')} ${missing.join(' · ')}`}
-        </p>
+          <SignaturePad
+            strokes={sigStrokes}
+            onChange={(st) => {
+              clear()
+              act.setSignature(st)
+            }}
+            label={t('sigLab')}
+            hint={t('drawHere')}
+            clearLabel={t('clear')}
+          />
+          <Declaration />
+          <label className="check" htmlFor="sgRead">
+            <input type="checkbox" id="sgRead" required checked={sg.read} onChange={(e) => draft({ read: e.target.checked })} />
+            <span>{t('read')}</span>
+          </label>
+          <button className="btn sign wide" type="submit" disabled={!ready || sending}>
+            {sending ? t('signing') : t('signGo')}
+          </button>
+        </fieldset>
+        {result !== null ? (
+          <WriteNote result={result} />
+        ) : (
+          <p className={ready ? 'small sign-hint ready' : 'small sign-hint'} aria-live="polite">
+            {ready ? t('ready') : `${t('missing')} ${missing.join(' · ')}`}
+          </p>
+        )}
         <p className="small soft">{t('privacy')}</p>
       </form>
     </section>

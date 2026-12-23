@@ -5,6 +5,7 @@
 // and is never written into an error.
 import type { Loaded } from './load'
 import { readLink, readMore, type More } from './read'
+import type { Stroke } from './types'
 
 const ENDPOINT = `${import.meta.env.VITE_SUPABASE_URL ?? ''}/functions/v1/quote-link`
 
@@ -78,8 +79,9 @@ export type LinkWrite =
   | { action: 'comment'; version: number; anchor: string; text: string; name: string }
   | { action: 'request'; version: number; field: string; a: string | null; b: string }
   | { action: 'approve'; version: number; name: string }
+  | { action: 'sign'; version: number; hash: string; name: string; id: string; strokes: Stroke[] }
 
-/** A message, a change request or the approval. The page shows what the answer says, never what it sent. */
+/** A message, a change request, the approval or the signature. The page shows what the answer says, never what it sent. */
 export async function sendWrite(token: string, write: LinkWrite): Promise<WriteAnswer> {
   try {
     const { status, ok, body } = await call({ ...write, token })

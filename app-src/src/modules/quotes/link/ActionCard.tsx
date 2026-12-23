@@ -23,7 +23,7 @@ const quoteStep = (you: boolean, canApprove: boolean): QuoteStep => (you ? 'wait
  *  and so is the wait for Lev Yam once the customer has approved. */
 export function Cta({ wide = false }: { wide?: boolean }) {
   const { t } = useT()
-  const { s, q, canApprove, canSign, act } = useLink()
+  const { s, q, canApprove, act } = useLink()
   const cls = `btn cta${wide ? ' wide' : ''}`
   if (s.view === 'quote') {
     const step = quoteStep(s.agreement.you, canApprove)
@@ -42,15 +42,11 @@ export function Cta({ wide = false }: { wide?: boolean }) {
     )
   }
   if (s.view === 'contract') {
-    return canSign ? (
+    return (
       <button className={cls} type="button" onClick={act.toSign}>
         {t('signFirst')}
         <FwdIcon />
       </button>
-    ) : (
-      <WaLink className={cls} text={t('waSign', { n: q.number })}>
-        {t('signWa')}
-      </WaLink>
     )
   }
   return (
@@ -110,12 +106,11 @@ const NOW_QUOTE: Record<QuoteStep, readonly [title: DictKey, body: DictKey]> = {
 
 export function ActionCard() {
   const { t, tn } = useT()
-  const { s, q, canWrite, canApprove, canSign, label, act } = useLink()
+  const { s, q, canWrite, canApprove, label, act } = useLink()
   const due = useDue()
   const v = s.view
   const { us, you } = s.agreement
-  const [title, body] =
-    v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)] : v === 'contract' && !canSign ? [NOW.contract[0], 'nowContractBWa'] as const : NOW[v]
+  const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)] : NOW[v]
 
   const fresh = canWrite ? Object.keys(s.threads).filter((id) => hasNew(s.threads[id])) : []
   const pending = Object.keys(s.requests) as FactKey[]

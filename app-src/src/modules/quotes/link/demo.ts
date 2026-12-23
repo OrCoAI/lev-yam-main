@@ -49,6 +49,8 @@ export const DEMO_QUOTE: Quote = {
   ],
   terms: 'המחירים בשקלים. ההצעה בתוקף עד {validUntil}.',
   cancel: 'טקסט לדוגמה בלבד: תנאי הביטול האמיתיים יופיעו כאן כפי שנכתבו בהצעה.',
+  // the demo company is not a real one; Lev Yam's own name is the template's (64)
+  parties: { company: 'לב ים', customer: 'חברת הדגמה בע״מ', signer: '' },
   clauses: [
     { id: 'k1', t: "מטרת ההסכם והגדרות", p: "הסכם זה מסדיר את תנאי שכירות המתחם ושימוש בו לצורך אירוע חד-פעמי של הלקוח, כמפורט בעיקרי ההסכם. הלקוח מתחייב להשתמש במתחם באופן סביר, אחראי, ובכפוף להוראות הסכם זה והדין, ולוודא התנהלות מכבדת, שקטה ובטוחה של האירוע לכל אורכו." },
     { id: 'k2', t: "תקופת השכירות ומהות השימוש", p: "השכרת המתחם הינה לתקופה המפורטת בעיקרי ההסכם, ולמטרת האירוע כפי שמופיעה בעיקרי ההסכם. הלקוח מתחייב להימנע מכל שימוש החורג ממטרת האירוע או שאינו תואם את אופיו של המתחם." },
@@ -83,10 +85,13 @@ export const DEMO_QUOTE: Quote = {
     { label: 'מועד החזר פיקדון', value: '7 ימים', note: 'בכפוף לבדיקה שאין נזק' },
     { label: 'זמן חסד לפינוי', value: '30 דקות', note: '' },
   ],
+  declaration:
+    'אני מאשר/ת כי קראתי את ההסכם, הבנתי את תנאיו, אני מסכים/ה להם ומתחייב/ת לפעול לפיהם. ידוע לי כי הפרה של תנאי מהותי עשויה להביא להפסקת האירוע לאלתר וללא החזר כספי.',
+  contractHash: '',
 }
 
 /** Shown in the signed states when nobody signed in this session. */
-const DEMO_SIGNED: SignedInfo = { name: 'דנה לדוגמה', d: '10.02.2027', t: '14:32' }
+const DEMO_SIGNED: SignedInfo = { name: 'דנה לדוגמה', d: '10.02.2027', t: '14:32', method: 'link', strokes: null, us: null }
 
 export const DEMO_VIEWS: View[] = ['quote', 'contract', 'signed', 'deposit', 'expired']
 

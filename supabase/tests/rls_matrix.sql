@@ -492,9 +492,9 @@ select pg_temp.assert_check_denied('manager: recurrence weekday outside 0-6 refu
   $q$ update events.events set recur_weekdays = array[7]::smallint[] where title = 'rls-evt new' $q$);
 select pg_temp.assert_ok('manager: can upload to events-public (events.manage)',
   $q$ insert into storage.objects (bucket_id, name) values ('events-public', 'rls-evt/manager.jpg') $q$);
-select pg_temp.assert_rows('manager: quotes-docs still unreachable (events policies are bucket-scoped)',
-  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
-select pg_temp.assert_denied('manager: cannot write into quotes-docs through the events policies',
+select pg_temp.assert_rows('manager: reads quotes-docs by its own policy (quotes.contracts + quotes.view), not the events ones',
+  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 1);
+select pg_temp.assert_denied('manager: cannot write into quotes-docs outside a quote''s signed-file path',
   $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'rls-evt/x.txt') $q$);
 select pg_temp.assert_raises('manager: cannot detach an event from its quote (source guard)',
   $q$ update events.events set source_module = null, source_id = null where title = 'rls-evt quote' $q$,
@@ -718,7 +718,7 @@ select pg_temp.assert_denied('staff: cannot write core catalog (roles)',
   $q$ insert into core.roles (key, label_he) values ('rls-test-role', 'nope') $q$);
 select pg_temp.assert_raises('staff: cannot draw a quote number (quotes.manage check)',
   $q$ select quotes.next_quote_number() $q$, 'quotes.manage');
-select pg_temp.assert_rows('staff: quotes-docs storage objects unreachable (zero policies)',
+select pg_temp.assert_rows('staff: quotes-docs storage objects unreachable (no quotes.contracts)',
   $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
 
 -- =====================================================================
@@ -2031,7 +2031,9 @@ begin
                       'quotes.link_comment(text,text,integer,text,text,text)'::regprocedure,
                       'quotes.link_request(text,text,integer,text,text,text)'::regprocedure,
                       -- the agreement's (67_quotes_agreement.sql)
-                      'quotes.link_approve(text,text,integer,text)'::regprocedure);
+                      'quotes.link_approve(text,text,integer,text)'::regprocedure,
+                      -- the signing's (68_quotes_signing.sql)
+                      'quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'::regprocedure);
   if bad is not null then
     raise exception 'FAIL: service_role can run a quotes function besides the link functions: %', bad;
   end if;
@@ -2350,9 +2352,11 @@ select pg_temp.assert_rows('rate: after a flood of guesses from many callers, a 
   $q$ select 1 where pg_temp.lv_from('cccccccc-0000-0000-0000-0000000005a1', 'rl-f') ? 'state' $q$, 1);
 delete from quotes.link_rate;
 
--- a version the customer's page could not read is never published (link/read.ts's limits)
+-- a version the customer's page could not read is never published (link/read.ts's limits);
+-- a credit line within a total of zero or more (68 refuses a total below zero)
 update quotes.quotes set content = '{"layout":"verticals","items":[
-    {"id":"n1","vertical":"venue","name":"n","desc":"","qty":1,"price":-5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+    {"id":"n1","vertical":"venue","name":"n","desc":"","qty":1,"price":-5},
+    {"id":"n2","vertical":"venue","name":"m","desc":"","qty":1,"price":10}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
 where id = 'cccccccc-0000-0000-0000-0000000005a3';
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_raises('publish: a line with a negative price is refused',
@@ -2380,13 +2384,12 @@ select pg_temp.assert_raises('publish: an event date past the year 9999 is refus
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אינו תאריך תקין');
 reset role;
 update quotes.quotes set event_date = null where id = 'cccccccc-0000-0000-0000-0000000005a3';
-update quotes.quotes set customer_name = 'rls-test empty', content = '{"layout":"verticals","items":[
-    {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":150,"depositPct":30}'
-where id = 'cccccccc-0000-0000-0000-0000000005a3';
-select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
-select pg_temp.assert_raises('publish: a discount above 100% (a negative total) is refused',
-  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אינם תקינים');
-reset role;
+update quotes.quotes set customer_name = 'rls-test empty' where id = 'cccccccc-0000-0000-0000-0000000005a3';
+-- a discount above 100% (a negative total) never reaches publishing: 68 refuses to store it
+select pg_temp.assert_raises('money: a discount above 100% (a negative total) is not stored',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[
+        {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":150,"depositPct":30}'
+      where id = 'cccccccc-0000-0000-0000-0000000005a3' $q$, 'מתחת לאפס');
 select pg_temp.assert_rows('publish: ...and nothing of the refused ones was kept',
   $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005a3' $q$, 0);
 
@@ -3400,6 +3403,416 @@ reset role;
 select pg_temp.assert_rows('...and the agreement built the contract',
   $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 1);
 rollback to savepoint quotes_agree;
+
+-- =====================================================================
+--  SIGNING — on the link and on paper; the money of a signed quote
+--  (68_quotes_signing.sql, the quotes-docs policies of 50_storage.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_sign;
+do $$
+declare
+  helpers text[] := array['quotes.signature_immutable()', 'quotes.contract_hash(jsonb)', 'quotes.id_number(text)',
+                          'quotes.contract_terms(quotes.contracts)', 'quotes.signed_hash(quotes.contracts)',
+                          'quotes.unpublished_changes(uuid)', 'quotes.sign_blocker(quotes.contracts)',
+                          'quotes.sig_strokes(jsonb)', 'quotes.owner_signature_ok(text)', 'quotes.money_rules()',
+                          'quotes.sign_contract(quotes.contracts,text,text,integer,text,jsonb,text,inet,text,text,uuid)',
+                          'quotes.link_contract(uuid)'];
+  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.contract_sign_blocker(uuid)'];
+  links   text[] := array['quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a signing helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run a signing helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a signing door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: link_sign is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: a signing function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(r || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, 'quotes.contract_signatures', priv)
+         or (priv in ('INSERT', 'UPDATE', 'REFERENCES') and has_any_column_privilege(r, 'quotes.contract_signatures', priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: the signing records are writable by a client role: %', bad;
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'quotes.contract_signatures'::regclass) then
+    raise exception 'FAIL: RLS is off on quotes.contract_signatures';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'contract_signatures' and cmd <> 'SELECT') then
+    raise exception 'FAIL: the signing records have a client write policy';
+  end if;
+  -- the signed file: read and a new file, never an update or a delete
+  select string_agg(policyname || ':' || cmd, ', ' order by policyname) into bad
+  from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'quotes_docs%';
+  if bad is distinct from 'quotes_docs_insert:INSERT, quotes_docs_select:SELECT' then
+    raise exception 'FAIL: the quotes-docs policies are not exactly a read and a new file: %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+             and policyname not like 'quotes_docs%' and coalesce(qual, '') || coalesce(with_check, '') like '%quotes-docs%') then
+    raise exception 'FAIL: another storage policy reaches quotes-docs';
+  end if;
+  raise notice 'ok: the signing''s helpers and link function are closed to clients; its door is open to a signed-in user; the records are read-only; quotes-docs takes a read and a new file only';
+end $$;
+
+-- the ID and company number rule, and what a drawn signature may be
+select pg_temp.assert_rows('id number: five to nine digits with the check digit right, padded to nine',
+  $q$ select 1 where quotes.id_number('123456782') = '123456782' and quotes.id_number(' 12345678-2 ') = '123456782'
+      and quotes.id_number('18') is null and quotes.id_number('00018') = '000000018'
+      and quotes.id_number('123456789') is null and quotes.id_number('12a456782') is null
+      and quotes.id_number('00000') is null and quotes.id_number('1234567820') is null
+      and quotes.id_number(null) is null and quotes.id_number('١٢٣٤٥٦٧٨٢') = '123456782'
+      and quotes.id_number('۱۲۳۴۵۶۷۸۲') = '123456782' $q$, 1);
+select pg_temp.assert_rows('strokes: rebuilt from their numbers alone, rounded, any other key dropped',
+  $q$ select 1 where quotes.sig_strokes('[{"aspect":2.5,"pts":[0.1,0.2,0.3,0.4,0.5,0.1234],"x":"<b>"}]')
+      = '[{"aspect":2.5,"pts":[0.1,0.2,0.3,0.4,0.5,0.123]}]' $q$, 1);
+select pg_temp.assert_rows('strokes: anything else is no signature',
+  $q$ select 1 where quotes.sig_strokes('[]') is null and quotes.sig_strokes('{}') is null and quotes.sig_strokes(null) is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5,1.5]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5,"0.6"]}]') is null
+      and quotes.sig_strokes('[{"aspect":"2","pts":[0.1,0.2,0.3,0.4,0.5,0.6]}]') is null
+      and quotes.sig_strokes('[{"aspect":50,"pts":[0.1,0.2,0.3,0.4,0.5,0.6]}]') is null
+      and quotes.sig_strokes('[[0.1,0.2,0.3,0.4,0.5,0.6]]') is null
+      and quotes.sig_strokes(jsonb_build_array(jsonb_build_object('aspect', 2,
+            'pts', (select jsonb_agg(0.5) from generate_series(1, 4002))))) is null $q$, 1);
+
+-- two agreed quotes, each with its link and its contract
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000006c1', 'RLS-TEST-SG', 'rls-test sign', current_date + 20,
+        '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000006c2', 'RLS-TEST-SG-P', 'rls-test paper', current_date + 25,
+        '{"layout":"verticals","items":[{"id":"p1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":50}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000006c3', 'RLS-TEST-SG-M', 'rls-test money', current_date + 25,
+        '{"layout":"verticals","items":[{"id":"m1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":50}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version(id, 0, '') from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.set_share_link(id, 'create') from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.approve_version(id, 1) from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.approve_version('cccccccc-0000-0000-0000-0000000006c2', 1, 'rls phone');
+reset role;
+
+create function pg_temp.stk(qid uuid) returns text language sql as $$
+  select token from quotes.share_links where quote_id = qid
+$$;
+create function pg_temp.slv(qid uuid) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.stk(qid), gen_random_uuid()::text)
+$$;
+create function pg_temp.sh() returns text language sql as $$
+  select pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'contract' ->> 'hash'
+$$;
+create function pg_temp.ls(ver integer, hash text, nm text, idn text, ink jsonb) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_sign(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, ver, hash, nm, idn, ink,
+                          '203.0.113.7', 'rls-agent' || chr(10) || 'x')
+$$;
+create function pg_temp.ink() returns jsonb language sql as $$
+  select '[{"aspect":3,"pts":[0.1,0.2,0.3,0.4,0.5,0.6]},{"aspect":3,"pts":[0.7,0.7]}]'::jsonb
+$$;
+create function pg_temp.nsig() returns bigint language sql as $$
+  select count(*) from quotes.contract_signatures
+  where quote_id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2')
+$$;
+
+-- the first is agreed on the link (Lev Yam approved above), the second by phone
+select quotes.link_approve(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.assert_rows('link: the agreed contract carries its terms — the parties, Lev Yam''s signer, the declaration — their hash, and no signature yet',
+  $q$ select 1 from quotes.contracts c
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and c.status = 'draft'
+        and pg_temp.sh() = quotes.contract_hash(quotes.contract_terms(c))
+        and (pg_temp.slv(c.quote_id) -> 'contract') - 'hash' - 'signed' = quotes.contract_terms(c)
+        and pg_temp.slv(c.quote_id) -> 'contract' ->> 'declaration' = c.content ->> 'declaration'
+        and c.content ->> 'declaration' <> '' and pg_temp.slv(c.quote_id) -> 'contract' ->> 'company' = c.content ->> 'company'
+        and pg_temp.slv(c.quote_id) -> 'contract' ? 'signer' and pg_temp.slv(c.quote_id) -> 'contract' ? 'customer'
+        and pg_temp.slv(c.quote_id) -> 'contract' -> 'signed' = 'null' $q$, 1);
+
+-- who may sign how
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot sign as the customer',
+  $q$ select quotes.link_sign('AAAAAAAAAAAAAAAAAAAAAA', '', 1, '', '', '', '[]', null, null) $q$);
+select pg_temp.assert_denied('owner: cannot write a signing record directly',
+  $q$ insert into quotes.contract_signatures (contract_id, quote_id, method, signer_name, content_hash)
+      select id, quote_id, 'paper', 'x', repeat('0', 64) from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+reset role;
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the signing records', $q$ select 1 from quotes.contract_signatures $q$);
+reset role;
+
+-- what the customer sends is checked before anything is stored
+select pg_temp.assert_rows('link sign: a contract other than the one there now is stale (a hash changed, none, a version)',
+  $q$ select 1 where pg_temp.ls(1, repeat('0', 64), 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.ls(1, null, 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.ls(2, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}' $q$, 1);
+-- the declaration is part of what is signed: changed after the page read it, the signing is stale
+create temp table sign_seen as select pg_temp.sh() as h;
+update quotes.contracts set content = jsonb_set(content, '{declaration}', to_jsonb('rls: another declaration'::text))
+  where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a declaration changed since the page read it is stale, and nothing is stored',
+  $q$ select 1 from sign_seen where pg_temp.ls(1, h, 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.sh() <> h and pg_temp.nsig() = 0 $q$, 1);
+-- the quote changed after it was agreed and not published: the money would not be what was agreed
+create temp table sign_was as select content from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1';
+update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '777') where id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a quote changed since it was agreed is not signed (the money would not be the agreed), and nothing is stored',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) ->> 'why' like 'בהצעה או בהסכם יש שינויים%'
+      and quotes.unpublished_changes('cccccccc-0000-0000-0000-0000000006c1') and pg_temp.nsig() = 0 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('contract screen: ...and Lev Yam is told why',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and quotes.contract_sign_blocker(c.id) like 'בהצעה יש שינויים שלא פורסמו%' $q$, 1);
+reset role;
+update quotes.quotes q set content = w.content from sign_was w where q.id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: ...and a quote put back as it was agreed has none',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and not quotes.unpublished_changes(c.quote_id) and quotes.sign_blocker(c) is null $q$, 1);
+-- the appendix (נספח א׳) the signed copy prints must be the version agreed to
+create temp table appx_was as select content -> 'appendix' as a from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+update quotes.contracts set content = jsonb_set(content, '{appendix,final_price}', '1') where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a contract whose appendix is not the agreed version is not signed, and nothing is stored',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) ->> 'why' like 'בהצעה או בהסכם יש שינויים%'
+      and quotes.sign_blocker(c) like 'נספח ההסכם אינו הגרסה שאושרה%' and pg_temp.nsig() = 0 $q$, 1);
+update quotes.contracts k set content = jsonb_set(k.content, '{appendix}', w.a) from appx_was w where k.quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('contract screen: an agreed contract as built has nothing in the way',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+reset role;
+select pg_temp.assert_rows('link sign: a name, an ID number and a signature are required, as stored',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), '  ', '123456782', pg_temp.ink()) ->> 'why' like 'השם חסר%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה' || chr(8238), '123456782', pg_temp.ink()) ->> 'error' = 'invalid'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456789', pg_temp.ink()) ->> 'why' like 'מספר הזהות%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '', pg_temp.ink()) ->> 'error' = 'invalid'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', '[]') ->> 'why' like 'החתימה ריקה%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', '"data:image/png;base64,AAAA"') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('link sign: nothing was stored for those, and the contract still waits',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'draft'
+      and pg_temp.nsig() = 0 $q$, 1);
+
+-- the customer signs
+create temp table sign_answer as
+  select pg_temp.ls(1, pg_temp.sh(), ' דנה לוי ', ' 12345678-2 ', pg_temp.ink()) as a;
+select pg_temp.assert_rows('link sign: the answer carries the signed contract — the name, how, the strokes, Lev Yam''s signature',
+  $q$ select 1 from sign_answer
+      where a -> 'contract' -> 'signed' @> '{"name":"דנה לוי","method":"link","us":"data:image/png;base64,iVBORw0KGgo="}'
+        and a -> 'contract' -> 'signed' -> 'strokes' = pg_temp.ink()
+        and a -> 'contract' -> 'signed' ->> 'd' ~ '^\d{2}\.\d{2}\.\d{4}$' and a -> 'contract' -> 'signed' ->> 't' ~ '^\d{2}:\d{2}$'
+        and a ? 'talk' and a -> 'agreement' ->> 'you' = 'true' $q$, 1);
+select pg_temp.assert_rows('link sign: ...and never the ID number, the address or the device',
+  $q$ select 1 from sign_answer where position('123456782' in a::text) = 0 and position('203.0.113' in a::text) = 0
+      and position('rls-agent' in a::text) = 0
+      and position('123456782' in pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1')::text) = 0 $q$, 1);
+select pg_temp.assert_rows('signed: one record — the name trimmed, nine digits, the strokes, the address, one line of device, the hash, the version',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and s.method = 'link' and s.version = 1
+        and s.signer_name = 'דנה לוי' and s.id_number = '123456782' and s.strokes = pg_temp.ink()
+        and s.ip = '203.0.113.7'::inet and s.user_agent = 'rls-agentx' and s.by_user is null and s.document_path is null
+        and s.owner_signature = 'data:image/png;base64,iVBORw0KGgo='
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) and s.content_hash = pg_temp.sh() $q$, 1);
+select pg_temp.assert_rows('signed: the contract with it — status, the name, the time; no address or device on the contract (quotes.view reads it)',
+  $q$ select 1 from quotes.contracts c join quotes.contract_signatures s on s.contract_id = c.id
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and c.status = 'signed' and c.signed_name = 'דנה לוי'
+        and c.signed_at = s.signed_at and c.signer_ip is null and c.signer_user_agent is null
+        and c.signed_date = (s.signed_at at time zone 'Asia/Jerusalem')::date $q$, 1);
+select pg_temp.assert_rows('signed: the event is confirmed (30''s trigger), the quote approved',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and event_confirmed $q$, 1);
+select pg_temp.assert_rows('link sign: again — another name — answers the signing that stands, and stores nothing',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), 'someone else', '000000018', pg_temp.ink()) -> 'contract' -> 'signed' ->> 'name' = 'דנה לוי'
+      and pg_temp.nsig() = 1 $q$, 1);
+select pg_temp.assert_rows('signed: the link writes nothing more (a message is closed)',
+  $q$ select 1 where quotes.link_comment(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, 1,
+                                         'general', 'after', 'דנה') = '{"error":"closed"}' $q$, 1);
+do $$
+begin
+  update quotes.contract_signatures set signer_name = 'x' where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+  raise exception 'FAIL: a signing record was changed';
+exception when raise_exception then
+  if sqlerrm not like 'רישום חתימה%' then raise; end if;
+  raise notice 'ok: a signing record is never changed';
+end $$;
+do $$
+begin
+  delete from quotes.contract_signatures where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+  raise exception 'FAIL: a signing record was deleted';
+exception when raise_exception then
+  if sqlerrm not like 'רישום חתימה%' then raise; end if;
+  raise notice 'ok: ...nor deleted';
+end $$;
+
+-- a signed quote's money stays as it was signed
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('signed: a new version is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000006c1', 1, '') $q$, 'ההסכם נחתם');
+select pg_temp.assert_raises('signed: the lines do not change',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_ok('signed: a total written by hand is worked out again from the lines',
+  $q$ update quotes.quotes set deposit_pct = 50, final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_rows('signed: ...so it stays as signed',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and deposit_pct <> 50 and final_price <> 1 $q$, 1);
+select pg_temp.assert_ok('signed: a note still does',
+  $q$ update quotes.quotes set notes = 'rls after signing' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_ok('signed: ...and the same content written again changes nothing, so it passes',
+  $q$ update quotes.quotes set content = content where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_ok('paid: an unsigned quote marked paid by hand (an old quote''s step)',
+  $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$);
+select pg_temp.assert_raises('paid: ...keeps its lines',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '60') where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('money: a deposit past 100% is refused, in words',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '150') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'המקדמה היא בין 0');
+select pg_temp.assert_raises('money: ...and so is a total below zero (a credit line may not outweigh the rest)',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '-50') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'מתחת לאפס');
+select pg_temp.assert_ok('money: a credit line within the total is fine',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items}', content -> 'items' || '[{"id":"p2","vertical":"venue","name":"credit","desc":"","qty":1,"price":-10}]')
+      where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+reset role;
+-- the paper quote back as it was agreed (the paper signing below needs it so)
+update quotes.quotes set content = jsonb_set(content, '{items}',
+    (select jsonb_agg(e order by o) from jsonb_array_elements(content -> 'items') with ordinality x(e, o) where e ->> 'id' <> 'p2'))
+  where id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.assert_rows('money: ...and taken out again, the paper quote is as agreed',
+  $q$ select 1 where not quotes.unpublished_changes('cccccccc-0000-0000-0000-0000000006c2') $q$, 1);
+-- the checks stand behind the trigger: a writer past it is still refused
+alter table quotes.quotes disable trigger quotes_quotes_totals_rules;
+select pg_temp.assert_check_denied('money: past the trigger, the deposit check still holds',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '150') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_check_denied('money: ...and so does the total''s',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '-500') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+alter table quotes.quotes enable trigger quotes_quotes_totals_rules;
+
+-- who reads a signing record: quotes.contracts and quotes.view together
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_rows('owner: reads the signing record', $q$ select 1 from quotes.contract_signatures where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff: reads none', $q$ select 1 from quotes.contract_signatures $q$, 0);
+reset role;
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-signview@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-sign', 'בדיקה', 'اختبار');
+insert into core.user_roles (user_id, role_id) select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-sign';
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key in ('quotes.view', 'quotes.manage') where r.key = 'rls-sign';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view + manage, no contracts: reads no signing record (it holds an ID number)',
+  $q$ select 1 from quotes.contract_signatures $q$, 0);
+select pg_temp.assert_rows('view + manage, no contracts: ...nor a signed file',
+  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
+select pg_temp.assert_denied('view + manage, no contracts: uploads no signed file',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_raises('view + manage, no contracts: records no paper signature',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'x', 'x') from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, '(quotes.contracts)');
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-sign');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts' where r.key = 'rls-sign';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('contracts, no view: reads no signing record either', $q$ select 1 from quotes.contract_signatures $q$, 0);
+select pg_temp.assert_rows('contracts, no view: ...nor a signed file', $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
+reset role;
+
+-- the owner's fallback: the signed file, then the record
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_denied('paper: a file outside the quote''s signed-file name is refused',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/contract.pdf') $q$);
+select pg_temp.assert_denied('paper: ...as is one for a quote whose contract is signed already',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c1/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_denied('paper: ...or a quote with no contract',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c3/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_denied('paper: ...or a folder that only begins like one',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2x/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_ok('paper: the signed file is uploaded under the quote',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_noop('paper: ...and never overwritten (no update policy)',
+  $q$ update storage.objects set name = 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000001.pdf' where bucket_id = 'quotes-docs' $q$);
+-- as the Storage API deletes: with its switch on, so only the policies stand in the way
+select set_config('storage.allow_delete_query', 'true', true);
+select pg_temp.assert_noop('paper: ...nor deleted (no delete policy)',
+  $q$ delete from storage.objects where bucket_id = 'quotes-docs' $q$);
+select set_config('storage.allow_delete_query', 'false', true);
+select pg_temp.assert_raises('paper: a contract changed since the screen read it is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at - interval '1 second', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'ההסכם השתנה');
+select pg_temp.assert_raises('paper: a file not uploaded is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000009.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'הקובץ החתום לא נמצא');
+select pg_temp.assert_raises('paper: ...and so is another quote''s file',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'rls-test/dummy.txt', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'הקובץ החתום לא נמצא');
+select pg_temp.assert_raises('paper: the signer''s name is one line',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', '')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שם החותם');
+reset role;
+create temp table paper_was as select content from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c2';
+update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '777') where id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('paper: a quote changed since it was agreed, not published, is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שינויים שלא פורסמו');
+reset role;
+update quotes.quotes q set content = w.content from paper_was w where q.id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('paper: Lev Yam records the paper signature',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', ' רון כהן ')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_raises('paper: a second time is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'כבר נחתם');
+reset role;
+select pg_temp.assert_rows('paper: the record is Lev Yam''s, with the file and no ID number, strokes or Lev Yam signature',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and s.method = 'paper' and s.signer_name = 'רון כהן'
+        and s.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and s.id_number is null and s.strokes is null
+        and s.owner_signature is null and s.ip is null
+        and s.document_path = 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf'
+        and c.status = 'signed' and c.document_path = s.document_path and c.signed_name = 'רון כהן'
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) $q$, 1);
+select pg_temp.assert_rows('paper: the link shows it signed on paper, with no drawn signature and no Lev Yam signature',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c2') -> 'contract' -> 'signed'
+      @> '{"name":"רון כהן","method":"paper","strokes":null,"us":null}' $q$, 1);
+select pg_temp.assert_denied('paper: a file for a quote signed now is refused',
+  $q$ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+      insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000002.pdf') $q$);
+reset role;
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role signs as the customer',
+  $q$ select quotes.link_sign('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, '', 'x', 'x', '[]', null, null) $q$);
+select pg_temp.assert_denied('...and reads no signing record', $q$ select 1 from quotes.contract_signatures $q$);
+select pg_temp.assert_denied('...nor records a paper one',
+  $q$ select quotes.mark_signed_paper(gen_random_uuid(), now(), 'x', 'x') $q$);
+reset role;
+rollback to savepoint quotes_sign;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

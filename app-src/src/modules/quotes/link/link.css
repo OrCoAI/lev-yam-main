@@ -366,6 +366,14 @@ button.fact:focus-visible { outline-offset: -3px; }
 .sig { border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--cream); }
 .sig-ink { display: block; width: 100%; height: 90px; }
 .sig-name { font-weight: 700; margin-top: 6px; }
+/* Lev Yam's signature, a picture: fitted to the box, never stretched */
+.sig-img { object-fit: contain; object-position: center; }
+.sig-paper { display: flex; align-items: center; justify-content: center; height: 90px; }
+/* the sign form's fields, held while the signature is on its way */
+fieldset.plain { border: 0; margin: 0; padding: 0; min-width: 0; }
+.decl { background: var(--wash-blue); border-radius: 12px; padding: 10px 14px; }
+.decl p { margin: 4px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
+.parties { margin: 0 0 12px; overflow-wrap: anywhere; }
 /* demo only: the signed sheet says it is a sample, in its header and across each signature */
 .demo-tag { border: 1px dashed var(--orange-deep); color: var(--orange-deep); border-radius: var(--r-pill); padding: 1px 10px; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
 .sig { position: relative; overflow: hidden; }
@@ -505,6 +513,8 @@ button.fact:focus-visible { outline-offset: -3px; }
   .pd .sig.blank::after { content: ""; position: absolute; inset: auto 9mm 9mm; border-top: .8pt solid var(--ink); }
 
   /* a clause: its heading beside it, its text in a column that reads easily */
+  .pd-parties { margin: 0 0 3mm; font-size: 10pt; }
+  .decl { margin: 0 0 3mm; padding: 2.5mm 3.5mm; font-size: 9.5pt; break-inside: avoid; }
   .pd-clause { display: grid; grid-template-columns: 48mm 1fr; gap: 0 7mm; padding: 3mm 0; border-top: .6pt solid var(--line); break-inside: avoid; }
   .pd-band + .pd-clause { border-top: 0; padding-top: 0; }
   .pd-clause h3 { display: flex; align-items: flex-start; gap: 2.5mm; font: 700 10.5pt/1.4 var(--font-display); }

@@ -4,9 +4,9 @@
 // it never shows a part of one. React writes every string as text, so nothing here is markup.
 import { dmy, splitHours } from './format'
 import type { Loaded } from './load'
-import { blankState, FACT_INPUT } from './store'
+import { blankState, FACT_INPUT, INK_MAX, INK_MIN, STROKES_MAX } from './store'
 import type { Totals } from './totals'
-import { VERTICAL_NAMES, VERTICALS, type Agreement, type ChangeRequest, type FactKey, type KeyFact, type Message, type Quote, type QuoteLine, type QuoteVertical, type VerticalKey } from './types'
+import { VERTICAL_NAMES, VERTICALS, type Agreement, type ChangeRequest, type FactKey, type KeyFact, type Message, type Quote, type QuoteLine, type QuoteVertical, type SignedInfo, type Stroke, type VerticalKey } from './types'
 
 type Obj = Record<string, unknown>
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -95,10 +95,48 @@ function readAgreementOrThrow(raw: unknown): Agreement {
   return { us: bool(a.us), you: bool(a.you), canApprove: bool(a.canApprove) }
 }
 
-/** The contract the link shows once both sides agreed: its clauses and its key facts. */
+/** The contract the link shows once both sides agreed: its clauses and its key facts, its hash, and
+ *  its signing once signed. */
 export interface ContractPart {
+  parties: Quote['parties']
   clauses: Quote['clauses']
   keyFacts: KeyFact[]
+  declaration: string
+  hash: string
+  signed: SignedInfo | null
+}
+
+/** A picture of a signature as the settings store it; anything else is not shown. */
+export const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/
+/** Lev Yam's signature as a signed contract may carry it (68_quotes_signing.sql, quotes.owner_signature_ok). */
+export const isSignaturePng = (v: unknown): v is string => typeof v === 'string' && v.length <= 400_000 && PNG_DATA_URL.test(v)
+
+/** A drawn signature, within the database's own limits (68_quotes_signing.sql, quotes.sig_strokes). */
+function readStrokes(v: unknown): Stroke[] {
+  let n = 0
+  const strokes = need(Array.isArray(v) && v.length >= 1 && v.length <= STROKES_MAX, v as unknown[]).map((raw) => {
+    const s = obj(raw)
+    const aspect = need(typeof s.aspect === 'number' && s.aspect >= 0.2 && s.aspect <= 10, s.aspect as number)
+    const pts = need(Array.isArray(s.pts) && s.pts.length >= 2 && s.pts.length % 2 === 0, s.pts as unknown[])
+    n += pts.length
+    need(n <= INK_MAX, null)
+    return { aspect, pts: pts.map((p) => need(typeof p === 'number' && p >= 0 && p <= 1, p as number)) }
+  })
+  return need(n >= INK_MIN, strokes)
+}
+
+function readSigned(raw: unknown): SignedInfo | null {
+  if (raw === null) return null
+  const s = obj(raw)
+  const method = need(s.method === 'link' || s.method === 'paper', s.method as SignedInfo['method'])
+  return {
+    name: text(s.name, 80),
+    d: need(typeof s.d === 'string' && /^\d{2}\.\d{2}\.\d{4}$/.test(s.d), s.d as string),
+    t: need(typeof s.t === 'string' && /^(?:\d{2}:\d{2})?$/.test(s.t), s.t as string),
+    method,
+    strokes: s.strokes === null ? null : readStrokes(s.strokes),
+    us: s.us === null ? null : need(isSignaturePng(s.us), s.us as string),
+  }
 }
 
 function readContractOrThrow(raw: unknown): ContractPart | null {
@@ -116,11 +154,28 @@ function readContractOrThrow(raw: unknown): ContractPart | null {
     const f = obj(rawFact)
     return { label: text(f.label, 120), value: text(f.value, 300), note: text(f.note, 300) }
   })
-  return { clauses, keyFacts }
+  const hash = need(typeof c.hash === 'string' && /^[0-9a-f]{64}$/.test(c.hash), c.hash as string)
+  // the limits of 64's template (company 200, signer 120, declaration 2,000) and of a customer's name
+  const parties = { company: text(c.company, 200), customer: text(c.customer, 300), signer: text(c.signer, 120) }
+  return { parties, clauses, keyFacts, declaration: text(c.declaration, 2000), hash, signed: readSigned(c.signed) }
 }
 
-/** The quote with the contract's clauses and key facts, or with none before there is a contract. */
-export const withContract = (quote: Quote, c: ContractPart | null): Quote => ({ ...quote, clauses: c?.clauses ?? [], keyFacts: c?.keyFacts ?? [] })
+/** The page's state with the contract the link sent — its terms and their hash on the quote, its
+ *  signing beside it — or with none before there is a contract. */
+const NO_PARTIES = { company: '', customer: '', signer: '' }
+
+export const withContract = <S extends { quote: Quote; signed: SignedInfo | null }>(s: S, c: ContractPart | null): S => ({
+  ...s,
+  quote: {
+    ...s.quote,
+    parties: c?.parties ?? NO_PARTIES,
+    clauses: c?.clauses ?? [],
+    keyFacts: c?.keyFacts ?? [],
+    declaration: c?.declaration ?? '',
+    contractHash: c?.hash ?? '',
+  },
+  signed: c?.signed ?? null,
+})
 
 /** What a write answers beside the conversation: the agreement and the contract, when it sends them. */
 export interface More {
@@ -168,9 +223,9 @@ export function readLink(raw: unknown): Loaded | null {
   try {
     const r = obj(raw)
     need(r.state === 'open' || r.state === 'expired', null)
-    // once both sides agreed the link carries the contract, and the page opens on it
+    // once both sides agreed the link carries the contract, and the page opens on it — signed, once it is
     const contract = readContractOrThrow(r.contract)
-    const view = contract ? 'contract' : r.state === 'open' ? 'quote' : 'expired'
+    const view = contract?.signed ? 'signed' : contract ? 'contract' : r.state === 'open' ? 'quote' : 'expired'
     const version = need(typeof r.version === 'number' && Number.isInteger(r.version) && r.version >= 1, r.version as number)
     const d = obj(r.doc)
     const verticals = readLines(d.lines)
@@ -179,7 +234,7 @@ export function readLink(raw: unknown): Loaded | null {
     const hoursRaw = text(d.hours, 100)
     const h = splitHours(hoursRaw)
     const note = text(r.note, 300)
-    const quote: Quote = withContract({
+    const quote: Quote = {
       number: need(typeof d.number === 'string' && d.number !== '', text(d.number, 40)),
       version,
       issued: optDate(d.issued),
@@ -202,11 +257,18 @@ export function readLink(raw: unknown): Loaded | null {
       verticals,
       terms: text(d.terms, 4000),
       cancel: text(d.cancel, 4000),
+      parties: NO_PARTIES,
       clauses: [],
       keyFacts: [],
-    }, contract)
+      declaration: '',
+      contractHash: '',
+    }
     const talk = readTalkOrThrow(r.talk)
-    return { state: { ...blankState(quote, view), ...talk, agreement: readAgreementOrThrow(r.agreement) }, isDemo: false, totals: tot.totals }
+    return {
+      state: withContract({ ...blankState(quote, view), ...talk, agreement: readAgreementOrThrow(r.agreement) }, contract),
+      isDemo: false,
+      totals: tot.totals,
+    }
   } catch (e) {
     if (e === BAD) return null
     throw e

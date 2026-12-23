@@ -75,9 +75,21 @@ export interface Quote {
   verticals: QuoteVertical[]
   terms: string
   cancel: string
-  /** the contract's clauses and key facts: once both sides agreed (on a real link, the function sends them) */
+  /** the contract's terms: once both sides agreed (on a real link, the function sends them) — the
+   *  parties as the contract names them, its clauses and key facts, and the customer's declaration */
+  parties: Parties
   clauses: Clause[]
   keyFacts: KeyFact[]
+  declaration: string
+  /** the hash of those terms as the database holds them: signing sends it back ('' before, and in the demo) */
+  contractHash: string
+}
+
+/** The parties of a contract: Lev Yam's company and who signs for it, and the customer, as written in the contract. */
+export interface Parties {
+  company: string
+  customer: string
+  signer: string
 }
 
 /** The six event details a customer can ask to change. */
@@ -105,10 +117,18 @@ export interface Message {
   isNew?: boolean
 }
 
+/** The contract's signing, as the function answers it (never the ID number, the address or the device). */
 export interface SignedInfo {
   name: string
+  /** dd.mm.yyyy and HH:MM in Israel; the time is '' for a signing that recorded none */
   d: string
   t: string
+  /** on this page, or on paper (recorded by Lev Yam) */
+  method: 'link' | 'paper'
+  /** the signature drawn on the link; none on paper */
+  strokes: Stroke[] | null
+  /** Lev Yam's signature, added when the customer signed: a PNG data URL, or none saved then */
+  us: string | null
 }
 
 /** One line of a drawn signature, kept so it can be redrawn at any size. */
@@ -146,9 +166,7 @@ export interface LinkState {
   canRequest: boolean
   requests: Partial<Record<FactKey, ChangeRequest>>
   signed: SignedInfo | null
-  /** the drawn signature as a data URL, in memory only */
-  sigData: string
-  /** the same signature as strokes: what the pad edits and the signed view draws */
+  /** the signature being drawn, as strokes, in memory only until it is sent */
   sigStrokes: Stroke[]
   sg: SignDraft
   /** the threads by their anchor ('line:<id>', 'clause:<id>', 'general') */

@@ -339,7 +339,9 @@ const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => (
   sent_date: null,
   signed_date: null,
   signed_name: null,
+  document_path: null,
   content: contractContent(quote, templateFixture),
+  updated_at: quote.issue_date + 'T09:00:00+00:00',
   ...over,
 })
 

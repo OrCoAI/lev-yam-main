@@ -24,7 +24,7 @@ import { DEMO, loadDemo, tokenOf, type Loaded } from './load'
 import { fetchLink, reportSeen, sendWrite, type LinkWrite } from './net'
 import { guardPrints } from './print'
 import { withContract, type More } from './read'
-import { LinkContext, clauseAnchor, clauseOf, enter, lineAnchor, factRaw, hoursInOrder, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
+import { LinkContext, clauseAnchor, clauseOf, enter, lineAnchor, factRaw, hoursInOrder, packStrokes, type DemoActions, type LinkActions, type LinkContextValue, type WriteResult } from './store'
 import { computeTotals } from './totals'
 import type { FoldKey, Lang, LinkState, View } from './types'
 import { useDemoHash } from './useDemoHash'
@@ -52,14 +52,17 @@ const keepRead = (was: LinkState['threads'], now: LinkState['threads']): LinkSta
 }
 
 /** A write's answer on the page: the conversation, and — when it sends them — the agreement and the
- *  contract, which also decide the view (the contract opens once both sides agreed). */
+ *  contract, which also decide the view (the contract opens once both sides agreed, the signed view
+ *  once it is signed). */
 function applyMore(p: LinkState, more: More): LinkState {
   const next: LinkState = { ...p, ...more.talk, threads: keepRead(p.threads, more.talk.threads), agreement: more.agreement ?? p.agreement }
   if (more.contract === undefined) return next
   const c = more.contract
-  const shown = { ...next, quote: withContract(next.quote, c) }
-  // a contract keeps a view that has one (the contract, or signed); its absence leaves the contract
-  const view = c ? (hasContract(next.view) ? next.view : 'contract') : next.view === 'contract' ? 'quote' : next.view
+  const shown = withContract(next, c)
+  // a signed contract keeps a signed view (signed, or deposit), an unsigned one the contract; its absence leaves the contract
+  const view = c?.signed
+    ? isSignedView(next.view) ? next.view : 'signed'
+    : c ? 'contract' : next.view === 'contract' ? 'quote' : next.view
   return view === next.view ? shown : enter(shown, view)
 }
 
@@ -347,16 +350,29 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
         update((p) => ({ ...p, sub, open: null }))
       },
       setSignDraft: (patch) => update((p) => ({ ...p, sg: { ...p.sg, ...patch } })),
-      setSignature: (sigStrokes, sigData) => update((p) => ({ ...p, sigStrokes, sigData })),
-      sign: () => {
+      setSignature: (sigStrokes) => update((p) => ({ ...p, sigStrokes })),
+      sign: async () => {
+        if (!s) return null
+        const name = s.sg.name.trim()
+        // the ID number and the drawn signature are dropped the moment the function took them: the
+        // signed view draws the signature the answer carries
+        const done = { sg: { name: '', id: '', read: false }, sigStrokes: [] }
+        if (token) {
+          const r = await write(
+            { action: 'sign', version: s.quote.version, hash: s.quote.contractHash, name, id: s.sg.id, strokes: packStrokes(s.sigStrokes) },
+            () => done,
+          )
+          if (r === null) setScrollAsk({ want: 'top' })
+          return r
+        }
         const now = new Date()
         update((p) => ({
           ...p,
-          signed: { name: p.sg.name.trim(), d: now.toLocaleDateString('en-GB').replace(/\//g, '.'), t: now.toTimeString().slice(0, 5) },
-          // the ID number is dropped the moment the form is done with it; the drawn signature stays for the signed view
-          sg: { name: '', id: '', read: false },
+          signed: { name, d: now.toLocaleDateString('en-GB').replace(/\//g, '.'), t: now.toTimeString().slice(0, 5), method: 'link', strokes: p.sigStrokes, us: null },
+          ...done,
         }))
         go('signed')
+        return null
       },
     }
     // a write reads the state on screen when it starts (the version, its lines and clauses)
@@ -380,7 +396,6 @@ export function QuoteLinkApp({ sealed = false }: { sealed?: boolean }) {
       canEdit: s.view === 'quote' && (isDemo || s.canRequest),
       canApprove: s.view === 'quote' && s.agreement.canApprove,
       isSigned: isSignedView(s.view),
-      canSign: isDemo,
       isContractDoc: hasContract(s.view) && s.sub === 'contract',
       label: (anchor) => {
         const clause = clauseOf(anchor)

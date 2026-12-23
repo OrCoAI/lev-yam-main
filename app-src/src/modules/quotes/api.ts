@@ -1,7 +1,7 @@
 // Data access for the quotes module. Every call goes through PostgREST with the
 // user's JWT — RLS + the triggers in 30_quotes.sql enforce all invariants
 // (stamps, immutability, event confirmation); this file just moves data.
-import { quotes } from '../../lib/supabase'
+import { quotes, supabase } from '../../lib/supabase'
 import { newContent, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
 import type { Clause, Fact, Template } from './contract'
@@ -12,7 +12,7 @@ import type {
   ChecklistItem,
   CommentRow,
   ContractRow,
-  ContractStatus,
+  SettableStatus,
   LeadSource,
   LinkAction,
   QuoteRow,
@@ -20,6 +20,7 @@ import type {
   QuoteStatus,
   QuoteVersionRow,
   ShareLinkRow,
+  SignatureRow,
   ThreadRow,
 } from './types'
 
@@ -145,8 +146,9 @@ export async function getContractByQuote(quoteId: string): Promise<ContractRow |
   return data as ContractRow | null
 }
 
-/** The contract as it now stands. status → 'signed' auto-confirms the event via the DB trigger. */
-export async function setContractStatus(id: string, status: ContractStatus): Promise<ContractRow> {
+/** The contract as it now stands: a draft or sent. Signing is the customer's on the link, or
+ *  Lev Yam's record of a paper signature (markSignedPaper) — never a status picked here. */
+export async function setContractStatus(id: string, status: SettableStatus): Promise<ContractRow> {
   const { data, error } = await quotes().from('contracts').update({ status }).eq('id', id).select('*')
   if (error) throw new Error(error.message)
   assertWritten(data)
@@ -350,3 +352,56 @@ export const listLeadSources = () => listRows<LeadSource>('lead_sources')
 export const listAllLeadSources = () => listRows<LeadSource>('lead_sources', true)
 export const addLeadSource = (label: string, sort: number) => insertRow<LeadSource>('lead_sources', { label, sort })
 export const archiveLeadSource = (id: string) => archiveRow('lead_sources', id)
+
+// ---------------------------------------------------------------------
+//  Signing (68_quotes_signing.sql, the quotes-docs policies of 50_storage.sql)
+// ---------------------------------------------------------------------
+/** The record of the contract's signing; null when it has none — not signed, signed before the
+ *  record existed, or the user lacks quotes.contracts (RLS returns no row). */
+export async function getSignature(contractId: string): Promise<SignatureRow | null> {
+  const { data, error } = await quotes().from('contract_signatures').select('*').eq('contract_id', contractId).maybeSingle()
+  if (error) throw new Error(error.message)
+  return data as SignatureRow | null
+}
+
+const DOCS = 'quotes-docs'
+/** what the bucket takes (50_storage.sql): a PDF, JPEG or PNG of up to 10 MB */
+export const SIGNED_FILE_TYPES: Record<string, string> = { 'application/pdf': 'pdf', 'image/jpeg': 'jpg', 'image/png': 'png' }
+const SIGNED_FILE_MAX = 10 * 1024 * 1024
+export const signedFileOk = (file: File | null): file is File => !!file && file.type in SIGNED_FILE_TYPES && file.size <= SIGNED_FILE_MAX
+
+/** The signed file (signedFileOk), uploaded as a new file under the quote's folder; its path. Never
+ *  overwrites; the bucket refuses any other type or size itself. */
+export async function uploadSignedFile(quoteId: string, file: File): Promise<string> {
+  const path = `${quoteId}/signed-${Date.now()}.${SIGNED_FILE_TYPES[file.type]}`
+  const { error } = await supabase.storage.from(DOCS).upload(path, file, { contentType: file.type, upsert: false })
+  if (error) throw new Error(error.message)
+  return path
+}
+
+/** Why the customer cannot sign this contract now (changes not published, an appendix that is not
+ *  the agreed version), or null — also when it is signed or not yet agreed. */
+export async function getSignBlocker(contractId: string): Promise<string | null> {
+  const { data, error } = await quotes().rpc('contract_sign_blocker', { p_contract: contractId })
+  if (error) throw new Error(error.message)
+  return typeof data === 'string' ? data : null
+}
+
+/** Lev Yam records the paper signature, with the file just uploaded; the contract as it now stands. */
+export async function markSignedPaper(contract: ContractRow, path: string, name: string): Promise<ContractRow> {
+  const { data, error } = await quotes().rpc('mark_signed_paper', {
+    p_contract: contract.id,
+    p_seen: contract.updated_at,
+    p_path: path,
+    p_name: name,
+  })
+  if (error) throw new Error(error.message)
+  return data as ContractRow
+}
+
+/** A short-lived address to open the signed file with (a minute); it is opened, never shown in an <img>. */
+export async function signedFileUrl(path: string): Promise<string> {
+  const { data, error } = await supabase.storage.from(DOCS).createSignedUrl(path, 60)
+  if (error || !data) throw new Error(error?.message ?? 'no_url')
+  return data.signedUrl
+}
