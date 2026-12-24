@@ -28,6 +28,8 @@
 
 .qe-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
 .qe-tabs button { flex: 1 0 auto; border: 0; background: transparent; padding: 10px 12px; font: inherit; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; min-height: 44px; cursor: pointer; }
+/* five tabs, one with a count, in one row on the narrowest phone */
+@media (max-width: 389px) { .qe-tabs { gap: 0; } .qe-tabs button { padding-inline: 7px; } }
 .qe-tabs button[aria-selected='true'] { color: var(--sea-dark); border-bottom-color: var(--orange); }
 .qe-note { background: var(--amber-tint); color: var(--orange-ink); border-radius: var(--radius); padding: 10px 14px; font-size: 0.94rem; font-weight: 600; }
 .qe-note.ok { background: var(--ok-tint); color: var(--ok-dark); }
@@ -249,12 +251,33 @@
 .qe-msg { background: var(--cell); border-radius: 12px; padding: 8px 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .qe-msg.us { background: var(--sea-tint); align-self: flex-end; }
 .qe-msg-who { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; display: flex; gap: 6px; align-items: center; }
+.qe-inline { margin-top: 8px; display: grid; gap: 10px; justify-items: start; }
+.qe-inline > .qe-stack { width: 100%; }
+.qe-cbtn[data-new] { border-color: var(--orange); background: var(--amber-tint); color: var(--orange-ink); }
+/* what a conversation is about, and the way to it */
+.qe-about { flex: 1 1 240px; min-width: 0; display: grid; gap: 4px; justify-items: start; overflow-wrap: anywhere; }
+.qe-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.qe-to { display: inline-flex; align-items: center; min-height: 36px; border: 0; background: none; padding: 0; font: inherit; font-size: 0.88rem; font-weight: 700; color: var(--sea-dark); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .qe-h svg { width: 22px; height: 22px; flex: none; color: var(--sea-dark); }
 
-/* the share tab's approval card: one row per side, who on one end and where they stand on the other */
-.qe-ap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-height: 36px; }
+/* the share tab's approval card: a block per side: who, and under it where they stand */
+.qe-ap-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.qe-ap-row + .qe-ap-row { border-top: 1px solid var(--line); padding-top: 12px; }
 .qe-ap-who { font-weight: 700; }
 .qe-ap-ok { color: var(--ok-dark); font-weight: 600; font-size: 0.92rem; }
+
+/* the link's actions: two a row, of one width on a phone */
+.qe-btns > * { display: flex; align-items: center; justify-content: center; text-align: center; min-width: 0; min-height: 48px; padding: 8px 10px; }
+.qe .qe-btns-more { border-top: 1px solid var(--line); padding-top: 12px; }
+.qe .qe-btns-more > .btn-ghost { min-height: 44px; margin-inline-start: 0; }
+/* a date and what sets it: one under the other on a phone, where a date field keeps a width of its own */
+.qe-date { display: grid; gap: 10px; }
+.qe-date > * { min-height: 44px; }
+.qe-date input[type='date'] { -webkit-appearance: none; appearance: none; max-width: 100%; box-sizing: border-box; }
+@media (min-width: 640px) {
+  .qe-btns { grid-template-columns: repeat(2, minmax(160px, max-content)); }
+  .qe-date { grid-template-columns: minmax(180px, 240px) max-content; align-items: end; }
+}
 
 /* ── the money (PaymentsCard.tsx, MoneyTab.tsx) ── */
 .qe-pos { color: var(--ok-dark); }

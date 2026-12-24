@@ -71,6 +71,31 @@ create trigger quotes_approvals_immutable
   before update on quotes.approvals
   for each row execute function quotes.approval_immutable();
 
+-- The quote as it is stored is the latest version exactly: what the customer reads, and the copy a
+-- contract takes (which also holds the phone and the e-mail). False before the first version, and
+-- for a version that kept no copy: publishing again is what gives it one. Stricter than
+-- unpublished_changes (68), which asks only about what the customer reads.
+create or replace function quotes.is_published(q quotes.quotes)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select coalesce((select v.doc = quotes.version_doc(q) and v.appendix = quotes.contract_appendix(q)
+                   from quotes.quote_versions v where v.quote_id = q.id order by v.version desc limit 1), false)
+$$;
+
+-- For the share tab: a new version would hold something new. publish_version refuses one that would not.
+create or replace function quotes.publish_due(p_quote uuid)
+returns boolean language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.view');
+  return (select not quotes.is_published(q) from quotes.quotes q where q.id = p_quote);
+end
+$$;
+
+-- A version is published only when something changed since the last: a new one voids the approvals
+-- and drops the contract, so one that says the same would only undo them.
 -- Publishing keeps the copy a contract would take, and drops a contract not
 -- yet signed. A change the customer asked for, and this version makes, is granted:
 -- it waits no more. publish_version (65) is the only writer and holds the quote's lock.
@@ -80,6 +105,9 @@ returns trigger language plpgsql security definer
 set search_path = pg_catalog, quotes
 as $$
 begin
+  if (select quotes.is_published(q) from quotes.quotes q where q.id = new.quote_id) then
+    raise exception 'לא השתנה דבר מאז הגרסה האחרונה — אין מה לפרסם / لم يتغيّر شيء منذ النسخة الأخيرة — لا شيء للنشر';
+  end if;
   new.appendix := (select quotes.contract_appendix(q) from quotes.quotes q where q.id = new.quote_id);
   delete from quotes.contracts where quote_id = new.quote_id and status <> 'signed';
   update quotes.change_requests r
@@ -429,6 +457,9 @@ grant select on quotes.approvals to authenticated;
 
 revoke all on function quotes.approval_immutable() from public, anon, authenticated;
 revoke all on function quotes.version_published() from public, anon, authenticated;
+revoke all on function quotes.is_published(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.publish_due(uuid) from public, anon, authenticated;
+grant execute on function quotes.publish_due(uuid) to authenticated;
 revoke all on function quotes.latest_version(uuid) from public, anon, authenticated;
 revoke all on function quotes.is_agreed(uuid) from public, anon, authenticated;
 revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;

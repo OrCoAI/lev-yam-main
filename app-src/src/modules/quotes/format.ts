@@ -7,8 +7,7 @@ export const ILS = (n: number | null | undefined) =>
  *  comparing against event_date without a timezone-sensitive Date parse. */
 export const dbDate = (d: Date) => d.toLocaleDateString('en-CA')
 
-/** Swap two adjacent list entries (the module's up/down reorder convention —
- *  prep checklist, quote line items). No-op if `j` is out of bounds. */
+/** Swap two adjacent list entries (the module's up/down reorder, EditList). No-op if `j` is out of bounds. */
 export function swapAdjacent<T>(list: T[], i: number, j: number): T[] {
   if (j < 0 || j >= list.length) return list
   const next = list.slice()

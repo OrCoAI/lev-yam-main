@@ -7381,9 +7381,16 @@ set quote_defaults = jsonb_build_object(
       'depositPct', 30,
       'vatRate', 0.18,
       'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
-      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
+      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא של המקדמה. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
     ) || quote_defaults
 where id;
+
+-- "A full charge" is of the deposit (the owner, 2026-12-24): the sentence as it was first seeded did
+-- not say of what. Only that sentence; a wording the owner changed stays, and so do quotes already made.
+update quotes.settings
+set quote_defaults = jsonb_set(quote_defaults, '{cancellation}', to_jsonb(replace(quote_defaults ->> 'cancellation',
+      'ביטול בפחות מ-7 ימים — חיוב מלא. ', 'ביטול בפחות מ-7 ימים — חיוב מלא של המקדמה. ')))
+where id and quote_defaults ->> 'cancellation' like '%ביטול בפחות מ-7 ימים — חיוב מלא. %';
 
 -- =====================================================================
 -- schema/63_quotes_spine.sql
@@ -7979,13 +7986,24 @@ $$;
 --     nothing on trust but the ids: the text comes from the settings row
 --     and the quote row.
 -- ---------------------------------------------------------------------
+-- A contract as refreshing it from its quote would leave it: its clauses and the
+-- lines the template set stay as they are (the owner may have edited them); what
+-- the quote fills — its lines and the appendix — is taken again from the basis.
+create or replace function quotes.refreshed_content(p_content jsonb, b quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select p_content || jsonb_build_object(
+    'customer', b.customer_name,
+    'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(p_content -> 'facts', b.guests),
+    'appendix', quotes.contract_appendix(b))
+$$;
+
 -- p_mode:
 --   'create'  — a contract for a quote that has none; a quote that has one is
 --               refused (a screen that had not seen it must not overwrite it).
 --   'rebuild' — the template's text again, in place of this contract's.
---   'refresh' — keep its clauses and the lines the template set (the owner may
---               have edited them); refresh only what the quote fills — its
---               lines and the appendix.
+--   'refresh' — only what the quote fills (refreshed_content).
 -- A contract that was already sent returns to draft either way: what was sent
 -- is no longer what it says. The building itself checks no permission: the
 -- owner's door below does, and so does whatever else calls it (67: the moment
@@ -8024,10 +8042,7 @@ begin
     if c.content ->> 'v' is distinct from '2' then
       raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
     end if;
-    made := c.content || jsonb_build_object(
-      'customer', b.customer_name,
-      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(c.content -> 'facts', b.guests),
-      'appendix', quotes.contract_appendix(b));
+    made := quotes.refreshed_content(c.content, b);
   else
     select s.contract_template into t from quotes.settings s where s.id;
     if t is null or t = '{}'::jsonb then
@@ -8137,6 +8152,7 @@ revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, a
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_template_facts(jsonb, text) from public, anon, authenticated;
 revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.refreshed_content(jsonb, quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 
 revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;
@@ -9029,7 +9045,10 @@ as $$
       from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'), '[]'::jsonb),
     'changed', exists (
       select 1 from quotes.change_requests r
-      where r.quote_id = p_quote and r.status = 'accepted' and r.decided_at >= (select published_at from v)),
+      where r.quote_id = p_quote and r.status = 'accepted' and r.decided_at >= (select published_at from v)
+        -- and the quote still holds it: set back since, there is no next version to promise
+        and quotes.request_value(r.field, r.value_a, r.value_b)
+            = (select btrim(coalesce(quotes.version_doc(q) ->> r.field, '')) from quotes.quotes q where q.id = p_quote)),
     'canRequest', p_open and exists (select 1 from quotes.quotes q where q.id = p_quote and q.status = 'sent'))
 $$;
 
@@ -9495,6 +9514,31 @@ create trigger quotes_approvals_immutable
   before update on quotes.approvals
   for each row execute function quotes.approval_immutable();
 
+-- The quote as it is stored is the latest version exactly: what the customer reads, and the copy a
+-- contract takes (which also holds the phone and the e-mail). False before the first version, and
+-- for a version that kept no copy: publishing again is what gives it one. Stricter than
+-- unpublished_changes (68), which asks only about what the customer reads.
+create or replace function quotes.is_published(q quotes.quotes)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select coalesce((select v.doc = quotes.version_doc(q) and v.appendix = quotes.contract_appendix(q)
+                   from quotes.quote_versions v where v.quote_id = q.id order by v.version desc limit 1), false)
+$$;
+
+-- For the share tab: a new version would hold something new. publish_version refuses one that would not.
+create or replace function quotes.publish_due(p_quote uuid)
+returns boolean language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.view');
+  return (select not quotes.is_published(q) from quotes.quotes q where q.id = p_quote);
+end
+$$;
+
+-- A version is published only when something changed since the last: a new one voids the approvals
+-- and drops the contract, so one that says the same would only undo them.
 -- Publishing keeps the copy a contract would take, and drops a contract not
 -- yet signed. A change the customer asked for, and this version makes, is granted:
 -- it waits no more. publish_version (65) is the only writer and holds the quote's lock.
@@ -9504,6 +9548,9 @@ returns trigger language plpgsql security definer
 set search_path = pg_catalog, quotes
 as $$
 begin
+  if (select quotes.is_published(q) from quotes.quotes q where q.id = new.quote_id) then
+    raise exception 'לא השתנה דבר מאז הגרסה האחרונה — אין מה לפרסם / لم يتغيّر شيء منذ النسخة الأخيرة — لا شيء للنشر';
+  end if;
   new.appendix := (select quotes.contract_appendix(q) from quotes.quotes q where q.id = new.quote_id);
   delete from quotes.contracts where quote_id = new.quote_id and status <> 'signed';
   update quotes.change_requests r
@@ -9853,6 +9900,9 @@ grant select on quotes.approvals to authenticated;
 
 revoke all on function quotes.approval_immutable() from public, anon, authenticated;
 revoke all on function quotes.version_published() from public, anon, authenticated;
+revoke all on function quotes.is_published(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.publish_due(uuid) from public, anon, authenticated;
+grant execute on function quotes.publish_due(uuid) to authenticated;
 revoke all on function quotes.latest_version(uuid) from public, anon, authenticated;
 revoke all on function quotes.is_agreed(uuid) from public, anon, authenticated;
 revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
@@ -10161,6 +10211,14 @@ as $$
                  where q.id = p_quote and v.doc is distinct from quotes.version_doc(q))
 $$;
 
+-- A published quote whose latest version both sides have not approved: its contract is neither signed nor refreshed.
+create or replace function quotes.awaits_agreement(p_quote uuid)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select exists (select 1 from quotes.quote_versions v where v.quote_id = p_quote) and not quotes.is_agreed(p_quote)
+$$;
+
 -- Why a contract cannot be signed now, in Lev
 -- Yam's words, or null: the quote is off or already paid (signing would bring
 -- it, its event and its money back), it holds changes not published (an edit, a
@@ -10201,10 +10259,30 @@ begin
   perform core.require('quotes.view');
   select * into c from quotes.contracts where id = p_contract;
   if not found or c.status = 'signed'
-     or (exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id) and not quotes.is_agreed(c.quote_id)) then
+     or quotes.awaits_agreement(c.quote_id) then
     return null;
   end if;
   return quotes.sign_blocker(c);
+end
+$$;
+
+-- For the contract screen: refreshing this contract from its quote would change it. False when it is
+-- signed, on the previous template, or waits for both sides to agree again: nothing is refreshed then.
+create or replace function quotes.contract_stale(p_contract uuid)
+returns boolean language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.view');
+  select * into c from quotes.contracts where id = p_contract;
+  if not found or c.status = 'signed' or c.content ->> 'v' is distinct from '2'
+     or quotes.awaits_agreement(c.quote_id) then
+    return false;
+  end if;
+  return (select c.content is distinct from quotes.refreshed_content(c.content, quotes.contract_basis(q))
+          from quotes.quotes q where q.id = c.quote_id);
 end
 $$;
 
@@ -10388,7 +10466,7 @@ begin
   if c.updated_at is distinct from p_seen then
     raise exception 'ההסכם השתנה מאז שנפתח — טענו את הדף מחדש / تغيّرت الاتفاقية منذ فتحها — أعيدوا تحميل الصفحة';
   end if;
-  if exists (select 1 from quotes.quote_versions v where v.quote_id = qid) and not quotes.is_agreed(qid) then
+  if quotes.awaits_agreement(qid) then
     raise exception 'להצעה שפורסמה נחתם הסכם כששני הצדדים אישרו את הגרסה האחרונה / يُوقَّع اتفاق العرض المنشور عندما يوافق الطرفان على النسخة الأخيرة';
   end if;
   if quotes.sign_blocker(c) is not null then
@@ -10484,9 +10562,12 @@ revoke all on function quotes.sig_strokes(jsonb) from public, anon, authenticate
 revoke all on function quotes.owner_signature_ok(text) from public, anon, authenticated;
 revoke all on function quotes.money_rules() from public, anon, authenticated;
 revoke all on function quotes.unpublished_changes(uuid) from public, anon, authenticated;
+revoke all on function quotes.awaits_agreement(uuid) from public, anon, authenticated;
 revoke all on function quotes.sign_blocker(quotes.contracts) from public, anon, authenticated;
 revoke all on function quotes.contract_gaps() from public, anon, authenticated;
 grant execute on function quotes.contract_gaps() to authenticated;
+revoke all on function quotes.contract_stale(uuid) from public, anon, authenticated;
+grant execute on function quotes.contract_stale(uuid) to authenticated;
 revoke all on function quotes.contract_sign_blocker(uuid) from public, anon, authenticated;
 grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
 revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;
@@ -11483,7 +11564,6 @@ grant execute on function quotes.void_expense(uuid) to authenticated;
 --           later     nobody's now; it comes back by itself on a day
 --           done      nothing is left
 --           none      not active
---    on     the event is on (63, holds_date): its preparations list is open
 --    gap    the customer has another version than Lev Yam sees, or null:
 --           changed   it was changed since it was published (68)
 --           unseen    a new version was published and they have not opened it on their
@@ -11668,7 +11748,7 @@ begin
     end if;
   end if;
 
-  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
+  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'unseen', n,
                             'day', day, 'amount', case when p_money then amount end, 'version', ver,
                             -- both sides approved it: the statuses offered by hand follow (67)
                             'agreed', agreed,

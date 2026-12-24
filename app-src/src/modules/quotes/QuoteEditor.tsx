@@ -1,8 +1,8 @@
 // The quote screen (/quotes/:id): one working column, phone-first — who the quote is for and
-// where it stands, then the tabs: עריכה (EditTab), שיחה (TalkTab: what the customer wrote and asked
-// to change on the link), for a holder of quotes.manage שיתוף (ShareTab: publishing, the customer's
-// link, validity, and the payments once signed), מסמך (the A4 sheet, printed to a PDF), and for a
-// holder of finance.view רווח (MoneyTab: expenses and profit).
+// where it stands, then the tabs: עריכה (EditTab), for a holder of quotes.manage שיתוף (ShareTab:
+// publishing, the customer's link, validity, and the payments once signed), מסמך (the A4 sheet, printed
+// to a PDF), שיחה (TalkTab: what the customer wrote and asked to change on the link), and for a holder
+// of finance.view רווח (MoneyTab: expenses and profit).
 // Every change is saved at once; changes made while a write is on its way go out together in
 // the next one. A quote built before the vertical
 // editor (a flat body) opens read-only on the sheet it was designed on: view, print, status and
@@ -15,7 +15,7 @@ import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getT
 import { canGo, doorsOf, stageOfStatus, STAFF_ASK_MS, type Place } from './board'
 import { FACT_COL, hasLines, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
-import ChecklistModal from './ChecklistModal'
+import { readContract } from './contract'
 import EditTab, { TextBlock } from './EditTab'
 import FlatSheet from './FlatSheet'
 import { formatDate, ILS } from './format'
@@ -30,7 +30,9 @@ import QuoteSheet from './QuoteSheet'
 import { StagePill, TurnPill } from './StagePills'
 import ShareTab from './ShareTab'
 import { useMoney } from './useMoney'
-import { threadsOf, waitingCount } from './talk'
+import { useTalking } from './Conversation'
+import type { Focus } from './reveal'
+import { REQUESTS, threadsOf, waitingCount } from './talk'
 import TalkTab from './TalkTab'
 import SaveLine from './SaveLine'
 import type { CatalogItem, ContractRow, LeadSource, NextStep, QuoteRow, QuoteStatus } from './types'
@@ -82,8 +84,9 @@ function Editor({ id }: { id: string }) {
   // the conversation could not be read: the tab says so and offers to try again
   const [talkFailed, setTalkFailed] = useState(false)
   const [talkAsk, setTalkAsk] = useState(0)
-  // the thread a line's chat button asked for, brought into view when the tab opens
-  const [focus, setFocus] = useState<string | null>(null)
+  const talking = useTalking(id, setTalk)
+  // what a jump asked for, brought into view when its tab opens
+  const [focus, setFocus] = useState<Focus | null>(() => (from?.place === 'talk' ? { to: null } : null))
 
   // the conversation on its own: a screen whose quote opens is not held up by it, and the tab
   // reads it again each time it opens (the customer may have written meanwhile)
@@ -127,6 +130,8 @@ function Editor({ id }: { id: string }) {
   }, [id])
 
   const [next, setNext] = useState<NextStep | null>(null)
+  // the board answered once, or failed to
+  const [asked, setAsked] = useState(false)
   const showsMoney = canSeeMoney && (tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed'))
   const books = useMoney(id, showsMoney ? `${tab} ${next?.rev ?? ''}` : null)
 
@@ -152,7 +157,6 @@ function Editor({ id }: { id: string }) {
   // The next step, read again after whatever may have moved it: the quote once it is stored, its
   // contract, the conversation, the payments, the day. A failed read shows no step rather than an old one.
   const [token, setToken] = useState<string | null>(null)
-  const [prep, setPrep] = useState(false)
   const today = useIsraelToday()
   const settled = row !== null && loaded !== null && !saving.pending
   const contract = loaded?.contract
@@ -168,6 +172,7 @@ function Editor({ id }: { id: string }) {
     const at = edits.current
     const now = (await getBoard(id))[id] ?? null
     setNext(now)
+    setAsked(true)
     if (!now || kept || shown.current === now.rev) return
     const [quote, contract, talk] = await Promise.all([getQuote(id), getContractByQuote(id), getTalk(id)])
     if (edits.current !== at) return
@@ -181,7 +186,10 @@ function Editor({ id }: { id: string }) {
   useEffect(() => {
     if (!settled) return
     // one action often answers in several parts (the quote, then its contract): one read for them all
-    const wait = setTimeout(() => void ask().catch(() => setNext(null)), 60)
+    const wait = setTimeout(() => void ask().catch(() => {
+      setNext(null)
+      setAsked(true)
+    }), 60)
     return () => clearTimeout(wait)
   }, [settled, row, contract, talk, books.money, today, ask])
 
@@ -204,6 +212,8 @@ function Editor({ id }: { id: string }) {
   const stored = row?.content
   const status = row?.status
   const defaults = loaded?.defaults
+  // for a conversation about one of the contract's clauses
+  const clauses = useMemo(() => (contract ? (readContract(contract.content)?.clauses ?? []) : []), [contract])
   const body = useMemo(() => (defaults ? openBody(stored, defaults, status) : null), [stored, defaults, status])
   const totals = useMemo(() => (body?.kind === 'vertical' ? totalsOf(body.content) : null), [body])
 
@@ -224,8 +234,10 @@ function Editor({ id }: { id: string }) {
   )
   const statuses = statusesFor(row, { signed: loaded.contract?.status === 'signed', published: next !== null && next.version !== null, agreed: next?.agreed ?? false })
   const stage = next?.stage ?? stageOfStatus(row.status)
-  const tabs: Tab[] = ['edit', 'talk', ...(canManage ? (['share'] as const) : []), 'doc', ...(canSeeMoney ? (['money'] as const) : [])]
+  const tabs: Tab[] = ['edit', ...(canManage ? (['share'] as const) : []), 'doc', 'talk', ...(canSeeMoney ? (['money'] as const) : [])]
   const vertical = body.kind === 'vertical'
+  // what is on the screen is what the database holds
+  const inStore = !saving.pending && !kept
   const may = { manage: canManage, contracts: canContracts, money: canSeeMoney }
   const can = (place: Place) =>
     canGo(place, may) && (place === 'contract' || vertical)
@@ -233,10 +245,14 @@ function Editor({ id }: { id: string }) {
   const gap = vertical ? (next?.gap ?? null) : null
   // the alert says it, with the same button: the step's card would only repeat it
   const said = next !== null && ((gap === 'changed' && next.step === 'publish_update') || (gap === 'unseen' && next.step === 'send'))
+  const jump = (to: Tab, at: Focus | null) => {
+    setTab(to)
+    setFocus(at)
+  }
   const go = (place: Exclude<Place, 'contract'>) => {
-    setFocus(null)
-    setTab(tabOf(place))
-    tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    // to the conversation: the message that waits, not the top of the tab
+    jump(tabOf(place), place === 'talk' ? { to: null } : null)
+    if (place !== 'talk') tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
   const paper = (sheet: ReactNode) => (
     <>
@@ -308,27 +324,6 @@ function Editor({ id }: { id: string }) {
       {next && gap && <GapAlert gap={gap} next={next} onGo={can('share') ? () => go('share') : undefined} />}
       {next && !said && <NextCard row={row} next={next} can={can} onGo={go} token={wantsToken ? token : null} />}
       {next && totals && <Track next={next} hasDeposit={totals.deposit > 0} />}
-      {next?.on && (
-        <div className="qe-row">
-          <button type="button" className="btn-ghost qe-sm" onClick={() => setPrep(true)}>
-            {qt.prepBtn}
-            {row.prep_checklist.length > 0 && (
-              <>
-                {' '}
-                <Num>{`${row.prep_checklist.filter((i) => i.done).length}/${row.prep_checklist.length}`}</Num>
-              </>
-            )}
-          </button>
-        </div>
-      )}
-      {prep && (
-        <ChecklistModal
-          quote={row}
-          readOnly={!canManage}
-          onClose={() => setPrep(false)}
-          onChanged={(prep_checklist) => setRow((r) => r && { ...r, prep_checklist })}
-        />
-      )}
 
       {body.kind === 'vertical' && totals ? (
         <>
@@ -370,13 +365,16 @@ function Editor({ id }: { id: string }) {
                     ? {
                         requests: talk.requests,
                         threads,
-                        onThread: (anchor) => {
-                          setFocus(anchor)
-                          setTab('talk')
+                        canManage,
+                        talking,
+                        ready: inStore,
+                        onRequests: () => {
+                          jump('talk', { to: REQUESTS })
                         },
                       }
                     : undefined
                 }
+                focus={focus}
               />
               {notes}
             </>
@@ -388,9 +386,14 @@ function Editor({ id }: { id: string }) {
                 talk={talk}
                 threads={threads}
                 canManage={canManage}
-                ready={!saving.pending && !saving.saveError?.kept}
-                focus={focus}
-                onTalk={setTalk}
+                ready={inStore}
+                clauses={clauses}
+                talking={talking}
+                // the first answer brings the cards above the tabs: scrolled before it, the message would move away
+                focus={asked ? focus : null}
+                onLine={(line) => {
+                  jump('edit', { to: line })
+                }}
                 // only the detail that was accepted, and only if it was not edited on this screen
                 // meanwhile: a change of it or of another one still on its way stays
                 onAccepted={(q, field, before) =>
@@ -415,7 +418,7 @@ function Editor({ id }: { id: string }) {
               rev={next?.rev ?? ''}
               hasLines={body.content.items.length > 0}
               hasCancellation={body.content.cancellation.trim() !== ''}
-              ready={!saving.pending && !saving.saveError?.kept}
+              ready={inStore}
               locked={lockNote !== '' || row.archived || row.status === 'declined'}
               sharingOn={loaded.sharingOn}
               validityDays={loaded.validityDays}

@@ -34,7 +34,8 @@ export function TodoCard({ todo, board }: { todo: QuoteRow[]; board: Board }) {
         ) : (
           <div className="q-todo-list">
             {shown.map((q) => (
-              <Link key={q.id} className="q-todo-row" to={`/quotes/${q.id}`}>
+              // a message to answer opens on the conversation it is in
+              <Link key={q.id} className="q-todo-row" to={`/quotes/${q.id}`} state={board[q.id].step === 'answer' ? { place: 'talk' } : undefined}>
                 <b>
                   <StepTitle next={board[q.id]} /> <GapPill next={board[q.id]} />
                 </b>

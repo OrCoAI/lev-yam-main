@@ -13,6 +13,8 @@ export interface TalkThread {
   anchor: string
   /** the line it hangs on, for a 'line:<id>' anchor */
   lineId: string | null
+  /** the contract's clause it hangs on, for a 'clause:<id>' anchor */
+  clauseId: string | null
   resolved: boolean
   msgs: TalkMessage[]
   newCount: number
@@ -36,6 +38,7 @@ export function threadsOf(talk: OwnerTalk): TalkThread[] {
     return {
       anchor,
       lineId: anchor.startsWith('line:') ? anchor.slice(5) : null,
+      clauseId: anchor.startsWith('clause:') ? anchor.slice(7) : null,
       resolved: t?.resolved ?? false,
       msgs,
       newCount: msgs.filter((m) => m.isNew).length,
@@ -46,3 +49,10 @@ export function threadsOf(talk: OwnerTalk): TalkThread[] {
 /** What waits for Lev Yam: new messages and the requests not yet decided. */
 export const waitingCount = (talk: OwnerTalk, threads: TalkThread[] = threadsOf(talk)): number =>
   threads.reduce((n, t) => n + t.newCount, 0) + talk.requests.length
+
+/** where the change requests stand on the tab, beside the threads' anchors */
+export const REQUESTS = 'requests'
+
+/** Where "answer the customer" leads: the first thread with a new message, else the requests to decide. */
+export const firstWaiting = (talk: OwnerTalk, threads: TalkThread[]): string | null =>
+  threads.find((t) => t.newCount > 0)?.anchor ?? (talk.requests.length > 0 ? REQUESTS : null)

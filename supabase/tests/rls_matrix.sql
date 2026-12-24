@@ -1551,7 +1551,7 @@ declare bad text;
                           'quotes.fact_text_ok(jsonb)', 'quotes.assert_clauses(jsonb)',
                           'quotes.assert_template_facts(jsonb)', 'quotes.assert_contract_template(jsonb)',
                           'quotes.check_contract_template()', 'quotes.contract_quote_facts(quotes.quotes)',
-                          'quotes.contract_appendix(quotes.quotes)'];
+                          'quotes.contract_appendix(quotes.quotes)', 'quotes.refreshed_content(jsonb,quotes.quotes)'];
   doors   text[] := array['quotes.generate_contract(uuid,text)', 'quotes.save_contract_text(uuid,jsonb,jsonb)'];
 begin
   select string_agg(r || ' → ' || f, ', ') into bad
@@ -2484,6 +2484,10 @@ select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'r
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
 select pg_temp.assert_raises('manage without view: cannot publish (it copies the whole quote)',
   $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, '(quotes.view)');
+select pg_temp.assert_raises('no quotes.view: ...nor asks whether there is something to publish',
+  $q$ select quotes.publish_due('cccccccc-0000-0000-0000-0000000005a3') $q$, '(quotes.view)');
+select pg_temp.assert_raises('no quotes.view: ...nor whether a contract is behind its quote',
+  $q$ select quotes.contract_stale(gen_random_uuid()) $q$, '(quotes.view)');
 select pg_temp.assert_raises('manage without view: cannot touch the link',
   $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.view)');
 select pg_temp.assert_raises('manage without view: cannot extend the validity',
@@ -2854,6 +2858,12 @@ select pg_temp.assert_rows('link: the customer still sees the version — told a
   $q$ select 1 where pg_temp.talk() @> '{"requests":[],"changed":true}'
       and (select doc ->> 'guests' from quotes.quote_versions
            where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and version = 1) = '25' $q$, 1);
+savepoint back;
+update quotes.quotes q set guests = v.doc ->> 'guests', hours = v.doc ->> 'hours', event_type = v.doc ->> 'type', event_date = (v.doc ->> 'date')::date
+from quotes.quote_versions v where v.quote_id = q.id and v.version = 1 and q.id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: ...but not when Lev Yam set the details back: no next version will show it',
+  $q$ select 1 where pg_temp.talk() @> '{"changed":false}' $q$, 1);
+rollback to savepoint back;
 select pg_temp.assert_rows('request: a declined one changes nothing on the quote',
   $q$ select 1 where pg_temp.lr(1, 'type', 'ערב חברה') ? 'talk' $q$, 1);
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
@@ -3053,13 +3063,13 @@ create function pg_temp.il_today() returns date language sql stable as $$
 $$;
 do $$
 declare
-  helpers text[] := array['quotes.approval_immutable()', 'quotes.version_published()', 'quotes.is_agreed(uuid)',
+  helpers text[] := array['quotes.approval_immutable()', 'quotes.is_published(quotes.quotes)', 'quotes.version_published()', 'quotes.is_agreed(uuid)',
                           'quotes.latest_version(uuid)', 'quotes.approve_refusal(quotes.quotes,integer)',
                           'quotes.contract_basis(quotes.quotes)', 'quotes.approve_problem(quotes.quotes,integer)',
                           'quotes.agree_if_both(uuid)', 'quotes.check_agreed_status()', 'quotes.link_contract(uuid)',
                           'quotes.anchor_shown(uuid,jsonb,text)', 'quotes.link_agreement(uuid,integer,boolean)',
                           'quotes.link_more(uuid,integer,boolean)', 'quotes.build_contract(uuid,text)'];
-  doors   text[] := array['quotes.approve_version(uuid,integer,text)', 'quotes.approve_blocker(uuid)'];
+  doors   text[] := array['quotes.approve_version(uuid,integer,text)', 'quotes.approve_blocker(uuid)', 'quotes.publish_due(uuid)'];
   links   text[] := array['quotes.link_approve(text,text,integer,text)', 'quotes.link_view(text,text)'];
   bad     text;
 begin
@@ -3266,6 +3276,8 @@ select pg_temp.assert_ok('agreed: ...and back to approved, the agreement standin
   $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
 -- the contract keeps the agreed version, whatever the working copy says since
 update quotes.quotes set customer_name = 'rls-test renamed' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('contract: the working copy changed, the agreed version did not: nothing to refresh',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and quotes.contract_stale(c.id) = false $q$, 1);
 select pg_temp.assert_ok('contract: refreshing it after the quote changed',
   $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'refresh') $q$);
 reset role;
@@ -3321,6 +3333,17 @@ select pg_temp.assert_rows('manual: ...the quote is agreed, its contract built f
 
 -- what an approval needs: a quote waiting for an answer, in its validity, a template, a kept copy
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: nothing changed since version 3, and the share tab is told',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') = false $q$, 1);
+select pg_temp.assert_raises('publish: ...a version that says the same is refused, the approvals and the contract stay',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 3, 'again') $q$, 'לא השתנה דבר');
+reset role;
+select pg_temp.assert_rows('publish: ...they did',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and quotes.is_agreed('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
+update quotes.quotes set phone = '050-3333334' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: a new phone is a change: the contract holds it',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
 select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 3, '');
 reset role;
 update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005c1';
@@ -3355,6 +3378,8 @@ alter table quotes.quote_versions enable trigger quotes_versions_published;
 
 -- the customer first on the link, then Lev Yam
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: a version with no kept copy can be published again as it is',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
 select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 5, '');
 reset role;
 select pg_temp.assert_rows('link first: the customer approves, the quote still waits for Lev Yam',
@@ -3432,6 +3457,7 @@ reset role;
 -- version still deletes one not signed — the contract is the agreement's, not this user's edit
 insert into core.role_permissions (role_id, permission_id)
 select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-agree-manage';
+update quotes.quotes set guests = '26' where id = 'cccccccc-0000-0000-0000-0000000005c1';
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
 select pg_temp.assert_raises('manage + view, no contracts: builds no contract by hand',
   $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'rebuild') $q$, '(quotes.contracts)');
@@ -3466,11 +3492,11 @@ do $$
 declare
   helpers text[] := array['quotes.signature_immutable()', 'quotes.contract_hash(jsonb)', 'quotes.id_number(text)',
                           'quotes.contract_terms(quotes.contracts)', 'quotes.signed_hash(quotes.contracts)',
-                          'quotes.unpublished_changes(uuid)', 'quotes.sign_blocker(quotes.contracts)',
+                          'quotes.unpublished_changes(uuid)', 'quotes.awaits_agreement(uuid)', 'quotes.sign_blocker(quotes.contracts)',
                           'quotes.sig_strokes(jsonb)', 'quotes.owner_signature_ok(text)', 'quotes.money_rules()',
                           'quotes.sign_contract(quotes.contracts,text,text,integer,text,jsonb,text,inet,text,text,uuid)',
                           'quotes.link_contract(uuid)', 'quotes.contract_to_sign(uuid,timestamp with time zone)'];
-  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.sign_without_customer(uuid,timestamp with time zone)', 'quotes.contract_sign_blocker(uuid)'];
+  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.sign_without_customer(uuid,timestamp with time zone)', 'quotes.contract_sign_blocker(uuid)', 'quotes.contract_stale(uuid)'];
   links   text[] := array['quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'];
   bad     text;
 begin
@@ -4394,6 +4420,7 @@ update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-000
 select pg_temp.is_seen('changed and archived: nobody reads it', 'same 1');
 rollback to savepoint nx;
 savepoint nx;
+update quotes.quotes set hours = '10:00–17:00' where id = 'cccccccc-0000-0000-0000-0000000007b1';
 select pg_temp.owner();
 select quotes.publish_version('cccccccc-0000-0000-0000-0000000007b1', 1, '');
 reset role;
@@ -4924,10 +4951,16 @@ select pg_temp.assert_raises('closed: ...and it stays closed',
 select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'));
 select pg_temp.assert_rows('sign blocker: none for a contract just built',
   $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+select pg_temp.assert_rows('stale: a contract just built is not',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) = false $q$, 1);
 update quotes.quotes set content = pg_temp.body('{}', '{"price":900}') where customer_name = 'rls ld new';
+select pg_temp.assert_rows('stale: ...it is once the quote changed',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) $q$, 1);
 select pg_temp.assert_rows('sign blocker: ...the price changed since: refresh it first',
   $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) like '%השתנתה אחרי שההסכם נבנה%' $q$, 1);
 select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'), 'refresh');
+select pg_temp.assert_rows('stale: ...and refreshed, no more',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) = false $q$, 1);
 select pg_temp.assert_rows('sign blocker: ...refreshed, it can be signed',
   $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
 reset role;

@@ -55,6 +55,12 @@ export const stepFacts = (n: NextStep): StepFacts => ({
 /** by event day, a quote with no date last */
 export const byDay = (a: QuoteRow, b: QuoteRow): number => (a.event_date ?? '9').localeCompare(b.event_date ?? '9')
 
+/** the list of quotes, nearest event first: what is ahead, then what has no day yet, then what passed, the latest first */
+export const byNearest = (today: string) => (a: QuoteRow, b: QuoteRow): number => {
+  const rank = (q: QuoteRow) => (!q.event_date ? 1 : q.event_date >= today ? 0 : 2)
+  return rank(a) - rank(b) || (rank(a) === 2 ? byDay(b, a) : byDay(a, b))
+}
+
 /** whose turn and which stage: two questions, asked apart or together */
 export interface Filter {
   mine: boolean

@@ -7,7 +7,6 @@ import { PERM, useCan } from '../../lib/permissions'
 import { autoExpire, deleteQuote, getBoard, loadAll, setQuoteArchived, setQuoteNotes, setQuoteStatus, type AllData } from './api'
 import { byDay, passes, sameBoard, STAFF_ASK_MS, todoOf, wanting, type Filter } from './board'
 import Calendar from './Calendar'
-import ChecklistModal from './ChecklistModal'
 import { formatDate, ILS } from './format'
 import { homePlace } from './home-place'
 import { useQT } from './i18n'
@@ -58,7 +57,6 @@ export default function QuotesModule() {
   // the new-quote form: closed (null), or the event day it opens with
   const [newDay, setNewDay] = useState<string | null>(null)
   const [showSettings, setShowSettings] = useState(false)
-  const [checklistId, setChecklistId] = useState<string | null>(null)
 
   const [params, setParams] = useSearchParams()
   const put = (patch: Record<string, string | null>) =>
@@ -156,7 +154,6 @@ export default function QuotesModule() {
         (e: Error) => alert(e.message),
       )
     },
-    prep: setChecklistId,
   }
 
   const active = quotes.filter((q) => !q.archived)
@@ -219,7 +216,6 @@ export default function QuotesModule() {
     .sort(byDay)
     .slice(0, UPCOMING)
   const undated = shown.filter((q) => !q.event_date).length
-  const checklistQuote = quotes.find((q) => q.id === checklistId)
 
   return (
     <div className="qdash">
@@ -307,6 +303,7 @@ export default function QuotesModule() {
             </div>
           ) : (
             <QuotesTable
+              today={today}
               quotes={shown}
               contracts={contracts}
               board={board}
@@ -374,14 +371,6 @@ export default function QuotesModule() {
         />
       )}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-      {checklistQuote && (
-        <ChecklistModal
-          quote={checklistQuote}
-          readOnly={!canManage}
-          onClose={() => setChecklistId(null)}
-          onChanged={(items) => patch(checklistQuote.id, { prep_checklist: items })}
-        />
-      )}
     </div>
   )
 }

@@ -8,10 +8,10 @@
 // the old page wrote is shown as written, and can only be built again from the template.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 import { useI18n } from '../../lib/i18n'
 import { PERM, useCan } from '../../lib/permissions'
-import { generateContract, getBoard, getContractByQuote, getOwnerSignature, getSignature, getSignBlocker, saveContractText, setContractStatus } from './api'
+import { generateContract, getBoard, getContractByQuote, getContractStale, getOwnerSignature, getSignature, getSignBlocker, saveContractText, setContractStatus } from './api'
 import type { BuildMode } from './api'
 import { STAFF_ASK_MS } from './board'
 import ClauseList, { clauseId } from './ClauseList'
@@ -31,6 +31,7 @@ import { usePoll } from './link/usePoll'
 import { whyIn } from './link/store'
 import { ChevIcon, IMG, PenIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
+import { reveal } from './reveal'
 import SaveLine from './SaveLine'
 import type { ContractRow, ContractStatus, SettableStatus, Stage, SignatureRow } from './types'
 import { usePaperPage } from './usePaperPage'
@@ -189,8 +190,9 @@ function Contract({ quoteId }: { quoteId: string }) {
   // undefined until it is read (a failed read is tried again): the card and the print wait rather than say there is none
   const record = !signedId ? null : !canContracts ? null : read?.id === signedId ? read.record : undefined
 
-  // why the customer cannot sign now, read again whenever the contract changes; by the contract and its moment
-  const [blocked, setBlocked] = useState<{ id: string; at: string; why: string | null } | null>(null)
+  // why the customer cannot sign now, and whether the quote has anything newer for it (null: not read);
+  // read again whenever the contract changes; by the contract and its moment
+  const [blocked, setBlocked] = useState<{ id: string; at: string; why: string | null; stale: boolean } | null>(null)
   const unsignedId = row && row.status !== 'signed' ? row.id : null
   const seenAt = row?.updated_at ?? ''
   // the board's mark, as last read: it moves when the customer signs, and with the quote behind the contract
@@ -198,12 +200,16 @@ function Contract({ quoteId }: { quoteId: string }) {
   useEffect(() => {
     if (!unsignedId) return
     let alive = true
-    getSignBlocker(unsignedId).then((why) => alive && setBlocked({ id: unsignedId, at: seenAt, why }), () => undefined)
+    Promise.all([getSignBlocker(unsignedId), getContractStale(unsignedId).catch(() => true)]).then(
+      ([why, stale]) => alive && setBlocked({ id: unsignedId, at: seenAt, why, stale }),
+      () => undefined,
+    )
     return () => {
       alive = false
     }
   }, [unsignedId, seenAt, rev])
-  const signBlocker = blocked && blocked.id === unsignedId && blocked.at === seenAt ? blocked.why : null
+  const known = blocked && blocked.id === unsignedId && blocked.at === seenAt ? blocked : null
+  const signBlocker = known?.why ?? null
 
   usePaperPage(row?.contract_number)
 
@@ -224,6 +230,12 @@ function Contract({ quoteId }: { quoteId: string }) {
   )
 
   const doc = useMemo(() => (row ? readContract(row.content) : null), [row])
+  // a jump from a conversation: to the clause it is about
+  const clause = (useLocation().state as { clause?: string } | null)?.clause
+  const shown = doc !== null
+  useEffect(() => {
+    if (shown && clause) reveal(`ce-${clause}`)
+  }, [shown, clause])
   const { save, pending } = saving
   const formOpen =
     tab === 'edit' && !!doc && (liveOpen(openFact, doc.facts, factKey) !== null || liveOpen(openClause, doc.clauses, clauseId) !== null)
@@ -441,10 +453,10 @@ function Contract({ quoteId }: { quoteId: string }) {
               {canEdit && (
                 <section className="qe-card qe-stack">
                   <div className="ce-act">
-                    <button type="button" className="btn-ghost qe-sm" disabled={!idle} onClick={() => void build('refresh')}>
+                    <button type="button" className="btn-ghost qe-sm" disabled={!idle || known?.stale === false} onClick={() => void build('refresh')}>
                       {qt.ctRefresh}
                     </button>
-                    <span className="qe-hint">{qt.ctRefreshHint}</span>
+                    <span className="qe-hint">{known && !known.stale ? qt.ctRefreshNone : qt.ctRefreshHint}</span>
                   </div>
                   <div className="ce-act">
                     <button type="button" className="btn-ghost qe-sm" disabled={!idle} onClick={rebuild}>

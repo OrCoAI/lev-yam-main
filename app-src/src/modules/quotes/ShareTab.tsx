@@ -117,7 +117,7 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
     setBusy(false)
   }
 
-  const { latest, link, approvals, blocker, gaps, autoNote } = sharing
+  const { latest, link, approvals, blocker, gaps, autoNote, due } = sharing
   const next = (latest?.version ?? 0) + 1
   const ours = approvals.find((a) => a.side === 'owner')
   const theirs = approvals.find((a) => a.side === 'customer')
@@ -170,6 +170,8 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
     ? (row.valid_until < today ? qt.shValidPast : qt.shValidUntil)(formatDate(row.valid_until))
     : qt.shValidUnset(validityDays)
 
+  // why publishing is off
+  const why = !hasLines ? qt.shNoLines : !ready ? qt.shWaitSave : !due && latest ? qt.shNoChanges(latest.version) : ''
   return (
     <>
       {error && (
@@ -182,30 +184,41 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
 
       <section className="qe-card qe-stack">
         <h2 className="qe-h">{qt.shVersionTitle}</h2>
-        <p className="qe-hint">{latest ? qt.shPublished(latest.version, when(latest.published_at)) : qt.shNone}</p>
+        {latest ? (
+          <>
+            <p className="qe-hint">{qt.shPublished(latest.version, when(latest.published_at))}</p>
+            {!locked && <p>{qt.shNextOnly}</p>}
+          </>
+        ) : (
+          <p className="qe-hint">{qt.shNone}</p>
+        )}
         {locked ? (
           <p className="qe-hint">{qt.shLocked}</p>
         ) : (
           <>
-            <label className="qe-field">
-              {qt.shNoteLabel}
-              <textarea rows={3} dir="rtl" maxLength={NOTE_MAX} value={note ?? autoNote} onChange={(e) => setNote(e.target.value)} />
-            </label>
-            {autoNote && (
-              <div className="qe-row">
-                <span className="qe-hint">{note === null ? qt.shNoteAuto : qt.shNoteByHand}</span>
-                {note !== null && (
-                  <button type="button" className="btn-ghost qe-sm" onClick={() => setNote(null)}>
-                    {qt.shNoteReset}
-                  </button>
+            {due && (
+              <>
+                <label className="qe-field">
+                  {qt.shNoteLabel}
+                  <textarea rows={3} dir="rtl" maxLength={NOTE_MAX} value={note ?? autoNote} onChange={(e) => setNote(e.target.value)} />
+                </label>
+                {autoNote && (
+                  <div className="qe-row">
+                    <span className="qe-hint">{note === null ? qt.shNoteAuto : qt.shNoteByHand}</span>
+                    {note !== null && (
+                      <button type="button" className="btn-ghost qe-sm" onClick={() => setNote(null)}>
+                        {qt.shNoteReset}
+                      </button>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
             <div className="qe-row">
-              <button type="button" className="btn-primary qe-sm" disabled={!idle || !hasLines} onClick={publish}>
+              <button type="button" className="btn-primary qe-sm" disabled={!idle || !hasLines || !due} onClick={publish}>
                 {qt.shPublishBtn(next)}
               </button>
-              {!hasLines ? <span className="qe-hint">{qt.shNoLines}</span> : !ready && <span className="qe-hint">{qt.shWaitSave}</span>}
+              {why && <span className="qe-hint">{why}</span>}
             </div>
           </>
         )}
@@ -237,9 +250,9 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
             ) : (
               <span className="qe-hint">{qt.apWaiting}</span>
             )}
+            {theirs?.note && <span className="qe-hint">{qt.apHowShown(theirs.note)}</span>}
           </div>
           {!ours && !canContracts && <p className="qe-hint">{qt.apUsPerm}</p>}
-          {theirs?.note && <p className="qe-hint">{qt.apHowShown(theirs.note)}</p>}
           {!theirs &&
             (how === null ? (
               <div className="qe-row">
@@ -306,10 +319,10 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
               {link.enabled ? qt.shLinkOn : qt.shLinkOff}{' '}
               {link.seen_version && link.seen_at ? qt.shSeen(link.seen_version, when(link.seen_at)) : qt.shNotSeen}
             </p>
-            <div className="qe-row">
+            <div className="qe-two qe-btns">
               <button
                 type="button"
-                className="btn-primary qe-sm"
+                className="btn-primary"
                 onClick={() => {
                   navigator.clipboard.writeText(url).then(
                     () => setCopied(true),
@@ -319,11 +332,11 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
               >
                 {copied ? qt.shCopied : qt.shCopy}
               </button>
-              <a className="btn-ghost qe-sm" href={waHref} target="_blank" rel="noopener noreferrer">
+              <a className="btn-ghost" href={waHref} target="_blank" rel="noopener noreferrer">
                 {qt.shWhatsApp}
               </a>
             </div>
-            <div className="qe-row">
+            <div className="qe-two qe-btns qe-btns-more">
               <button type="button" className="btn-ghost qe-sm" disabled={!idle} onClick={() => linkDo(link.enabled ? 'disable' : 'enable')}>
                 {link.enabled ? qt.shTurnOff : qt.shTurnOn}
               </button>
@@ -347,14 +360,14 @@ export default function ShareTab({ row, rev, hasLines, hasCancellation, ready, l
         <p className="qe-hint">{validLine}</p>
         {!locked && (
           <>
-            <div className="qe-row">
+            <div className="qe-date">
               <label className="qe-field">
                 {qt.shValidLabel}
                 <input type="date" dir="ltr" min={today} max={yearOn} value={until} onChange={(e) => setUntil(e.target.value)} />
               </label>
               <button
                 type="button"
-                className="btn-ghost qe-sm"
+                className="btn-ghost"
                 disabled={!idle || !until || until < today || until > yearOn || (until === row.valid_until && row.status !== 'expired')}
                 onClick={extend}
               >

@@ -126,9 +126,6 @@ button.q-pill:hover:not(:disabled) { filter: brightness(0.96); }
 .q-chip[data-cs='signed'] { border-color: color-mix(in srgb, var(--ok) 40%, transparent); color: #235f26; background: #f2f9f2; }
 .q-chip-new { border-style: dashed; border-color: color-mix(in srgb, var(--sea) 55%, transparent); color: var(--sea-dark); }
 .q-chip-new:hover { background: #f3f9fc; }
-.q-chip-prep { color: var(--muted); }
-.q-chip-prep.done { border-color: color-mix(in srgb, var(--ok) 40%, transparent); color: #235f26; background: #f2f9f2; }
-.q-chip-prep.done .q-count { background: var(--ok); color: #fff; }
 .q-chip-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 /* ── Status picker (portal): floating palette / bottom sheet ────────── */
@@ -295,24 +292,6 @@ button.q-pill:hover:not(:disabled) { filter: brightness(0.96); }
 .modal-field input:focus, .modal-field select:focus, .modal-field textarea:focus, .ql-field input:focus, .ql-lead-input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-start; margin-top: 4px; }
 
-/* ── Checklist ──────────────────────────────────────────────────────── */
-.chk-meta { font-size: 0.82rem; color: var(--muted); }
-.chk-bar { height: 5px; border-radius: 999px; background: var(--sand-2); overflow: hidden; }
-.chk-bar-fill { height: 100%; background: var(--ok); transition: width 0.25s; }
-.chk-list { display: grid; gap: 2px; }
-.chk-item { display: flex; align-items: center; gap: 9px; padding: 7px 8px; border-radius: 8px; }
-.chk-item:hover { background: #fbf8f1; }
-.chk-item.done .chk-text { text-decoration: line-through; opacity: 0.55; }
-.chk-text { flex: 1; cursor: pointer; font-size: 0.9rem; }
-.chk-del { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 1rem; opacity: 0; }
-.chk-item:hover .chk-del { opacity: 1; }
-.chk-del:hover { color: var(--danger); }
-.chk-add { display: flex; gap: 6px; }
-.chk-add input { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 0.9rem; }
-.chk-add button { border: 0; background: var(--sea); color: #fff; border-radius: 10px; padding: 0 16px; cursor: pointer; }
-.chk-add button:disabled { opacity: 0.4; cursor: default; }
-.chk-count { font-size: 0.7rem; background: var(--sand-2); border-radius: 999px; padding: 1px 7px; }
-
 /* ── Settings modal ─────────────────────────────────────────────────── */
 .cfg-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--sand-2); }
 .cfg-tab { border: 0; background: transparent; padding: 8px 12px; cursor: pointer; color: var(--muted); font-size: 0.9rem; border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -326,14 +305,6 @@ a.cfg-tab { text-decoration: none; }
 .cfg-check { display: flex; align-items: center; gap: 8px; font-weight: 600; min-height: 44px; cursor: pointer; }
 .cfg-check input { width: 20px; height: 20px; margin: 0; flex: none; }
 .cfg-def-text textarea { font: inherit; font-size: 16px; resize: vertical; }
-.cfg-prep-list { display: grid; gap: 2px; }
-.cfg-prep-item { display: flex; align-items: center; gap: 4px; }
-.cfg-prep-item input { flex: 1; border: 0; border-radius: 8px; padding: 7px 8px; font-size: 0.88rem; background: transparent; }
-.cfg-prep-item input:hover, .cfg-prep-item input:focus { background: #fbf8f1; outline: none; }
-.cfg-prep-arrow, .cfg-prep-del { border: 0; background: transparent; border-radius: 6px; width: 24px; height: 24px; cursor: pointer; color: var(--muted); line-height: 1; font-size: 0.8rem; }
-.cfg-prep-arrow:hover, .cfg-prep-del:hover { background: var(--sand-2); }
-.cfg-prep-arrow:disabled { opacity: 0.3; cursor: default; }
-.cfg-prep-del:hover { color: var(--danger); }
 
 /* ── Saved lists (/quotes/lists) — a card per vertical, then the lead sources ── */
 .ql { max-width: 760px; }
@@ -426,6 +397,5 @@ a.cfg-tab { text-decoration: none; }
   .q-note { background: #fbf8f1; font-size: 16px; } /* <16px makes iOS zoom on focus */
   .q-rowact { opacity: 1; }
   .q-iconbtn { width: 40px; height: 40px; } /* finger-sized archive/delete targets */
-  .chk-del { opacity: 0.6; } /* hover-reveal doesn't exist on touch — keep it visible */
 
 }

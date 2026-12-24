@@ -340,6 +340,7 @@ and posted finance entries stay in the books.
 | 2026-12-10 | The names in the preview fixtures are invented; the sample prices and fee figures in `defaults.ts`, `contract-defaults.ts` and `dev/fixtures.ts` are removed inside this work | this plan |
 | 2026-12-23 | The whole-branch review: the contract's guest limit follows the quote, the quote's cancellation rules win, empty fee amounts only warn, and Lev Yam's own approval needs the contracts permission too | [0096](../decisions/0096-the-contract-follows-the-quote-on-guests-and-cancellation-empty-fees-only-warn.md) |
 | 2026-12-23 | A contract the customer will not sign can close with Lev Yam's signature alone (`method = 'owner'`), by the owner role only, on the customer's approval of the quote; it says everywhere that the customer did not sign | [0097](../decisions/0097-a-contract-can-close-with-lev-yams-signature-alone-owner-role-only.md) |
+| 2026-12-24 | The owner's staging check: preparations leave the quotes module (the data stays, no screen reads it); a version, and a contract refresh, only when something changed; the default cancellation text says the full charge is of the deposit | [0098](../decisions/0098-preparations-leave-the-quotes-module-a-version-needs-a-change.md) |
 
 ## Verification
 

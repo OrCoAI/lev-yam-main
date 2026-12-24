@@ -12,7 +12,7 @@
     "preview:quote": "vite preview --config vite.quote.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "TZ=Asia/Jerusalem vitest run",
-    "lint": "oxlint --max-warnings=15"
+    "lint": "oxlint --max-warnings=14"
   },
   "dependencies": {
     "@simplewebauthn/browser": "^14.2.0",

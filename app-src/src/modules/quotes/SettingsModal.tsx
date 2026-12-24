@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useCan } from '../../lib/permissions'
-import { PERM } from '../../lib/permissions'
-import { getOwnerSignature, getSettings, saveDefaultChecklist, saveOwnerSignature, saveQuoteDefaults } from './api'
+import { getOwnerSignature, getSettings, saveOwnerSignature, saveQuoteDefaults } from './api'
 import { TEXT_MAX, parsePct, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
-import { swapAdjacent } from './format'
 import { useQT } from './i18n'
 
 function SignatureTab() {
@@ -117,86 +114,6 @@ function SignatureTab() {
         </button>
         <button className="btn-ghost" onClick={clear}>
           {qt.signatureClear}
-        </button>
-      </div>
-    </div>
-  )
-}
-
-function PrepDefaultsTab() {
-  const qt = useQT()
-  const [items, setItems] = useState<string[] | null>(null)
-  const [newText, setNewText] = useState('')
-
-  useEffect(() => {
-    getSettings()
-      .then((s) => setItems(s.default_prep_checklist))
-      .catch(() => setItems([]))
-  }, [])
-
-  const save = (next: string[]) => {
-    setItems(next)
-    saveDefaultChecklist(next).catch((e: Error) => alert(e.message))
-  }
-
-  const swap = (i: number, j: number) => {
-    if (!items || j < 0 || j >= items.length) return
-    save(swapAdjacent(items, i, j))
-  }
-  const edit = (i: number, text: string) => save(items!.map((t, j) => (j === i ? text : t)))
-  const remove = (i: number) => save(items!.filter((_, j) => j !== i))
-  const add = () => {
-    const t = newText.trim()
-    if (!t || !items) return
-    save([...items, t])
-    setNewText('')
-  }
-
-  if (items === null) return <div className="muted cfg-help">{qt.loading}</div>
-
-  return (
-    <div className="cfg-section">
-      <p className="muted cfg-help">{qt.prepHelp}</p>
-      <div className="cfg-prep-list">
-        {items.map((t, i) => (
-          <div key={i} className="cfg-prep-item">
-            <button className="cfg-prep-arrow" title={qt.moveUp} disabled={i === 0} onClick={() => swap(i, i - 1)}>
-              ↑
-            </button>
-            <button
-              className="cfg-prep-arrow"
-              title={qt.moveDown}
-              disabled={i === items.length - 1}
-              onClick={() => swap(i, i + 1)}
-            >
-              ↓
-            </button>
-            <input
-              defaultValue={t}
-              onBlur={(e) => {
-                if (e.target.value !== t) edit(i, e.target.value)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
-              }}
-            />
-            <button className="cfg-prep-del" title={qt.remove} onClick={() => remove(i)}>
-              ×
-            </button>
-          </div>
-        ))}
-      </div>
-      <div className="chk-add">
-        <input
-          value={newText}
-          placeholder={qt.checklistAddPlaceholder}
-          onChange={(e) => setNewText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') add()
-          }}
-        />
-        <button disabled={!newText.trim()} onClick={add}>
-          {qt.add}
         </button>
       </div>
     </div>
@@ -324,37 +241,28 @@ function QuoteDefaultsTab() {
   )
 }
 
+/** Opened by a holder of quotes.settings alone (QuotesModule); the database checks every write again. */
 export default function SettingsModal({ onClose }: { onClose: () => void }) {
   const qt = useQT()
-  const canSettings = useCan(PERM.quotesSettings)
-  const [tab, setTab] = useState<'signature' | 'defaults' | 'prep'>(canSettings ? 'signature' : 'prep')
+  const [tab, setTab] = useState<'signature' | 'defaults'>('signature')
 
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
         <div className="modal-title">{qt.settingsTitle}</div>
         <div className="cfg-tabs">
-          {canSettings && (
-            <>
-              <button className={'cfg-tab' + (tab === 'signature' ? ' active' : '')} onClick={() => setTab('signature')}>
-                {qt.tabSignature}
-              </button>
-              <button className={'cfg-tab' + (tab === 'defaults' ? ' active' : '')} onClick={() => setTab('defaults')}>
-                {qt.tabDefaults}
-              </button>
-              {/* a page of its own: eighteen clauses do not fit a dialog */}
-              <Link className="cfg-tab" to="/quotes/template" onClick={onClose}>
-                {qt.tplTitle}
-              </Link>
-            </>
-          )}
-          <button className={'cfg-tab' + (tab === 'prep' ? ' active' : '')} onClick={() => setTab('prep')}>
-            {qt.tabPrep}
+          <button className={'cfg-tab' + (tab === 'signature' ? ' active' : '')} onClick={() => setTab('signature')}>
+            {qt.tabSignature}
           </button>
+          <button className={'cfg-tab' + (tab === 'defaults' ? ' active' : '')} onClick={() => setTab('defaults')}>
+            {qt.tabDefaults}
+          </button>
+          {/* a page of its own: eighteen clauses do not fit a dialog */}
+          <Link className="cfg-tab" to="/quotes/template" onClick={onClose}>
+            {qt.tplTitle}
+          </Link>
         </div>
-        {tab === 'signature' && canSettings && <SignatureTab />}
-        {tab === 'defaults' && canSettings && <QuoteDefaultsTab />}
-        {tab === 'prep' && <PrepDefaultsTab />}
+        {tab === 'signature' ? <SignatureTab /> : <QuoteDefaultsTab />}
         <div className="modal-actions">
           <button className="btn-ghost" onClick={onClose}>
             {qt.close}

@@ -95,8 +95,9 @@ function Waiting({ children }: { children: ReactNode }) {
 }
 
 /** The card's title and body in each state. Only the expired title has a slot: the date the quote ran out. */
-const NOW: Record<View, readonly [title: DictKey, body: DictKey]> = {
-  quote: ['nowQuoteT', 'nowQuoteB'],
+const NOW: Record<View, readonly [title: DictKey, body: DictKey | null]> = {
+  // the title says it all: the lines below offer their own "question or note"
+  quote: ['nowQuoteT', null],
   contract: ['nowContractT', 'nowContractB'],
   signed: ['nowSignedT', 'nowSignedB'],
   deposit: ['nowDepositT', 'nowDepositB'],
@@ -105,7 +106,7 @@ const NOW: Record<View, readonly [title: DictKey, body: DictKey]> = {
 }
 
 /** The open quote's title and body, by where it stands. */
-const NOW_QUOTE: Record<QuoteStep, readonly [title: DictKey, body: DictKey]> = {
+const NOW_QUOTE: Record<QuoteStep, readonly [title: DictKey, body: DictKey | null]> = {
   approve: NOW.quote,
   waitUs: ['nowWaitUsT', 'nowWaitUsB'],
   wa: ['nowQuoteT', 'nowQuoteBWa'],
@@ -133,7 +134,7 @@ export function ActionCard() {
       <div className="now-top">
         <span className="eyebrow">{v === 'paid' ? t('stepsDone') : t('stepOf', { n: steps.now + 1, m: steps.labels.length })}</span>
         <h2>{tn(title, { d: <Num>{q.validUntil}</Num> })}</h2>
-        <p>{isSigned && alone && `${t('aloneOk')}. `}{t(body)}{isSigned && ` ${t('signedKeep')}`}</p>
+        {body && <p>{isSigned && alone && `${t('aloneOk')}. `}{t(body)}{isSigned && ` ${t('signedKeep')}`}</p>}
         {updated && canWrite && (
           <div className="notice" role="status">
             <span className="dot" />

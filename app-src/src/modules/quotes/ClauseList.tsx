@@ -72,6 +72,7 @@ export default function ClauseList({
       addLabel={qt.ctAddClause}
       onChange={onChange}
       rowClass="qe-line ce-clause"
+      rowId={(c) => `ce-${c.id}`}
       row={(c, i) => (
         <>
           <h3 className="ce-clause-h">

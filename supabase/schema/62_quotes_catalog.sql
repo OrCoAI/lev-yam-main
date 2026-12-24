@@ -431,6 +431,13 @@ set quote_defaults = jsonb_build_object(
       'depositPct', 30,
       'vatRate', 0.18,
       'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
-      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
+      'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא של המקדמה. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
     ) || quote_defaults
 where id;
+
+-- "A full charge" is of the deposit (the owner, 2026-12-24): the sentence as it was first seeded did
+-- not say of what. Only that sentence; a wording the owner changed stays, and so do quotes already made.
+update quotes.settings
+set quote_defaults = jsonb_set(quote_defaults, '{cancellation}', to_jsonb(replace(quote_defaults ->> 'cancellation',
+      'ביטול בפחות מ-7 ימים — חיוב מלא. ', 'ביטול בפחות מ-7 ימים — חיוב מלא של המקדמה. ')))
+where id and quote_defaults ->> 'cancellation' like '%ביטול בפחות מ-7 ימים — חיוב מלא. %';
