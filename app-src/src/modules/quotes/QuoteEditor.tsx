@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
-import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, updateQuote, type OwnerTalk } from './api'
+import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, setClosed, updateQuote, type OwnerTalk } from './api'
 import { canGo, doorsOf, stageOfStatus, STAFF_ASK_MS, type Place } from './board'
 import { FACT_COL, hasLines, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
@@ -30,6 +30,8 @@ import QuoteSheet from './QuoteSheet'
 import { StagePill, TurnPill } from './StagePills'
 import ShareTab from './ShareTab'
 import { useMoney } from './useMoney'
+import { whyIn } from './link/store'
+import { useI18n } from '../../lib/i18n'
 import { useTalking } from './Conversation'
 import type { Focus } from './reveal'
 import { REQUESTS, threadsOf, waitingCount } from './talk'
@@ -69,10 +71,11 @@ export default function QuoteEditor() {
 
 function Editor({ id }: { id: string }) {
   const qt = useQT()
+  const { lang } = useI18n()
   const canManage = useCan(PERM.quotesManage)
   const canContracts = useCan(PERM.quotesContracts)
   const canSeeMoney = useCan(PERM.financeView)
-  const canWriteMoney = useCan(PERM.financeManage) && canManage && canSeeMoney
+  const mayWriteMoney = useCan(PERM.financeManage) && canManage && canSeeMoney
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
@@ -221,6 +224,8 @@ function Editor({ id }: { id: string }) {
   if (!row || !loaded || !body) return <div className="qe muted">{qt.loading}</div>
 
   // why nothing can be changed, if so — the database refuses it too (73_quotes_lockdown.sql)
+  // a closed quote's money stands still until it is opened again
+  const canWriteMoney = mayWriteMoney && !row.closed_at
   const lockNote =
     loaded.contract?.status === 'signed' ? qt.edLockedSigned : row.status === 'paid' ? qt.edLockedPaid : !canManage ? qt.edLockedPerm : ''
   const notes = (
@@ -253,6 +258,16 @@ function Editor({ id }: { id: string }) {
     // to the conversation: the message that waits, not the top of the tab
     jump(tabOf(place), place === 'talk' ? { to: null } : null)
     if (place !== 'talk') tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+  const close = (closed: boolean) => {
+    if (closed && !confirm(next?.step === 'expenses' ? qt.closeNoExpenses : qt.closeConfirm)) return
+    setClosed(id, closed).then(
+      (q) => {
+        edits.current++
+        setRow(q)
+      },
+      (e: Error) => alert(whyIn(lang, e.message)),
+    )
   }
   const paper = (sheet: ReactNode) => (
     <>
@@ -322,7 +337,7 @@ function Editor({ id }: { id: string }) {
       </div>
 
       {next && gap && <GapAlert gap={gap} next={next} onGo={can('share') ? () => go('share') : undefined} />}
-      {next && !said && <NextCard row={row} next={next} can={can} onGo={go} token={wantsToken ? token : null} />}
+      {next && !said && <NextCard row={row} next={next} can={can} onGo={go} token={wantsToken ? token : null} onClose={canManage && inStore ? close : undefined} />}
       {next && totals && <Track next={next} hasDeposit={totals.deposit > 0} />}
 
       {body.kind === 'vertical' && totals ? (

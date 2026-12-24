@@ -3947,10 +3947,11 @@ declare
                           'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
                           'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
                           'quotes.expense_turn(uuid,text)', 'quotes.attached_entry_guard()', 'quotes.profit(quotes.quotes)',
-                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)'];
+                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)', 'quotes.closed_guard()'];
   doors   text[] := array['quotes.quote_money(uuid)', 'quotes.record_payment(uuid,text,numeric,date,text,text)',
                           'quotes.void_payment(uuid)', 'quotes.add_expense(uuid,uuid,text,text,numeric,date,text,text)',
-                          'quotes.attachable_expenses(uuid)', 'quotes.attach_expense(uuid,text,uuid)', 'quotes.void_expense(uuid)'];
+                          'quotes.attachable_expenses(uuid)', 'quotes.attach_expense(uuid,text,uuid)', 'quotes.void_expense(uuid)',
+                          'quotes.correct_payment(uuid,numeric,date,text,text)', 'quotes.set_closed(uuid,boolean)'];
   bad     text;
 begin
   select string_agg(r || ' ' || f, ', ') into bad from unnest(helpers) f, unnest(array['anon', 'authenticated', 'service_role']) r
@@ -4017,6 +4018,8 @@ select pg_temp.assert_raises('payment: no finance.manage, no recording',
   $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 35.4, current_date, 'bank') $q$, '(finance.manage)');
 select pg_temp.assert_raises('payment: ...no taking back',
   $q$ select quotes.void_payment(gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.assert_raises('money: ...nor put right',
+  $q$ select quotes.correct_payment(gen_random_uuid(), 1, current_date, 'cash') $q$, '(finance.manage)');
 select pg_temp.assert_raises('expense: ...no adding',
   $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', 'x', 5, current_date, 'cash') $q$, '(finance.manage)');
 select pg_temp.assert_raises('expense: ...no attaching',
@@ -4123,10 +4126,39 @@ select pg_temp.assert_rows('paid: nothing is expected any more; the link says it
 create temp table pays as select kind, id from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
 grant select on pays to authenticated;
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- put right in one step: the books keep what was, its reversal, and what is
+savepoint fix;
+select pg_temp.assert_raises('correct: not the deposit while the balance stands on it',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date, 'bank') $q$, 'קודם את רישום היתרה');
+select pg_temp.assert_raises('correct: a balance is still what is left, and no other sum',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 80, current_date, 'cash') $q$, 'רק כשהתקבלה במלואה');
+select pg_temp.assert_ok('correct: how the balance came',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 88, current_date, 'bank', 'fixed') $q$);
+select pg_temp.assert_raises('correct: ...once, by its old record',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 88, current_date, 'cash') $q$, 'כבר בוטל');
+reset role;
+select pg_temp.assert_rows('correct: ...the quote is still paid, the books hold the total once',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid' and pg_temp.booked(id, 'income') = 118
+      and exists (select 1 from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and voided_at is null and kind = 'balance' and method = 'bank' and reference = 'fixed') $q$, 1);
+rollback to savepoint fix;
 select pg_temp.assert_ok('void: the balance', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$);
 select pg_temp.assert_raises('void: ...once', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$, 'כבר בוטל');
 select pg_temp.assert_rows('void: the quote waits for payment again',
   $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and paid_date is null $q$, 1);
+savepoint fix;
+select pg_temp.assert_ok('correct: the deposit was 40, not 30',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date - 1, 'bank', '4411') $q$);
+reset role;
+select pg_temp.assert_rows('correct: ...the books, the plan and the link follow',
+  $q$ select 1 where pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income') = 40 and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 78
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment' @> '{"got":40,"left":78}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('correct: the same again writes nothing',
+  $q$ select quotes.correct_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid, 40, current_date - 1, 'bank', '4411') $q$);
+reset role;
+select pg_temp.assert_rows('correct: ...two records, one taken back',
+  $q$ select 1 from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and kind = 'deposit' having count(*) = 2 and count(voided_at) = 1 $q$, 1);
+rollback to savepoint fix;
 select pg_temp.assert_ok('void: then the deposit', $q$ select quotes.void_payment((select id from pays where kind = 'deposit')) $q$);
 reset role;
 select pg_temp.assert_num('void: the books net to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
@@ -4651,7 +4683,35 @@ select pg_temp.is_next('the event''s day, all paid', 'paid us expenses');
 select pg_temp.owner();
 select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b1', gen_random_uuid(), 'venue', 'rls', 5, pg_temp.tdy(), 'cash');
 reset role;
-select pg_temp.is_next('its expenses in', 'paid done done');
+select pg_temp.is_next('its expenses in: Lev Yam closes it', 'paid us close');
+savepoint closing;
+update quotes.quotes set event_date = pg_temp.tdy() + 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...not before the event', 'paid later close_later');
+select pg_temp.owner();
+select pg_temp.assert_raises('close: ...which the database says too', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$, 'אחרי שהאירוע התקיים');
+rollback to savepoint closing;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('close: needs quotes.manage', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$, '(quotes.manage)');
+select pg_temp.owner();
+select pg_temp.assert_rows('close: only through its function',
+  $q$ select 1 where not has_column_privilege('authenticated', 'quotes.quotes', 'closed_at', 'update') and not has_column_privilege('authenticated', 'quotes.quotes', 'closed_at', 'insert') $q$, 1);
+select pg_temp.assert_ok('close: Lev Yam closes it', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$);
+select pg_temp.assert_ok('close: ...twice is once', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$);
+select pg_temp.assert_raises('closed: no payment is taken back',
+  $q$ select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b1') -> 'payments') p
+                               where p ->> 'kind' = 'balance' and p ->> 'voided_at' is null)) $q$, 'ההצעה סגורה');
+select pg_temp.assert_raises('closed: no expense is added',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b1', gen_random_uuid(), 'venue', 'rls', 5, pg_temp.tdy(), 'cash') $q$, 'ההצעה סגורה');
+select pg_temp.assert_ok('closed: notes and archive stay open', $q$ update quotes.quotes set notes = 'x', archived = false where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+reset role;
+select pg_temp.assert_raises('closed: its status stands, whoever writes', $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'ההצעה סגורה');
+select pg_temp.assert_rows('closed: who and when', $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000007b1' and closed_at is not null and closed_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 1);
+select pg_temp.is_next('closed', 'paid done done');
+select pg_temp.owner();
+select pg_temp.assert_ok('close: opened again', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', false) $q$);
+reset role;
+select pg_temp.is_next('...and it is Lev Yam''s to close', 'paid us close');
+rollback to savepoint closing;
 
 -- a quote with no deposit goes straight to the balance; one signed with no date gets its event late
 insert into quotes.quotes (id, quote_number, customer_name, status, content)
@@ -4749,11 +4809,11 @@ rollback to savepoint nx;
 select pg_temp.old('expired', 9);
 select pg_temp.is_next('old, expired', 'expired none expired_old', 'cccccccc-0000-0000-0000-0000000007b4');
 select pg_temp.old('paid', -1);
-select pg_temp.is_next('old, paid', 'paid done done', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.is_next('old, paid', 'paid us close', 'cccccccc-0000-0000-0000-0000000007b4');
 insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
 values ('cccccccc-0000-0000-0000-0000000007b5', 'RLS-TEST-BE', 'rls-test totals', 'paid', pg_temp.tdy() - 9, '{}'),
        ('cccccccc-0000-0000-0000-0000000007b6', 'RLS-TEST-BF', 'rls-test empty', 'draft', pg_temp.tdy() + 9, '{}');
-select pg_temp.is_next('old, paid, only its totals kept', 'paid done done', 'cccccccc-0000-0000-0000-0000000007b5');
+select pg_temp.is_next('old, paid, only its totals kept', 'paid us close', 'cccccccc-0000-0000-0000-0000000007b5');
 select pg_temp.is_next('an empty draft is a new quote', 'draft us build', 'cccccccc-0000-0000-0000-0000000007b6');
 -- a finished event is not brought back to life
 update events.events set status = 'done' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';

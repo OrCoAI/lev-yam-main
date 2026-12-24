@@ -19,6 +19,8 @@
 --      a trigger refuses any paid amount that is not the quote's own payments'.
 --    * 'PAID' IS A FACT, NOT A CHOICE: the status is 'paid' exactly when the
 --      recorded payments cover the total.
+--    * CLOSED BY HAND. A paid quote stays in the work until Lev Yam closes it
+--      (closed_at, ADR 0099); a closed one's status and money do not change.
 --    * EXPENSES. Their amounts live in finance.entries alone. An expense is
 --      posted there once, or an expense typed there is attached.
 --    * A VOID IS A REVERSAL in the period of what it reverses, never an edit;
@@ -85,6 +87,23 @@ alter table quotes.payments enable row level security;
 alter table quotes.expenses enable row level security;
 revoke all on quotes.payments from public, anon, authenticated;
 revoke all on quotes.expenses from public, anon, authenticated;
+
+-- When Lev Yam closed the quote: everything was done. Only set_closed (below) writes it.
+do $$
+begin
+  if not exists (select 1 from information_schema.columns
+                 where table_schema = 'quotes' and table_name = 'quotes' and column_name = 'closed_at') then
+    alter table quotes.quotes add column closed_at timestamptz,
+                              add column closed_by uuid references auth.users(id);
+    -- once, with the column: a quote of the old form, paid and past, was finished long ago. Only the
+    -- mark: the triggers rest, so that no calendar event moves (63 counts before it moves any)
+    alter table quotes.quotes disable trigger user;
+    update quotes.quotes set closed_at = now()
+    where status = 'paid' and content ->> 'layout' is distinct from 'verticals'
+      and (event_date is null or event_date <= current_date);
+    alter table quotes.quotes enable trigger user;
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------------
 --  3) What the rest reads
@@ -579,6 +598,86 @@ begin
 end
 $$;
 
+-- A payment recorded with a mistake, put right: taken back and recorded again in
+-- one step, so the books keep both. The same rules hold: a deposit is corrected
+-- before the balance is recorded, a balance is always what is left.
+create or replace function quotes.correct_payment(p_payment uuid, p_amount numeric, p_day date, p_method text, p_reference text default '')
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  p quotes.payments;
+begin
+  perform quotes.require_money(true);
+  perform 1 from quotes.quotes where id = (select quote_id from quotes.payments where id = p_payment) for update;
+  select * into p from quotes.payments where id = p_payment;
+  if found and p.voided_at is null and (p.amount, p.received_on, p.method, p.reference)
+       is not distinct from (p_amount, p_day, p_method, quotes.talk_trim(coalesce(p_reference, ''))) then
+    return quotes.money(p.quote_id);     -- nothing to put right
+  end if;
+  perform quotes.void_payment(p_payment);
+  return quotes.record_payment(p.quote_id, p.kind, p_amount, p_day, p_method, p_reference);
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  5b) Closing: Lev Yam says that everything is done (ADR 0099)
+-- ---------------------------------------------------------------------
+create or replace function quotes.set_closed(p_quote uuid, p_closed boolean)
+returns quotes.quotes language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q quotes.quotes;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  if p_closed is null then
+    raise exception 'closed';
+  end if;
+  if p_closed = (q.closed_at is not null) then
+    return q;
+  end if;
+  if p_closed and (q.status <> 'paid' or q.archived or q.event_date > quotes.local_today()) then
+    raise exception 'סוגרים הצעה אחרי שהאירוע התקיים והכול שולם / يُغلق العرض بعد إقامة الفعالية ودفع كامل المبلغ';
+  end if;
+  update quotes.quotes set closed_at = case when p_closed then clock_timestamp() end,
+                           closed_by = case when p_closed then auth.uid() end
+  where id = q.id returning * into q;
+  return q;
+end
+$$;
+
+-- A closed quote's status, payments and expenses stand still, whoever writes: it is opened again first.
+create or replace function quotes.closed_guard()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  -- on quotes the trigger's own condition has said it; nested, because a quote has no quote_id to read
+  if tg_table_name <> 'quotes' then
+    if not exists (select 1 from quotes.quotes q where q.id = new.quote_id and q.closed_at is not null) then
+      return new;
+    end if;
+  end if;
+  raise exception 'ההצעה סגורה — פתחו אותה מחדש כדי לשנות / العرض مغلق — أعيدوا فتحه للتغيير';
+end
+$$;
+drop trigger if exists quotes_quotes_closed on quotes.quotes;
+create trigger quotes_quotes_closed before update on quotes.quotes
+  for each row when (old.closed_at is not null and new.closed_at is not null and new.status is distinct from old.status)
+  execute function quotes.closed_guard();
+drop trigger if exists quotes_payments_closed on quotes.payments;
+create trigger quotes_payments_closed before insert or update on quotes.payments
+  for each row execute function quotes.closed_guard();
+drop trigger if exists quotes_expenses_closed on quotes.expenses;
+create trigger quotes_expenses_closed before insert or update on quotes.expenses
+  for each row execute function quotes.closed_guard();
+
 -- ---------------------------------------------------------------------
 --  6) Expenses
 -- ---------------------------------------------------------------------
@@ -890,6 +989,11 @@ revoke all on function quotes.void_expense(uuid) from public, anon, authenticate
 grant execute on function quotes.quote_money(uuid) to authenticated;
 grant execute on function quotes.record_payment(uuid, text, numeric, date, text, text) to authenticated;
 grant execute on function quotes.void_payment(uuid) to authenticated;
+revoke all on function quotes.correct_payment(uuid, numeric, date, text, text) from public, anon, authenticated;
+grant execute on function quotes.correct_payment(uuid, numeric, date, text, text) to authenticated;
+revoke all on function quotes.set_closed(uuid, boolean) from public, anon, authenticated;
+grant execute on function quotes.set_closed(uuid, boolean) to authenticated;
+revoke all on function quotes.closed_guard() from public, anon, authenticated;
 grant execute on function quotes.add_expense(uuid, uuid, text, text, numeric, date, text, text) to authenticated;
 grant execute on function quotes.attachable_expenses(uuid) to authenticated;
 grant execute on function quotes.attach_expense(uuid, text, uuid) to authenticated;

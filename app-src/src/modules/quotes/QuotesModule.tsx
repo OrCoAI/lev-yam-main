@@ -158,10 +158,10 @@ export default function QuotesModule() {
 
   const active = quotes.filter((q) => !q.archived)
   const todo = todoOf(active, board)
-  // a paid quote is still work until its expenses are in; then it is a satisfied customer's
+  // a paid quote is still work until Lev Yam closes it; then it is a satisfied customer's
   const bySegment: Record<Segment, QuoteRow[]> = {
     live: active.filter((q) => board[q.id].who !== 'done'),
-    happy: active.filter((q) => board[q.id].stage === 'paid'),
+    happy: active.filter((q) => board[q.id].who === 'done'),
     archive: quotes.filter((q) => q.archived),
     all: quotes,
   }
@@ -173,7 +173,8 @@ export default function QuotesModule() {
   const count = (f: Filter) => base.filter((q) => passes(board[q.id], f)).length
 
   const sum = (table ? bySegment[segment] : [])
-    .filter((q) => q.status === (segment === 'happy' ? 'paid' : 'approved'))
+    // under 'live', a paid quote that is not closed yet is agreed money too
+    .filter((q) => (q.status === 'paid' ? segment === 'happy' || segment === 'live' : q.status === 'approved'))
     .reduce((n, q) => n + (q.final_price ?? q.subtotal ?? 0), 0)
 
   const segmentName: Record<Segment, string> = { live: qt.segLive, happy: qt.segHappy, archive: qt.segArchive, all: qt.segAll }

@@ -399,6 +399,11 @@ async function moneyDoor<T = QuoteMoney>(name: string, args: Record<string, unkn
 export const getMoney = (quoteId: string) => moneyDoor('quote_money', { p_quote: quoteId })
 export const recordPayment = (quoteId: string, kind: PaymentKind, amount: number, day: string, method: FinancePaymentMethod, reference: string) =>
   moneyDoor('record_payment', { p_quote: quoteId, p_kind: kind, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
+/** what was recorded by mistake, taken back and recorded again as given */
+export const correctPayment = (id: string, amount: number, day: string, method: FinancePaymentMethod, reference: string) =>
+  moneyDoor('correct_payment', { p_payment: id, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
+/** Lev Yam says everything is done, or opens the quote again */
+export const setClosed = (quoteId: string, closed: boolean) => moneyDoor<QuoteRow>('set_closed', { p_quote: quoteId, p_closed: closed })
 export const voidPayment = (id: string) => moneyDoor('void_payment', { p_payment: id })
 /** `id` is the form's own: a second send of the same form posts nothing */
 export const addExpense = (quoteId: string, id: string, vertical: Vertical, what: string, amount: number, day: string, method: FinancePaymentMethod, supplier: string) =>

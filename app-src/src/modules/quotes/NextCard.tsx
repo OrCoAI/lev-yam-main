@@ -2,7 +2,7 @@
 // and under it where the customer stands. Both from the board's answer (72_quotes_board.sql).
 import { Link } from 'react-router-dom'
 import { useI18n } from '../../lib/i18n'
-import { customerAt, PLACE, stepFacts, type Place } from './board'
+import { customerAt, CLOSES, PLACE, stepFacts, type Place } from './board'
 import { useQT } from './i18n'
 import { translate } from './link/i18n'
 import { TickIcon } from './link/icons'
@@ -18,12 +18,15 @@ interface Props {
   onGo: (place: Exclude<Place, 'contract'>) => void
   /** the customer's open link, to remind them with; null when there is none to send */
   token: string | null
+  /** close the quote, or open it again; none without the permission */
+  onClose?: (closed: boolean) => void
 }
 
-export default function NextCard({ row, next, can, onGo, token }: Props) {
+export default function NextCard({ row, next, can, onGo, token, onClose }: Props) {
   const qt = useQT()
   const text = qt.step[next.step]
   const place = PLACE[next.step]
+  const closes = CLOSES[next.step]
   const remind = next.step === 'sign' ? qt.remindSign : qt.remindApprove
   return (
     <section className="qe-next" data-w={next.who} data-late={next.late || undefined}>
@@ -49,6 +52,11 @@ export default function NextCard({ row, next, can, onGo, token }: Props) {
           {qt.remind}
         </a>
       ) : null}
+      {onClose && closes !== undefined && (
+        <button type="button" className={next.step === 'close' ? 'btn-primary' : 'btn-ghost'} onClick={() => onClose(closes)}>
+          {closes ? qt.closeQuote : qt.reopenQuote}
+        </button>
+      )}
     </section>
   )
 }

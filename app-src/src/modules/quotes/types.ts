@@ -58,6 +58,8 @@ export interface QuoteRow {
   sent_date: string | null
   paid_date: string | null
   archived: boolean
+  /** Lev Yam closed it: everything was done (set_closed) */
+  closed_at: string | null
   event_confirmed: boolean
   notes: string
   subtotal: number | null
@@ -272,7 +274,7 @@ export type Turn = 'us' | 'customer' | 'later' | 'done' | 'none'
 export type StepKey =
   | 'build' | 'publish' | 'publish_update' | 'link' | 'send' | 'approve' | 'approve_last' | 'approve_customer'
   | 'answer' | 'date_change' | 'extend' | 'date_passed' | 'contract' | 'contract_fix' | 'sign' | 'sign_now'
-  | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'done' | 'declined' | 'archived'
+  | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'close' | 'close_later' | 'done' | 'declined' | 'archived'
   | 'old_draft' | 'old_sent' | 'collect_old' | 'expired_old'
 
 /** changed since it was published, or published anew and not opened yet */
