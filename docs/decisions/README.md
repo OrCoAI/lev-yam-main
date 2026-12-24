@@ -125,3 +125,8 @@ implementation choices stay in their plan files; an ADR is for a decision that c
 - [0092 — The site's Dynatrace-only events move to GA4; `whatsapp_click`'s `source` becomes `cta`](0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md) — 2026-12-20
 - [0093 — Bluebox tracing is removed until the 2027-04-01 review; the platform runs without telemetry until then](0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md) — 2026-12-20
 - [0094 — Credentials are rotated by exposure, not by calendar; the 2026-12-21 session rotated four and kept four on purpose](0094-credentials-are-rotated-by-exposure-not-by-calendar.md) — 2026-12-21
+- [0095 — The rest of the shared quote ships as one PR, built in gated stages, with one owner check at the end; the link stays off in production until the community-tiers decision](0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md) — 2026-12-21
+- [0096 — The contract follows the quote on guests and cancellation; empty fees only warn; Lev Yam's approval needs the contracts permission](0096-the-contract-follows-the-quote-on-guests-and-cancellation-empty-fees-only-warn.md) — 2026-12-23
+- [0097 — A contract can close with Lev Yam's signature alone, by the owner role only](0097-a-contract-can-close-with-lev-yams-signature-alone-owner-role-only.md) — 2026-12-23
+- [0098 — Preparations leave the quotes module; a version is published only when something changed](0098-preparations-leave-the-quotes-module-a-version-needs-a-change.md) — 2026-12-24
+- [0099 — A paid quote is closed by hand; a recorded payment can be corrected in one step](0099-a-paid-quote-is-closed-by-hand-and-a-recorded-payment-can-be-corrected.md) — 2026-12-24

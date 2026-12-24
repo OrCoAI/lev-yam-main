@@ -2,16 +2,37 @@
 // exists yet, and the amount that is due now.
 import type { ReactNode } from 'react'
 import { dmy, Nis, Num } from './format'
-import { useT } from './i18n'
+import { useT, type DictKey } from './i18n'
 import { useLink } from './store'
-import type { View } from './types'
+import type { Totals } from './totals'
+import type { Payment, View } from './types'
 
-/** Index of the step the customer is on. An expired quote is back at step one. */
-export const currentStep = (view: View): number =>
-  view === 'deposit' ? 3 : view === 'signed' ? 2 : view === 'contract' ? 1 : 0
+/** The view of a signed quote: the deposit is due, the balance is left, or all of it was received. */
+export const signedView = (p: Payment): View => (p.left <= 0 ? 'paid' : p.got > 0 || p.deposit <= 0 ? 'deposit' : 'signed')
 
-/** The contract was signed: the deposit is due, or it was received. */
-export const isSignedView = (view: View): boolean => view === 'signed' || view === 'deposit'
+/** The quote has a deposit to pay; one without goes straight to its one payment. */
+export const hasDeposit = (tot: Totals): boolean => tot.deposit > 0
+
+const STEPS: { view: View; label: DictKey }[] = [
+  { view: 'quote', label: 'step1' },
+  { view: 'contract', label: 'step2' },
+  { view: 'signed', label: 'step3' },
+  { view: 'deposit', label: 'step4' },
+]
+
+/** The steps of this quote (one without a deposit has no deposit step) and the one the customer is
+ *  on: past the last once all is paid; an expired quote is back at the first. */
+export function useSteps(): { labels: DictKey[]; now: number } {
+  const { s, tot } = useLink()
+  const steps = STEPS.filter((x) => x.view !== 'signed' || hasDeposit(tot))
+  return {
+    labels: steps.map((x) => x.label),
+    now: s.view === 'paid' ? steps.length : Math.max(0, steps.findIndex((x) => x.view === s.view)),
+  }
+}
+
+/** The contract was signed; the rest is payment. */
+export const isSignedView = (view: View): boolean => view === 'signed' || view === 'deposit' || view === 'paid'
 
 /** The quote was approved, so a contract exists (to sign, or signed) and the quote is its appendix. */
 export const hasContract = (view: View): boolean => view === 'contract' || isSignedView(view)
@@ -22,14 +43,21 @@ interface PayLine {
   n: number
 }
 
-/** The two payments of a quote: the deposit by its due date, the balance on the event day. */
-export function usePayLines(): [deposit: PayLine, balance: PayLine] {
+/** "includes VAT", or "VAT not included" on a quote that adds none. */
+export function useVatWord(): string {
+  const { t } = useT()
+  return t(useLink().q.vat ? 'inclVat' : 'noVat')
+}
+
+/** The quote's payments as agreed: the deposit, if it has one, by its due date (once signing set
+ *  one), and the balance on the event day. */
+export function usePayLines(): PayLine[] {
   const { t, tn } = useT()
-  const { q, tot } = useLink()
-  return [
-    { key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })} · {tn('until', { d: <Num>{q.depositDue}</Num> })}</>, n: tot.deposit },
-    { key: 'balance', label: `${t('balanceLab')} · ${t('onDay')}`, n: tot.balance },
-  ]
+  const { s, q, tot } = useLink()
+  const day = s.payment?.depositDue
+  const due = day ? <> · {tn('until', { d: <Num>{day}</Num> })}</> : null
+  const balance = { key: 'balance', label: `${t(hasDeposit(tot) ? 'balanceLab' : 'step4')} · ${t('onDay')}`, n: tot.balance }
+  return hasDeposit(tot) ? [{ key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })}{due}</>, n: tot.deposit }, balance] : [balance]
 }
 
 interface Due {
@@ -43,31 +71,44 @@ interface Due {
   rows: PayLine[]
 }
 
-/** The amount that matters now: the total until the contract is signed, then the deposit, then the balance. */
+/** The amount that matters now: the total until the contract is signed, then the deposit, then the
+ *  balance, then what was received. Once signed, the amounts are those the function's answer gives. */
 export function useDue(): Due {
   const { t, tn } = useT()
   const { s, q, tot } = useLink()
-  const [deposit, balance] = usePayLines()
-  const total: PayLine = { key: 'total', label: `${t('contractTotal')} · ${t('inclVat')}`, n: tot.total }
-  if (s.view === 'deposit') {
+  const lines = usePayLines()
+  const vatWord = useVatWord()
+  const total: PayLine = { key: 'total', label: `${t('contractTotal')} · ${vatWord}`, n: tot.total }
+  const p = s.payment
+  if (p && s.view === 'paid') {
+    return { label: t('sPaid'), amount: p.got, sub: vatWord, dockLabel: t('sPaid'), rows: [] }
+  }
+  if (p && s.view === 'deposit') {
     const d = <Num>{dmy(q.date)}</Num>
+    const some = hasDeposit(tot)
     return {
-      label: t('balanceNow'),
-      amount: tot.balance,
-      sub: tn('untilEvent', { d }),
-      dockLabel: tn('dockBalance', { d }),
-      rows: [total, { key: 'got', label: t('depositGot'), n: tot.deposit }],
+      label: t(some ? 'balanceNow' : 'total'),
+      amount: p.left,
+      sub: q.date ? tn('untilEvent', { d }) : null,
+      dockLabel: q.date ? tn(some ? 'dockBalance' : 'dockFull', { d }) : t(some ? 'balanceNow' : 'total'),
+      rows: some ? [total, { key: 'got', label: t('depositGot'), n: p.got }] : [],
     }
   }
-  if (s.view === 'signed') {
-    const d = <Num>{q.depositDue}</Num>
-    return { label: t('depositNow'), amount: tot.deposit, sub: tn('until', { d }), dockLabel: tn('dockDeposit', { d }), rows: [total, balance] }
+  if (p && s.view === 'signed') {
+    const d = <Num>{p.depositDue}</Num>
+    return {
+      label: t('depositNow'),
+      amount: p.deposit,
+      sub: p.depositDue ? tn('until', { d }) : null,
+      dockLabel: p.depositDue ? tn('dockDeposit', { d }) : t('depositNow'),
+      rows: [total, ...lines.slice(-1)],
+    }
   }
   return {
     label: t('total'),
     amount: tot.total,
-    sub: <>{t('inclVat')} · {tn('exVat', { a: <Nis n={tot.net} /> })}</>,
-    dockLabel: t('dockTotal'),
-    rows: [deposit, balance],
+    sub: q.vat ? <>{vatWord} · {tn('exVat', { a: <Nis n={tot.net} /> })}</> : vatWord,
+    dockLabel: t('dockTotal', { vat: vatWord }),
+    rows: lines,
   }
 }

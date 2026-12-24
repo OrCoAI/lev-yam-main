@@ -2,15 +2,15 @@
 // either the sign form or — once signed — the two signatures with the PDF button. Once signed the
 // other sections fold to their headings (Fold). The PDF is not this view: PrintDoc lays the same
 // contract out for paper.
-import type { ReactNode } from 'react'
-import { dmy, hoursOf, Nis, Num } from './format'
+import { useMemo, type ReactNode } from 'react'
+import { FactText, Num } from './format'
 import { useT } from './i18n'
 import { Extra } from './Extra'
 import { Fold } from './Fold'
 import { ChevIcon, EyeIcon, IMG, SectionTitle } from './icons'
 import { PdfButton } from './PdfButton'
-import { SignForm } from './SignForm'
-import { useLink } from './store'
+import { Declaration, SignForm } from './SignForm'
+import { clauseAnchor, useLink } from './store'
 import { hasNew, Thread, ThreadButton } from './Thread'
 import type { Stroke } from './types'
 
@@ -28,8 +28,8 @@ function Scribble({ d, stroke }: { d: string; stroke: string }) {
  * with a line that keeps its width whatever the box's size (a picture of the pad would thin out
  * when shown smaller than it was drawn).
  */
-function Drawn({ strokes }: { strokes: readonly Stroke[] }) {
-  const { d, box } = drawing(strokes)
+export function Drawn({ strokes }: { strokes: readonly Stroke[] }) {
+  const { d, box } = useMemo(() => drawing(strokes), [strokes])
   return (
     <svg className="sig-ink" viewBox={box} aria-hidden="true">
       <path d={d} fill="none" stroke="#1a3340" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
@@ -96,31 +96,39 @@ function AgreedQuote() {
   )
 }
 
-/** The two signature boxes of a signed contract: the customer's drawn signature and Lev Yam's. `frame`: what the paper draws around each. */
+/** The two signature boxes of a signed contract: the customer's signature as drawn on the link (or a
+ *  word that it was signed on paper) and Lev Yam's, added when the customer signed — both as the
+ *  function's answer carries them. `frame`: what the paper draws around each. */
 export function SigBoxes({ frame }: { frame?: ReactNode }) {
   const { t } = useT()
-  const { s, isDemo } = useLink()
-  if (!s.signed) return null
+  const { s, q, isDemo } = useLink()
+  const signed = s.signed
+  if (!signed) return null
   return (
     <div className="sigs">
       <div className="sig">
         {frame}
         <div className="small soft">{t('sigYou')}</div>
-        {s.sigStrokes.length > 0 ? (
-          <Drawn strokes={s.sigStrokes} />
+        {signed.strokes && signed.strokes.length > 0 ? (
+          <Drawn strokes={signed.strokes} />
+        ) : signed.method !== 'link' ? (
+          <div className="sig-paper soft small">{t(signed.method === 'paper' ? 'signedPaper' : 'signedAlone')}</div>
         ) : (
           isDemo && <Scribble d="M20 60c30-40 40 30 70-10s30 40 60 0 50 30 110-20" stroke="#1a3340" />
         )}
         {isDemo && <DemoMark />}
-        <div className="sig-name">{s.signed.name}</div>
+        <div className="sig-name">{signed.method === 'owner' ? q.parties.customer : signed.name}</div>
       </div>
       <div className="sig">
         {frame}
         <div className="small soft">{t('sigUs')}</div>
+        {/* a PNG data URL, checked when the answer was read (read.ts) — never an address */}
+        {signed.us && <img className="sig-ink sig-img" src={signed.us} alt="" />}
         {isDemo && <Scribble d="M30 55c20-35 35-35 45 0s25 20 40-10 30 45 55 5 40 10 100-15" stroke="#1f6f93" />}
         {isDemo && <DemoMark />}
         <div className="sig-name">
           {t('levyam')}
+          {!isDemo && q.parties.signer && <span className="soft small"> · {q.parties.signer}</span>}
           {isDemo && (
             <>
               {' '}
@@ -133,24 +141,48 @@ export function SigBoxes({ frame }: { frame?: ReactNode }) {
   )
 }
 
-function Signatures() {
+/** The parties as the contract names them, before its clauses. */
+export function PartiesLine({ className }: { className: string }) {
+  const { tn } = useT()
+  const { q } = useLink()
+  const { company, customer } = q.parties
+  if (!company) return null
+  return <p className={className}>{tn('partiesFull', { co: <b>{company}</b>, c: <b>{customer || '________'}</b> })}</p>
+}
+
+/** When the contract was signed — the day, and the time when the signing recorded one — and how, when not on this page. */
+export function SignedOn() {
   const { t, tn } = useT()
+  const { s } = useLink()
+  if (!s.signed) return null
+  const { d, t: time, method } = s.signed
+  return (
+    <>
+      {tn(time ? 'signedOn' : 'signedOnDay', { d: <Num>{d}</Num>, t: <Num>{time}</Num> })}
+      {method !== 'link' && <> · {t(method === 'paper' ? 'signedPaper' : 'signedAlone')}</>}
+    </>
+  )
+}
+
+function Signatures() {
+  const { t } = useT()
   const { s, q, isDemo } = useLink()
   if (!s.signed) return null
   return (
     <Fold k="signed" icon={IMG.signedTitle} title={t('signedTitle')} tools={isDemo && <span className="demo-tag">{t('demoMark')}</span>}>
       <p className="soft signed-at">
-        {tn('signedOn', { d: <Num>{s.signed.d}</Num>, t: <Num>{s.signed.t}</Num> })}. {t('signedKeep')}
+        <SignedOn />. {t('signedKeep')}
       </p>
       <PdfButton what="contract" label={t('pdfSigned')} fileTitle={t('pdfFile', { n: 'C-' + q.number })} />
+      <Declaration />
       <SigBoxes />
     </Fold>
   )
 }
 
 export function ContractDoc() {
-  const { t, tn } = useT()
-  const { s, q, tot, isSigned, act } = useLink()
+  const { t } = useT()
+  const { s, q, isSigned, act } = useLink()
   // Clauses start folded so the contract reads as a list of headings; a clause with an open
   // thread is always shown, whatever the reader folded. What is unfolded is kept in the page's
   // state, so it is still there after a look at the appendix.
@@ -159,33 +191,17 @@ export function ContractDoc() {
     <>
       {isSigned && <Signatures />}
       <Fold k="keyFacts" icon={IMG.keyFacts} title={t('keyFacts')}>
+        {/* the contract's own lines, in its language: the database built them from the agreed version */}
         <dl className="kv">
-          <div>
-            <dt>{t('type')}</dt>
-            <dd>{q.type}</dd>
-          </div>
-          <div>
-            <dt>{t('date')}</dt>
-            <dd>
-              <Num>{dmy(q.date)}</Num> · <Num>{hoursOf(q)}</Num>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('guests')}</dt>
-            <dd>
-              <Num>{q.guests}</Num>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('price')}</dt>
-            <dd>
-              <Nis n={tot.total} /> <span className="soft small">{t('inclVat')}</span>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('pay')}</dt>
-            <dd>{tn('payVal', { p: q.depositPct, d: <Num>{q.depositDue}</Num> })}</dd>
-          </div>
+          {q.keyFacts.map((f, i) => (
+            <div key={i}>
+              <dt>{f.label}</dt>
+              <dd>
+                <FactText v={f.value} />
+                {f.note && <span className="soft small"> · {f.note}</span>}
+              </dd>
+            </div>
+          ))}
         </dl>
       </Fold>
       <div id="extra">
@@ -202,11 +218,13 @@ export function ContractDoc() {
         }
       >
         {!isSigned && <p className="hint clause-hint">{t('clauseHint')}</p>}
+        <PartiesLine className="parties" />
         {q.clauses.map((c, i) => {
-          const isOpen = s.shown.includes(c.id) || s.open === c.id
-          const notes = s.threads[c.id] ?? []
+          const anchor = clauseAnchor(c.id)
+          const isOpen = s.shown.includes(c.id) || s.open === anchor
+          const notes = s.threads[anchor] ?? []
           return (
-            <div key={c.id} className={isOpen ? 'clause on' : 'clause'} id={`ln-${c.id}`}>
+            <div key={c.id} className={isOpen ? 'clause on' : 'clause'} id={`ln-${anchor}`}>
               <button className="clause-h" type="button" aria-expanded={isOpen} aria-controls={`cl-${c.id}`} onClick={() => act.toggleClause(c.id)}>
                 <span className="clause-n">
                   <Num>{i + 1}</Num>
@@ -217,8 +235,8 @@ export function ContractDoc() {
               </button>
               <div className="clause-b" id={`cl-${c.id}`} hidden={!isOpen}>
                 <p>{c.p}</p>
-                <ThreadButton id={c.id} />
-                {s.open === c.id && <Thread id={c.id} placeholder={t('write')} />}
+                <ThreadButton id={anchor} />
+                {s.open === anchor && <Thread id={anchor} placeholder={t('write')} />}
               </div>
             </div>
           )

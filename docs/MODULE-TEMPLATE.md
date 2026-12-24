@@ -90,8 +90,19 @@ destination. Everything else is the module's own UI.
   door is an Edge Function calling `security definer` functions granted to `service_role` only;
   `anon` and `authenticated` hold nothing on them, and `rls_matrix.sql` asserts both. The page
   itself is its own build outside `/app` and imports nothing from `lib/` or `shell/`.
+- [ ] **Decide who writes each table, and by what** (`73_quotes_lockdown.sql` is the worked example):
+  - *Its rows change by a rule* (a signing, a payment, a version): no write grant and no write
+    policy; `security definer` functions are the only writers, and each locks the parent row first.
+  - *A screen edits it, but some columns are the database's* (totals, stamps, numbers): grant
+    `insert (…)` / `update (…)` on the named columns. A table-wide grant given earlier must be revoked
+    first, or it still covers every column.
+  - *What a client may write depends on the row's state*: a `before insert or update` trigger
+    with `when (current_user = 'authenticated')` runs for a client's own statement alone — inside a
+    definer function the current user is the function's owner. BEFORE triggers fire in name order.
 - [ ] `security definer` functions must `set search_path` and re-check permissions
-  inside (see `quotes.auto_expire`).
+  inside (see `quotes.auto_expire`). The one exception is a definer **trigger** function
+  that reads only `NEW`/`OLD`, writes only `NEW` and holds no EXECUTE grant: the
+  statement's own RLS already gates the row (see `quotes.apply_totals`).
 - [ ] **Seeds at the bottom of the same file:** a `core.modules` row (key, label, icon,
   sort), `core.permissions` rows (`<module>.<action>` + Hebrew label), and
   `core.role_permissions` grants per role.

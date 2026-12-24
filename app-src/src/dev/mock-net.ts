@@ -2,13 +2,21 @@
 // fetch to the Supabase URL, answering from in-memory fixtures. Lets anyone
 // run and *see* the authed UI (dashboard, documents) with realistic data and
 // zero network. Loaded by main.tsx before any app module, never in prod.
+import { stageOfStatus } from '../modules/quotes/board'
+import { FACT_COL, isVertical } from '../modules/quotes/content'
+import type { Template } from '../modules/quotes/contract'
+import { contentTotals } from '../modules/quotes/totals'
+import type { NextStep, QuoteRow, Stage, StepKey, Turn } from '../modules/quotes/types'
 import {
   adminUsersFixture,
+  catalogFixture,
+  contractContent,
   contractsFixture,
   financeCategoriesFixture,
   financeEntriesFixture,
   financeExpectedFixture,
   financeTransfersFixture,
+  leadSourcesFixture,
   ownerSecretsFixture,
   permissionRowsFixture,
   permissionsFixture,
@@ -56,6 +64,8 @@ const db: Record<string, Row[]> = {
   contracts: contractsFixture.map((r) => ({ ...r })),
   settings: [{ ...settingsFixture }],
   owner_secrets: [{ ...ownerSecretsFixture }],
+  catalog_items: catalogFixture.map((r) => ({ ...r })),
+  lead_sources: leadSourcesFixture.map((r) => ({ ...r })),
   categories: financeCategoriesFixture.map((r) => ({ ...r })),
   entries: financeEntriesFixture.map((r) => ({ ...r })),
   expected: financeExpectedFixture.map((r) => ({ ...r })),
@@ -70,6 +80,41 @@ const db: Record<string, Row[]> = {
   // starts empty: a pin is something the owner does, not a seeded state
   day_pins: [],
   transfers: financeTransfersFixture.map((r) => ({ ...r })),
+  // sharing starts empty: publishing and the link are things the owner does
+  quote_versions: [],
+  share_links: [],
+  // the conversation starts empty too: only a customer on a real link writes the first message
+  comments: [],
+  comment_threads: [],
+  change_requests: [],
+}
+/** where a quote stands in the preview (quotes.next_step, 72_quotes_board.sql, in short) */
+function mockStep(row: Row): NextStep {
+  const q = row as unknown as QuoteRow
+  const today = new Date().toLocaleDateString('en-CA')
+  const old = !isVertical(q.content) && (Array.isArray((q.content as unknown as Row).items) || q.status !== 'draft')
+  const contract = db.contracts.find((c) => c.quote_id === q.id)
+  const version = db.quote_versions.filter((v) => v.quote_id === q.id).reduce((m, v) => Math.max(m, Number(v.version)), 0) || null
+  const link = db.share_links.find((l) => l.quote_id === q.id)
+  const ahead = q.event_date !== null && q.event_date > today
+  const past = q.event_date !== null && q.event_date < today
+  const stage: Stage = ['draft', 'sent', 'approved'].includes(q.status) && contract?.status === 'signed' ? 'signed' : stageOfStatus(q.status)
+  const say = (who: Turn, step: StepKey, more: Partial<NextStep> = {}): NextStep =>
+    ({ id: q.id, stage, who, step, late: false, unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status),
+      gap: null, seen: (link?.seen_version as number | null | undefined) ?? null,
+      rev: JSON.stringify([q, contract, version, link]), ...more })
+  if (q.archived) return say('none', 'archived')
+  if (stage === 'declined') return say('none', 'declined')
+  if (stage === 'paid') return q.closed_at ? say('done', 'done') : old ? say('us', 'close') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
+  if (stage === 'expired') return old ? say('none', 'expired_old') : say('us', 'extend', { day: q.valid_until })
+  if (stage === 'signed' || (old && stage === 'agreed'))
+    return ahead ? say('later', 'collect_later', { amount: q.final_price }) : say('us', old ? 'collect_old' : 'balance', { amount: q.final_price, late: past })
+  if (stage === 'agreed') return contract ? (ahead || q.event_date === null ? say('customer', 'sign') : say('us', 'sign_now', { late: past })) : say('us', 'contract')
+  if (old) return stage === 'sent' ? say('customer', 'old_sent') : past ? say('none', 'date_passed') : say('us', 'old_draft')
+  if (past) return say('us', 'date_change')
+  if (version === null) return say('us', isVertical(q.content) && (q.content as unknown as { items: unknown[] }).items.length > 0 ? 'publish' : 'build')
+  if (!link?.enabled) return say('us', 'link')
+  return say('us', 'send')
 }
 let seq = 100
 
@@ -128,6 +173,16 @@ function respond(rows: Row[], req: Request, created = false): Response {
   )
 }
 
+// quotes_quotes_totals (62_quotes_catalog.sql): the totals columns follow the content
+function applyTotals(r: Row): void {
+  const t = contentTotals(r.content)
+  Object.assign(r, t
+    ? { subtotal: t.subtotal, discount_pct: t.discountPct, final_price: t.total, vat_rate: t.vatRate, deposit_pct: t.depositPct }
+    : { subtotal: null, discount_pct: null, final_price: null, vat_rate: null, deposit_pct: null })
+}
+// as the trigger: the totals of every quote that has lines follow them
+db.quotes.filter((r) => Array.isArray((r.content as Row).items)).forEach(applyTotals)
+
 async function handleRest(table: string, req: Request, params: URLSearchParams): Promise<Response> {
   const rows = db[table] ?? []
   if (req.method === 'GET') {
@@ -175,18 +230,15 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const defaults: Record<string, Row> = {
       quotes: {
         status: 'draft', archived: false, event_confirmed: false, notes: '',
-        subtotal: null, discount_pct: null, final_price: null, vat_rate: 0.18,
-        deposit_pct: 30, content: {}, prep_checklist: [], sent_date: null, paid_date: null,
+        content: {}, sent_date: null, paid_date: null, closed_at: null, lead_source_id: null,
         issue_date: today, quote_number: `LY-MOCK-${String(++seq)}`,
-      },
-      contracts: {
-        contract_number: 'C-' + String((db.quotes.find((q) => q.id === body.quote_id) ?? {}).quote_number ?? 'LY-MOCK'),
-        status: 'draft', generated_date: today, sent_date: null, signed_date: null, signed_name: null,
       },
       entries: {
         source_module: null, source_ref: null, event_id: null, note: null,
         created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       },
+      catalog_items: { description: '', price: null, sort: 0, active: true },
+      lead_sources: { sort: 0, active: true },
       pos_expenses: { note: null, created_by: null, created_at: new Date().toISOString() },
       day_pins: { reason: '', pinned_by: null, pinned_at: new Date().toISOString() },
       transfers: { note: null, created_by: null,
@@ -197,6 +249,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
       ...defaults[table],
       ...body,
     }
+    if (table === 'quotes') applyTotals(row)
     rows.push(row)
     return respond([row], req, true)
   }
@@ -205,12 +258,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const hit = rows.filter((r) => matches(r, params))
     hit.forEach((r) => Object.assign(r, patch))
     // mirror the DB triggers the UI relies on
-    if (table === 'contracts' && patch.status === 'signed')
-      hit.forEach((r) => {
-        r.signed_date ??= new Date().toISOString().slice(0, 10)
-        const quote = db.quotes.find((q) => q.id === r.quote_id)
-        if (quote) quote.event_confirmed = true
-      })
+    if (table === 'quotes' && 'content' in patch) hit.forEach(applyTotals)
     return wantsRows(req) ? respond(hit, req) : noContent()
   }
   if (req.method === 'DELETE') {
@@ -303,6 +351,180 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       })
     }
     if (rpc[1] === 'my_modules') return json(MODULES)
+    // the contract functions (64_quotes_contract_template.sql), as far as the preview needs them
+    if (rpc[1] === 'generate_contract') {
+      const body = (await req.json()) as { p_quote: string; p_mode?: 'create' | 'rebuild' | 'refresh' }
+      const mode = body.p_mode ?? 'create'
+      const quote = db.quotes.find((r) => r.id === body.p_quote) as QuoteRow | undefined
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      const existing = db.contracts.find((r) => r.quote_id === quote.id)
+      if (existing?.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      if (mode === 'create' && existing) return json({ message: 'להצעה הזו כבר יש הסכם — פתחו אותו' }, 400)
+      if (mode !== 'create' && !existing) return json({ message: 'להצעה הזו אין הסכם עדיין' }, 400)
+      const template = (db.settings[0] as { contract_template: Template }).contract_template
+      const made = contractContent(quote, template) as Row
+      const old = (existing?.content ?? {}) as Row
+      const content =
+        mode === 'refresh' && existing
+          ? { ...old, customer: made.customer, appendix: made.appendix,
+              facts: [...(made.facts as Row[]).filter((f) => f.src === 'quote'), ...((old.facts as Row[]) ?? []).filter((f) => f.src === 'template')] }
+          : made
+      const today = new Date().toISOString().slice(0, 10)
+      if (existing) {
+        Object.assign(existing, { content, status: 'draft', sent_date: null, generated_date: today })
+        return json(existing)
+      }
+      const row: Row = {
+        id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, quote_id: quote.id,
+        contract_number: 'C-' + quote.quote_number, status: 'draft', generated_date: today,
+        sent_date: null, signed_date: null, signed_name: null, signed_method: null, content,
+      }
+      db.contracts.push(row)
+      return json(row)
+    }
+    // a stand-in for 72_quotes_board.sql: enough of the rule to see every kind of step; the rule itself
+    // is the local stack's to check (rls_matrix.sql)
+    if (rpc[1] === 'board') {
+      const body = (await req.json()) as { p_quote?: string }
+      return json(db.quotes.filter((q) => !body.p_quote || q.id === body.p_quote).map(mockStep))
+    }
+    // stand-ins for 65_quotes_share.sql's three doors: the happy path and a few refusals only —
+    // the rules themselves are checked on the local stack (rls_matrix.sql), never here
+    if (rpc[1] === 'publish_version') {
+      const body = (await req.json()) as { p_quote: string; p_expect: number; p_note: string }
+      const note = (body.p_note ?? '').trim()
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      const items = (quote.content as Row).items
+      if (!Array.isArray(items) || items.length === 0) return json({ message: 'אין שורות בהצעה' }, 400)
+      const last = db.quote_versions.filter((v) => v.quote_id === quote.id).reduce((m, v) => Math.max(m, Number(v.version)), 0)
+      if (body.p_expect !== last) return json({ message: 'גרסה חדשה יותר כבר פורסמה' }, 400)
+      const now = new Date()
+      const v: Row = {
+        id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`,
+        quote_id: quote.id, version: last + 1, change_note: note, published_at: now.toISOString(),
+      }
+      db.quote_versions.unshift(v)
+      if (quote.valid_until == null) {
+        const d = new Date(now)
+        d.setDate(d.getDate() + Number((db.settings[0] as Row).validity_days ?? 14))
+        quote.valid_until = d.toLocaleDateString('en-CA') // the local day, as the database's
+      }
+      quote.status = 'sent'
+      return json(v)
+    }
+    if (rpc[1] === 'version_changes') return json(null)
+    if (rpc[1] === 'publish_due' || rpc[1] === 'contract_stale') return json(true)
+    if (rpc[1] === 'contract_gaps') return json({ fees: ['דמי ניקיון חריג'], signature: false })
+    if (rpc[1] === 'set_share_link') {
+      const body = (await req.json()) as { p_quote: string; p_action: string }
+      const token = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      let link = db.share_links.find((l) => l.quote_id === body.p_quote)
+      if (body.p_action === 'create') {
+        if (!db.quote_versions.some((v) => v.quote_id === body.p_quote)) return json({ message: 'פרסמו גרסה לפני שיוצרים קישור' }, 400)
+        if (!link) {
+          link = { quote_id: body.p_quote, token: token(), enabled: true, created_at: new Date().toISOString(),
+            replaced_at: null, seen_version: null, seen_at: null }
+          db.share_links.push(link)
+        }
+        return json(link)
+      }
+      if (!link) return json({ message: 'אין קישור להצעה זו' }, 400)
+      if (body.p_action === 'enable') link.enabled = true
+      else if (body.p_action === 'disable') link.enabled = false
+      else if (body.p_action === 'replace')
+        Object.assign(link, { token: token(), enabled: true, replaced_at: new Date().toISOString(), seen_version: null, seen_at: null })
+      else return json({ message: 'פעולה לא מוכרת' }, 400)
+      return json(link)
+    }
+    if (rpc[1] === 'set_closed') {
+      const body = (await req.json()) as { p_quote: string; p_closed: boolean }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      quote.closed_at = body.p_closed ? new Date().toISOString() : null
+      return json(quote)
+    }
+    if (rpc[1] === 'extend_validity') {
+      const body = (await req.json()) as { p_quote: string; p_until: string }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      quote.valid_until = body.p_until
+      if (quote.status === 'expired')
+        quote.status = db.quote_versions.some((v) => v.quote_id === quote.id) ? 'sent' : 'draft'
+      return json(quote)
+    }
+    // stand-ins for 66_quotes_comments.sql's three doors (the rules are the local stack's to check)
+    if (rpc[1] === 'post_reply') {
+      const body = (await req.json()) as { p_quote: string; p_anchor: string; p_body: string }
+      const text = (body.p_body ?? '').trim()
+      if (!text) return json({ message: 'ההודעה ריקה' }, 400)
+      const last = db.quote_versions.filter((v) => v.quote_id === body.p_quote).reduce((m, v) => Math.max(m, Number(v.version)), 0)
+      if (!last) return json({ message: 'ההצעה עוד לא פורסמה ללקוח' }, 400)
+      const now = new Date().toISOString()
+      const row: Row = { id: ++seq, quote_id: body.p_quote, anchor: body.p_anchor, side: 'owner', author_name: null, body: text, version: last, created_at: now }
+      db.comments.push(row)
+      const t = db.comment_threads.find((x) => x.quote_id === body.p_quote && x.anchor === body.p_anchor)
+      if (t) t.handled_at = now
+      else db.comment_threads.push({ quote_id: body.p_quote, anchor: body.p_anchor, resolved: false, handled_at: now })
+      return json(row)
+    }
+    if (rpc[1] === 'set_thread_resolved') {
+      const body = (await req.json()) as { p_quote: string; p_anchor: string; p_resolved: boolean }
+      const t = db.comment_threads.find((x) => x.quote_id === body.p_quote && x.anchor === body.p_anchor)
+      if (!t) return json({ message: 'אין שיחה כזאת בהצעה' }, 400)
+      Object.assign(t, { resolved: body.p_resolved, handled_at: new Date().toISOString() })
+      return json(t)
+    }
+    if (rpc[1] === 'decide_request') {
+      const body = (await req.json()) as { p_request: number; p_accept: boolean }
+      const r = db.change_requests.find((x) => x.id === body.p_request)
+      if (!r || r.status !== 'pending') return json({ message: 'הבקשה לא נמצאה' }, 400)
+      const quote = db.quotes.find((x) => x.id === r.quote_id)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      if (body.p_accept) {
+        const col = FACT_COL[r.field as keyof typeof FACT_COL]
+        if (col) quote[col] = r.field === 'hours' ? `${r.value_a}–${r.value_b}` : r.value_a
+      }
+      Object.assign(r, { status: body.p_accept ? 'accepted' : 'declined', decided_at: new Date().toISOString() })
+      return json(quote)
+    }
+    if (rpc[1] === 'save_contract_text') {
+      const body = (await req.json()) as { p_contract: string; p_clauses: unknown[]; p_facts: Row[] }
+      const c = db.contracts.find((r) => r.id === body.p_contract)
+      if (!c) return json({ message: 'ההסכם לא נמצא' }, 400)
+      if (c.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      const content = c.content as Row
+      const facts = (content.facts as Row[]).map((f) => {
+        const p = body.p_facts.find((x) => x.key === f.key)
+        return p && f.src === 'template' ? { ...f, value: p.value, note: p.note } : f
+      })
+      Object.assign(c, { content: { ...content, clauses: body.p_clauses, facts }, status: 'draft', sent_date: null })
+      return json(c)
+    }
+    if (rpc[1] === 'set_contract_status') {
+      const body = (await req.json()) as { p_contract: string; p_status: 'draft' | 'sent' }
+      const c = db.contracts.find((r) => r.id === body.p_contract)
+      if (!c) return json({ message: 'ההסכם לא נמצא' }, 400)
+      if (c.status === 'signed') return json({ message: 'הסכם זה כבר נחתם — לא ניתן לשנות אותו.' }, 400)
+      return json(Object.assign(c, { status: body.p_status }))
+    }
+    // 71_quotes_money.sql: the preview reads a quote's money with nothing recorded on it; its writes
+    // (quotes.record_payment shares its name with finance's, below) are the local stack's to check
+    if (rpc[1] === 'quote_money') {
+      const body = (await req.json()) as { p_quote: string }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      const t = quote && contentTotals(quote.content)
+      if (!quote || !t || !t.byVertical) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      return json({
+        open: ['approved', 'paid'].includes(String(quote.status)), total: t.total, got: 0, left: t.total,
+        deposit: Math.round(t.total * t.depositPct) / 100, depositDue: null, payments: [], expenses: [],
+        profit: Object.entries(t.byVertical).map(([vertical, n]) => ({ vertical, income: n * (1 - t.discountPct / 100), expense: 0 })),
+      })
+    }
+    if (['void_payment', 'add_expense', 'void_expense', 'attach_expense'].includes(rpc[1]) || (rpc[1] === 'record_payment' && req.headers.get('Content-Profile') === 'quotes'))
+      return json({ message: 'רישום כספים אינו זמין בתצוגה המקדימה / تسجيل الأموال غير متاح في المعاينة' }, 400)
+    if (rpc[1] === 'attachable_expenses') return json([])
     if (rpc[1] === 'record_payment') {
       // mirror finance.record_payment: post the entry + fulfill the expectation
       const body = (await req.json()) as Row

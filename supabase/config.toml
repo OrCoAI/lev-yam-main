@@ -400,6 +400,12 @@ inspector_port = 8083
 # The Deno major version to use.
 deno_version = 2
 
+# The customer's page has no session: quote-link takes no JWT, wherever it runs. `serve` and
+# `deploy` both read this, so a deploy that forgets --no-verify-jwt still leaves it open to the
+# page (and its own checks — origin, size, token, the database's limits — still apply).
+[functions.quote-link]
+verify_jwt = false
+
 # Keep this section empty: `supabase secrets set --project-ref <cloud>` uploads whatever is
 # listed here along with the named secret (it pushed a local-only flag to staging on
 # 2026-09-28). The `translate` function's no-key echo is decided by its own URL instead.

@@ -18,7 +18,7 @@ deploy together to **levyam.com** via **GitHub Pages**:
 | Survey | `survey-june.html` | Community survey | none | Supabase |
 | POS | `pos.html` → `/app/pos` | Internal POS (cut over 2026-07-15; redirect only) | none | Supabase |
 | **Platform** | `/app` → `app-src/` | Internal staff platform (login + modules) | Vite + React + TS | Supabase |
-| Quote link | `/quote/` → `app-src/quote/` + `src/modules/quotes/link/` | A customer's page of one shared quote (private link, no login) | Vite + React + TS (own build) | one Edge Function (`quote-link`), never the Supabase client |
+| Quote link | `/quote/` → `app-src/quote/` + `src/modules/quotes/link/` | A customer's page of one shared quote (private link, no login) | Vite + React + TS (own build) | one Edge Function (`quote-link`, deployed by hand — supabase/README.md), never the Supabase client |
 | Video | `video/` (never deployed) | Reels for Instagram/Facebook, HE + AR | Remotion (Node 22) | none |
 
 The quotes manager already migrated (`/app/quotes`); its old local app is archived read-only —

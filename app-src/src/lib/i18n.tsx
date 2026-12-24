@@ -43,6 +43,7 @@ const dict = {
   'resetPassword.success': { he: 'הסיסמה נשמרה. מעבירים אתכם למערכת…', ar: 'تم حفظ كلمة المرور. جارٍ تحويلكم إلى النظام…' },
   'layout.system': { he: 'מערכת', ar: 'نظام' },
   'layout.signOut': { he: 'יציאה', ar: 'خروج' },
+  'layout.leaveUnsaved': { he: 'יש שינויים שלא נשמרו. לצאת בלי לשמור אותם?', ar: 'هناك تغييرات لم تُحفظ. هل تريدون الخروج دون حفظها؟' },
   'preview.viewingAs': { he: 'תצוגה כמשתמש:', ar: 'عرض كمستخدم:' },
   'preview.exit': { he: 'חזרה לתצוגה שלי', ar: 'العودة لعرضي' },
   // role display names now live in core.roles.label_he/label_ar (the single
@@ -63,7 +64,7 @@ const dict = {
   'launcher.desc.users': { he: 'משתמשים, תפקידים והרשאות', ar: 'مستخدمون، أدوار وصلاحيات' },
   'launcher.desc.finance': { he: 'תנועות, צפי ודוח כספי', ar: 'حركات، متوقّع وتقرير مالي' },
   'launcher.desc.pos': { he: 'שולחנות, מטבח ודוח יום', ar: 'طاولات، مطبخ وتقرير اليوم' },
-  'launcher.desc.quotes': { he: 'הצעות מחיר, חוזים והכנות', ar: 'عروض أسعار، عقود وتحضيرات' },
+  'launcher.desc.quotes': { he: 'הצעות מחיר והסכמים', ar: 'عروض أسعار واتفاقيات' },
   'launcher.desc.events': { he: 'יוזמות בלב ים — פרסום לאתר', ar: 'مبادرات ليف يام — نشر عالموقع' },
   'passkey.enabled': { he: '✓ Face ID מופעל', ar: '✓ Face ID مفعّل' },
   'passkey.enabling': { he: 'מפעיל…', ar: 'جارٍ التفعيل…' },

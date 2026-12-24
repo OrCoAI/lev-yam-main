@@ -6,15 +6,20 @@ import { useLayoutEffect, useRef, type FormEvent } from 'react'
 import { PayRow, PayRows } from './ActionCard'
 import { useT } from './i18n'
 import { useLink } from './store'
+import { useVatWord } from './view'
+import { useWrite, WriteNote } from './WriteNote'
 
 export function ApproveModal() {
   const { t } = useT()
+  const vatWord = useVatWord()
   const { s, q, tot, act } = useLink()
   const dialogRef = useRef<HTMLDialogElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   // where the press began: a drag that starts in the card (selecting the name) and ends on the backdrop is not a tap on it
   const pressedBackdrop = useRef(false)
   const close = act.closeApprove
+  // the sheet closes when the approval lands (the state says so), and stays with its reason when not
+  const { sending, result, run, clear } = useWrite()
 
   // a layout effect, so the dialog is closed (and focus handed back) before React removes it
   useLayoutEffect(() => {
@@ -35,7 +40,10 @@ export function ApproveModal() {
     e.preventDefault()
     const input = nameRef.current
     const name = (input?.value ?? '').trim()
-    if (name) return act.approve(name)
+    if (name) {
+      void run(() => act.approve(name))
+      return
+    }
     // spaces only: `required` lets it through, so say it on the field
     input?.setCustomValidity(t('needName'))
     input?.reportValidity()
@@ -62,17 +70,25 @@ export function ApproveModal() {
       <form className="modal-card" onSubmit={submit}>
         <h2 id="apTitle">{t('approveCta')}</h2>
         <div className="ap-sum">
-          <PayRow label={`${t('total')} · ${t('inclVat')}`} n={tot.total} />
+          <PayRow label={`${t('total')} · ${vatWord}`} n={tot.total} />
           <PayRows />
         </div>
         <p className="small soft">{t('approveHelp', { v: q.version })}</p>
         <div className="field">
           <label htmlFor="apName">{t('fullName')}</label>
-          <input id="apName" ref={nameRef} required maxLength={80} defaultValue={s.custName} autoComplete="name" onInput={(e) => e.currentTarget.setCustomValidity('')} />
+          <input
+            id="apName"
+            ref={nameRef}
+            required maxLength={80} defaultValue={s.custName} autoComplete="name" onInput={(e) => {
+              e.currentTarget.setCustomValidity('')
+              clear()
+            }}
+          />
         </div>
-        <button className="btn cta wide" type="submit">{t('approveGo')}</button>
+        <WriteNote result={result} />
+        <button className="btn cta wide" type="submit" disabled={sending}>{t('approveGo')}</button>
         <button className="btn ghost wide" type="button" onClick={close}>{t('approveBack')}</button>
-        <p className="small soft">{t('approveNext')}</p>
+        <p className="small soft">{t(s.agreement.us ? 'approveNext' : 'approveNextWait')}</p>
       </form>
     </dialog>
   )

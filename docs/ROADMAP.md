@@ -294,7 +294,7 @@ time every week, and no empty week.*
       sign in to our broadcast community"*; the link checks whether the customer is already in a tier and shows the
       next step. The design says what the "payment link" is (the platform takes no online payment today); what the
       "broadcast community" is beside the WhatsApp group `FACTS.md` already names; how it meets the quote's private
-      link, which is "no login" by design (the quotes track's PR 6 waits for this step's ADR); and the **privacy page
+      link, which is "no login" by design (the quotes track builds its link now and switches it on in production only after this step's ADR — ADR 0095); and the **privacy page
       and consent wording** a public sign-up needs — the site has neither (the legal wording is the owner's, with a
       lawyer's word where needed). **Resolves the open conflict with its own ADR:** an easy tier-1 sign-in against
       VISION's "membership by invitation" and `disable_signup`, which the grant audit asserts (this file's own lines
@@ -428,8 +428,10 @@ writes it, so a change is made here and the board follows at its next snapshot.*
 
 *Runs beside the mandate above and takes no rank in it
 ([ADR 0082](decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)).
-One initiative through `feature-spec`; its first customer-link PR is re-checked against step 2's
-tiers design before it is built. **Building since 2026-12-17**
+One initiative through `feature-spec`; its customer link is built now, stays off in production, and is
+re-checked against step 2's tiers design before it is switched on
+([ADR 0095](decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)).
+**Building since 2026-12-17**
 ([ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)): the mandate's
 deadline does not move, and in a week both need the owner the mandate step goes first.*
 
@@ -444,7 +446,8 @@ deadline does not move, and in a week both need the owner the mandate step goes 
       ([ADR 0091](decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md))
   - [x] PR 1 — the customer page at `/quote/` with made-up data — #242, live 2026-12-21 after three review
         rounds on staging
-  - [ ] PRs 2–11 — per the plan's build sequence
+  - [ ] Everything left (the old PRs 2–11) — **one PR**, built in gated stages on `quotes-shared-quote`, one
+        owner check at the end (ADR 0095, 2026-12-21); progress is the stage table in the plan's build sequence
 
 ## Parked until a trigger *(deferred)*
 

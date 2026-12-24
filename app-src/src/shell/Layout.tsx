@@ -1,6 +1,7 @@
 import { Link, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { LangToggle, useI18n, useRoleName } from '../lib/i18n'
+import { mayLeave } from '../lib/leave-guard'
 import EnablePasskey from './EnablePasskey'
 import RouteErrorBoundary from './ErrorBoundary'
 import PreviewBanner from './PreviewBanner'
@@ -26,6 +27,7 @@ export default function Layout() {
   const navigate = useNavigate()
 
   async function handleSignOut() {
+    if (!mayLeave(t('layout.leaveUnsaved'))) return
     await signOut()
     navigate('/login', { replace: true })
   }

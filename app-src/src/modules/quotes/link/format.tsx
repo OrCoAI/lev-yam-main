@@ -2,8 +2,23 @@
 import type { ReactNode } from 'react'
 import type { Quote } from './types'
 
+/** The hours column is free text ('09:00–16:00'); the owner's editor writes it from two time
+ *  fields, and the customer's page reads it the same way. */
+export function splitHours(hours: string): { from: string; to: string } {
+  const m = /^\s*(\d{1,2}[:.]\d{2})\s*[–—-]\s*(\d{1,2}[:.]\d{2})\s*$/.exec(hours)
+  const hhmm = (s: string) => s.replace('.', ':').padStart(5, '0')
+  return m ? { from: hhmm(m[1]), to: hhmm(m[2]) } : { from: '', to: '' }
+}
+export const joinHours = (from: string, to: string): string => (from && to ? `${from}–${to}` : from || to)
+
 export function Num({ children }: { children: ReactNode }) {
   return <span className="num">{children}</span>
+}
+
+/** A value the contract wrote as text: one with no letters in it (a date, hours, a count) is a
+ *  number, isolated so the page's right-to-left order cannot turn it around. */
+export function FactText({ v }: { v: string }) {
+  return /\p{L}/u.test(v) ? <>{v}</> : <Num>{v}</Num>
 }
 
 /** An amount with its agorot whenever it has any, so the rows of a summary add up to its total. */
@@ -19,13 +34,23 @@ export function Nis({ n }: { n: number }) {
   return <Num>{Number.isFinite(n) ? '₪' : ''}{money(n)}</Num>
 }
 
+/** An amount that is taken off (a discount): −₪92.50; nothing off is ₪0, with no sign. */
+export function Minus({ n }: { n: number }) {
+  return <Num>{n > 0 ? '−' : ''}₪{money(n)}</Num>
+}
+
+/** How a line's amount is made: 2 × ₪100 */
+export function Each({ qty, price }: { qty: number; price: number }) {
+  return <Num>{qty} × ₪{money(price)}</Num>
+}
+
 /** yyyy-mm-dd → dd.mm.yyyy */
 export const dmy = (iso: string): string => iso.split('-').reverse().join('.')
 
 /** The terms as written, with `{validUntil}` filled in. */
 export const termsOf = (q: Pick<Quote, 'terms' | 'validUntil'>): string => q.terms.split('{validUntil}').join(q.validUntil)
 
-export const hoursOf = (h: Pick<Quote, 'hoursFrom' | 'hoursTo'>): string => `${h.hoursFrom}–${h.hoursTo}`
+export const hoursOf = (h: Pick<Quote, 'hoursFrom' | 'hoursTo'>): string => (h.hoursTo ? `${h.hoursFrom}–${h.hoursTo}` : h.hoursFrom)
 
 const WA_NUMBER = '972506669138'
 /** the same number as people dial it */

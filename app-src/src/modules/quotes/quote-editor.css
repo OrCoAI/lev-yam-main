@@ -1,0 +1,302 @@
+/* The quote screen (QuoteEditor.tsx, EditTab.tsx) and the A4 sheet of a vertical quote
+   (QuoteSheet.tsx, always inside .qe) — from the owner's approved mock. Phone-first: one column, 44px touch
+   targets, 16px fields (smaller makes iOS zoom on focus). */
+.qe {
+  --cell: #fbf8f1; --sea-tint: #e0eff7; --amber-tint: #fdeeda; --orange-ink: #8f560e; --ok-tint: #e2f1e3;
+  max-width: 880px; margin-inline: auto; display: grid; gap: 14px;
+}
+.qe > * { min-width: 0; }
+.qe .num { direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* not inside an old quote's sheet (FlatSheet), whose headings keep their own margins; :where
+   keeps the reset as weak as a plain `.qe h2`, so a class rule below still sets its own margin */
+.qe :is(h1, h2, h3, p):where(:not(.lq-sheet *)) { margin: 0; }
+.qe :focus-visible { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+/* ── who and where it stands ── */
+.qe-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 24px; }
+.qe-save { font-size: 0.82rem; color: var(--muted); }
+.qe-save.error { color: var(--danger-dark); font-weight: 600; flex-basis: 100%; }
+.qe-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.qe-head h1 { font: 800 1.5rem/1.15 var(--font-display); color: var(--ink); overflow-wrap: anywhere; min-width: 0; }
+.qe-meta { color: var(--muted); font-size: 0.88rem; margin-top: -8px; }
+.qe-status { position: relative; display: inline-flex; }
+.qe-status .q-pill { padding: 6px 12px; font-size: 0.85rem; }
+.qe-status .q-pill svg { width: 14px; height: 14px; }
+/* the real control lies over the pill, unseen: the phone opens its own picker */
+.qe-status select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.qe-status:focus-within .q-pill { outline: 3px solid var(--orange); outline-offset: 2px; }
+
+.qe-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.qe-tabs button { flex: 1 0 auto; border: 0; background: transparent; padding: 10px 12px; font: inherit; font-weight: 600; color: var(--muted); border-bottom: 3px solid transparent; min-height: 44px; cursor: pointer; }
+/* five tabs, one with a count, in one row on the narrowest phone */
+@media (max-width: 389px) { .qe-tabs { gap: 0; } .qe-tabs button { padding-inline: 7px; } }
+.qe-tabs button[aria-selected='true'] { color: var(--sea-dark); border-bottom-color: var(--orange); }
+.qe-note { background: var(--amber-tint); color: var(--orange-ink); border-radius: var(--radius); padding: 10px 14px; font-size: 0.94rem; font-weight: 600; }
+.qe-note.ok { background: var(--ok-tint); color: var(--ok-dark); }
+
+/* ── the next step (NextCard.tsx): one card that says whose turn it is and what to do ── */
+.qe-next { --edge: var(--orange); --dot: var(--orange); --said: var(--orange-ink); --fill: var(--amber-tint);
+  display: grid; gap: 12px; align-items: center; border: 2px solid var(--edge); background: var(--fill); border-radius: var(--radius); padding: 16px 18px; }
+.qe-next:is([data-w='customer'], [data-w='later']) { --edge: var(--sea-tint); --dot: var(--sea); --said: var(--sea-dark); --fill: var(--sea-tint); }
+.qe-next[data-w='done'] { --edge: var(--ok-tint); --dot: var(--ok); --said: var(--ok-dark); --fill: var(--ok-tint); }
+.qe-next[data-w='none'] { --edge: #ebeff1; --dot: #8aa0aa; --said: #46606c; --fill: #ebeff1; }
+.qe-next[data-late] { --edge: var(--danger); --dot: var(--danger); --said: var(--danger-dark); --fill: #fae8e6; }
+.qe-next-l { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 700; color: var(--said); }
+.qe-next-l::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); }
+.qe-next h2 { font: 800 1.4rem/1.2 var(--font-display); color: var(--ink); margin-top: 2px; text-wrap: balance; }
+.qe-next p { font-size: 0.94rem; color: #4d626c; margin-top: 2px; }
+.qe-next :is(.btn-primary, .btn-ghost) { min-height: 48px; padding-inline: 24px; font-size: 1rem; font-weight: 700; }
+.qe-next .btn-primary { background: var(--orange); border-color: var(--orange); color: var(--ink); }
+@media (min-width: 640px) { .qe-next { grid-template-columns: minmax(0, 1fr) auto; } }
+.qe-tabs { scroll-margin-top: 80px; }
+
+/* the customer has another version than the one on this screen (GapAlert): nothing here is louder */
+.qe-gap { display: grid; gap: 12px; align-items: center; background: var(--danger); color: #fff; border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow-md); }
+.qe-gap h2 { font: 800 1.6rem/1.2 var(--font-display); text-wrap: balance; }
+.qe-gap p { font-size: 1rem; font-weight: 600; margin-top: 4px; }
+.qe-gap .btn-primary { min-height: 48px; padding-inline: 24px; font-size: 1rem; font-weight: 800; background: #fff; border-color: #fff; color: var(--danger-dark); }
+@media (min-width: 640px) { .qe-gap { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* where the customer stands */
+.qe-track { display: grid; gap: 10px; padding-block: 14px; }
+.qe-track ol { display: flex; list-style: none; margin: 0; padding: 0; }
+.qe-track li { position: relative; flex: 1; min-width: 0; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; font-size: 0.8rem; line-height: 1.25; color: var(--muted); }
+.qe-track li + li::before { content: ''; position: absolute; top: 13px; inset-inline-start: calc(-50% + 18px); width: calc(100% - 36px); height: 2px; background: var(--line); }
+.qe-track li + li:is([data-s='done'], [data-s='now'])::before { background: var(--ok); }
+.qe-track-n { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line); background: #fff; font-weight: 700; }
+.qe-track-n svg { width: 15px; height: 15px; }
+.qe-track li[data-s='done'] .qe-track-n { background: var(--ok); border-color: var(--ok); color: #fff; }
+.qe-track li[data-s='now'] { color: var(--ink); font-weight: 700; }
+.qe-track li[data-s='now'] .qe-track-n { border-color: var(--orange); background: var(--orange); color: var(--ink); }
+
+/* ── shared pieces ── */
+.qe-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
+.qe-stack { display: flex; flex-direction: column; gap: 12px; }
+.qe-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.qe-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.qe-h { font: 700 1.19rem/1.25 var(--font-display); color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.qe-h img { width: 24px; height: 24px; object-fit: contain; flex: none; }
+.qe-h.qe-grp { margin: 6px 2px -4px; }
+/* a thread's title is a line's name: long ones wrap, never push the card wide */
+.qe-h-row .qe-h { min-width: 0; overflow-wrap: anywhere; }
+.qe-h-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.qe-hint { font-size: 0.82rem; color: var(--muted); }
+.qe-empty { color: var(--muted); font-size: 0.94rem; padding: 12px 18px; }
+.qe-error { color: var(--danger-dark); font-size: 0.88rem; font-weight: 600; }
+.qe .qe-sm { min-height: 38px; padding: 6px 14px; font-size: 0.88rem; }
+.qe .btn-ghost.qe-sm { border-color: var(--sea-dark); }
+.qe .btn-ghost.qe-danger { border-color: var(--danger); color: var(--danger-dark); margin-inline-start: auto; }
+.qe-cbtn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--cell); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 0.88rem; font-weight: 600; color: var(--sea-dark); min-height: 36px; cursor: pointer; flex: none; }
+.qe-cbtn:disabled { opacity: 0.4; cursor: default; }
+.qe-cbtn svg, .qe-pen svg { width: 16px; height: 16px; }
+.qe-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+.qe-field :is(input, select), .qe-fact.editing input, .qe-fact.editing select, .qe textarea:not(.lq-sheet *) {
+  width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 44px;
+  background: #fff; color: var(--ink); font: inherit; font-size: 16px; font-weight: 400;
+}
+.qe-field input[aria-invalid='true'], .qe-mini[aria-invalid='true'] { border-color: var(--danger); }
+.qe-fields { display: grid; gap: 10px; }
+@media (min-width: 640px) { .qe-fields { grid-template-columns: 1fr 1fr; } }
+
+/* ── event details ── */
+/* the lines between cells are each cell's own edge, so a cell left empty (an open form takes a
+   whole row) stays white instead of showing as a grey block */
+.qe-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+@media (min-width: 640px) { .qe-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); } } /* nine details: three full rows */
+.qe-fact { position: relative; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 0 0 1px var(--line); padding: 10px 12px; min-width: 0; min-height: 66px; }
+.qe-fact-l { font-size: 0.78rem; font-weight: 600; color: var(--muted); padding-inline-end: 30px; }
+.qe-fact-v { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.qe-fact.wide { grid-column: 1 / -1; }
+/* the signature drawn on the link, on the contract screen's signing card */
+.cs-ink { border: 1px solid var(--line); border-radius: 12px; padding: 8px; max-width: 360px; }
+.cs-ink .sig-ink { display: block; width: 100%; height: 90px; }
+.sg-us { display: block; max-width: 220px; max-height: 90px; }
+/* the pen is drawn in the corner, and its button is the whole cell: a tap anywhere on a detail edits it */
+.qe-pen { position: absolute; inset: 0; border: 0; background: transparent; color: var(--sea); padding: 14px; display: grid; place-items: start end; cursor: pointer; }
+.qe-pen:hover { background: color-mix(in srgb, var(--sea) 10%, transparent); }
+.qe .qe-pen:focus-visible { outline-offset: -3px; }
+.qe-fact.editing { grid-column: 1 / -1; background: var(--sand); gap: 8px; }
+.qe-fact.editing label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
+
+/* ── a card per vertical ── */
+.qe-vert { padding: 0; overflow: hidden; }
+/* --tint: each vertical's colour, set with the saved lists' cards (quotes.css) */
+.qe-vert-head { display: flex; align-items: center; gap: 10px; padding: 12px 18px; background: var(--tint); font: 700 1.12rem/1.2 var(--font-display); }
+.qe-vert-head h3 { font: 800 1.19rem/1.2 var(--font-display); flex: 1; min-width: 0; }
+.qe-vert-head img { width: 34px; height: 34px; object-fit: contain; flex: none; }
+.qe-line { padding: 12px 18px; border-bottom: 1px solid var(--line); }
+.qe-line.editing { background: var(--cell); display: flex; flex-direction: column; gap: 10px; }
+.qe-line-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+.qe-line-name { font-weight: 600; overflow-wrap: anywhere; }
+.qe-line-total { font-weight: 700; }
+.qe-line-meta { font-size: 0.88rem; color: var(--muted); overflow-wrap: anywhere; }
+.qe-line-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; min-height: 36px; }
+.qe-vert-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; }
+.qe-picker { display: grid; gap: 6px; padding: 0 16px 14px; }
+.qe-picker .qe-empty { padding: 4px 2px; }
+.qe-picker button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 12px; align-items: baseline; text-align: start; border: 1px solid var(--line); background: var(--cell); border-radius: 10px; padding: 8px 12px; min-height: 44px; font: inherit; color: var(--ink); cursor: pointer; }
+.qe-picker button:hover { border-color: var(--sea); }
+.qe-picker b { overflow-wrap: anywhere; }
+.qe-picker small { grid-column: 1; color: var(--muted); font-size: 0.82rem; }
+
+/* ── price summary ── */
+.qe-sum { padding: 0; overflow: hidden; border: 2px solid var(--sea-dark); }
+.qe-sum-head { background: var(--sea-dark); color: var(--sand); padding: 14px 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qe-sum-head h2 { font: 800 1.44rem/1.2 var(--font-display); }
+.qe .wave { display: block; width: 64px; height: 12px; color: var(--orange); flex: none; }
+.qe-sum-rows { padding: 12px 18px 14px; }
+.qe-sum-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 0; font-size: 1.06rem; }
+.qe-sum-row .lab { color: var(--muted); }
+.qe-sum-row .val { font-weight: 600; }
+.qe-sum-row.rule { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 12px; }
+.qe-check { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; cursor: pointer; }
+.qe-check input { width: 20px; height: 20px; accent-color: var(--sea-dark); }
+.qe-mini { width: 72px; border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; min-height: 38px; text-align: center; background: #fff; color: var(--ink); font: inherit; font-size: 16px; }
+.qe-sum-hint { font-size: 0.82rem; color: var(--muted); }
+.qe-sum-total { display: flex; justify-content: space-between; align-items: center; gap: 12px; background: var(--sea); color: #fff; padding: 14px 18px; }
+.qe-sum-total .lab { font: 800 1.25rem/1.2 var(--font-display); display: flex; flex-direction: column; gap: 2px; }
+.qe-sum-total .lab small { font: 600 0.88rem/1.2 var(--font-body); }
+.qe-sum-total .val { font: 800 2.25rem/1 var(--font-display); }
+.qe-sum-pay { background: var(--sand); padding: 10px 18px 14px; }
+
+/* ── a text shown and edited in place: the terms, the cancellation policy, the internal notes ── */
+.qe-sub { font: 700 0.94rem/1.3 var(--font-body); color: var(--muted); }
+.qe-text-v { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.qe-text-v p { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; color: var(--ink); }
+.qe textarea:not(.lq-sheet *) { resize: vertical; min-height: 88px; }
+
+/* ── the A4 sheet of a vertical quote: type scales with the sheet's own width ── */
+.qs-wrap { container-type: inline-size; max-width: 640px; margin-inline: auto; width: 100%; }
+.qs {
+  --qs-line: #ecdfc4;
+  min-height: 141.43cqw; /* A4: 297 / 210 of the width */
+  background: var(--sand); color: var(--ink); box-shadow: 0 10px 34px rgba(26, 51, 64, 0.22);
+  font-size: 1.95cqw; line-height: 1.5; display: flex; flex-direction: column; overflow: hidden;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.qs-top { height: 1.6em; flex: none; background: linear-gradient(var(--sea) 75%, var(--orange) 75%); }
+.qs-body { padding: 1.9em 3.4em 1.3em; display: flex; flex-direction: column; gap: 0.85em; flex: 1; }
+.qs-head { display: flex; justify-content: space-between; align-items: center; gap: 2em; }
+.qs-brand { display: flex; align-items: center; gap: 1em; min-width: 0; }
+.qs-brand img { width: 5.4em; height: 5.4em; object-fit: contain; flex: none; }
+.qs-name { font: 800 3em/1 var(--font-display); color: var(--sea); }
+.qs-tag { color: var(--orange-ink); font-weight: 600; font-size: 1.25em; }
+.qs-title { background: #fff; border-top: 0.35em solid var(--orange); border-radius: 1.2em; padding: 0.6em 1.8em; display: flex; flex-direction: column; align-items: center; gap: 0.1em; min-width: 13em; flex: none; }
+.qs-title b { font: 800 2em/1 var(--font-display); color: var(--sea-dark); }
+.qs-title .wave { width: 4.5em; height: 0.9em; margin: 0.2em 0; }
+.qs-title .num { font-size: 1.05em; color: var(--muted); }
+.qs-client { display: flex; gap: 1.2em; align-items: flex-start; background: #fff; border: 1px solid var(--qs-line); border-radius: 1.2em; padding: 0.6em 1.4em; }
+.qs-client > img { width: 2.6em; height: 2.6em; object-fit: contain; align-self: center; margin-inline-end: -0.5em; flex: none; }
+.qs-client > div { flex: 1 1 auto; text-align: center; min-width: 0; }
+.qs-client small { display: block; color: var(--muted); font-size: 0.95em; line-height: 1.3; }
+.qs-client b { display: block; font-size: 1.2em; line-height: 1.3; overflow-wrap: anywhere; }
+.qs-v { background: #fff; border: 1px solid var(--qs-line); border-radius: 1.2em; overflow: hidden; }
+.qs-vh { display: flex; align-items: center; gap: 0.8em; padding: 0.4em 1.2em; background: var(--tint); font: 800 1.35em/1.2 var(--font-display); break-after: avoid; }
+.qs-vh img { width: 1.7em; height: 1.7em; object-fit: contain; flex: none; }
+.qs-vh span:first-of-type { flex: 1; min-width: 0; }
+.qs-table { width: 100%; border-collapse: collapse; font-size: 1.12em; }
+.qs-table td { padding: 0.32em 1.1em; border-top: 1px solid var(--qs-line); vertical-align: baseline; }
+.qs-table tr:first-child td { border-top: 0; }
+.qs-table tr { break-inside: avoid; }
+.qs-table td:not(:first-child) { text-align: center; white-space: nowrap; width: 1%; }
+.qs-table td:last-child { text-align: end; font-weight: 700; }
+.qs-ln { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.7em; }
+.qs-ln b { font-weight: 600; overflow-wrap: anywhere; }
+.qs-ln small { color: var(--muted); font-size: 0.82em; line-height: 1.3; overflow-wrap: anywhere; }
+.qs-end { display: flex; flex-direction: column; gap: 0.85em; margin-top: auto; padding-top: 0.4em; }
+.qs-sum { background: #fff; border: 0.18em solid var(--sea-dark); border-radius: 1.2em; overflow: hidden; font-size: 1.05em; break-inside: avoid; }
+.qs-sum-h { background: var(--sea-dark); color: var(--sand); padding: 0.5em 1em; display: flex; justify-content: space-between; align-items: center; font: 800 1.2em/1.2 var(--font-display); }
+.qs-sum-h .wave { width: 4em; height: 0.8em; }
+.qs-sum-g { display: grid; grid-template-columns: 1fr 1fr; }
+.qs-sum-g > div + div { border-inline-start: 1px solid var(--qs-line); }
+.qs-sum-r { padding: 0.35em 1em; }
+.qs-sum-r div { display: flex; justify-content: space-between; gap: 1em; padding: 0.08em 0; }
+.qs-tot { display: flex; justify-content: space-between; align-items: center; gap: 1em; background: var(--sea); color: #fff; padding: 0.55em 1em; font: 800 1.5em/1.1 var(--font-display); }
+.qs-sum-p { background: var(--sand); padding: 0.45em 1em; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.2em 1.5em; }
+.qs-fine { display: grid; grid-template-columns: 1fr 1fr; gap: 1.6em; font-size: 0.86em; line-height: 1.5; color: var(--muted); break-inside: avoid; }
+.qs-fine h3 { font: 700 1.2em/1.3 var(--font-display); color: var(--sea-dark); margin-bottom: 0.2em; }
+.qs-fine p { white-space: pre-line; overflow-wrap: anywhere; }
+.qs-foot { background: var(--sea-dark); color: var(--sand); padding: 0.5em 3.4em; font-size: 1.1em; display: flex; justify-content: space-between; align-items: center; gap: 1em; flex: none; break-inside: avoid; }
+.qs-foot-b { display: flex; align-items: center; gap: 0.7em; font: 800 1.5em/1 var(--font-display); }
+.qs-foot-b img { width: 2.5em; height: 2.5em; object-fit: cover; background: var(--sand); border-radius: 50%; }
+.qs-foot-c { display: flex; flex-wrap: wrap; gap: 0.2em 1.6em; }
+.qs-foot-c span { display: inline-flex; align-items: center; gap: 0.5em; }
+.qs-foot-c svg { width: 1.5em; height: 1.5em; flex: none; color: var(--orange); }
+
+/* ── print: with a document on the screen, the document alone is the paper ── */
+/* A quote that fits one page prints edge to edge, as it shows (@page: quote-doc.css). A longer
+   one continues on the next page: a vertical breaks between its lines, never inside one, and
+   each page's part of it keeps a closed border. (Not cloned on .qs-body too: Chrome then lays
+   the footer over the end of the sheet.) */
+@media print {
+  .qe { max-width: none; display: block; }
+  /* !important: the screen's own display rules (.qe-tabs, .qe-row…) are as specific as this one */
+  .qe:has(> .qe-paper) > :not(.qe-paper) { display: none !important; }
+  /* the paper's cream to the end of the last page */
+  html:has(.qs), html:has(.qs) body { background: var(--sand); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .qs-wrap { max-width: none; width: 210mm; margin: 0; }
+  .qs { box-shadow: none; min-height: 296.5mm; overflow: visible; }
+  .qs-v { overflow: visible; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .qs-vh { border-radius: 1.2em 1.2em 0 0; }
+}
+
+/* ── the conversation (TalkTab.tsx; marks on EditTab.tsx) ── */
+/* the one badge primitive (.badge, styles.css), in the conversation's colour */
+.badge.qe-badge-new { background: var(--orange); color: #fff; }
+.qe-req { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.qe-req:first-of-type { border-top: 0; padding-top: 0; }
+/* over the cell's own button (.qe-pen) */
+.qe-fact-req { position: relative; z-index: 1; align-self: flex-start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; border: 0; background: var(--amber-tint); color: var(--orange-ink); border-radius: 10px; padding: 4px 10px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.qe-thread { display: flex; flex-direction: column; gap: 8px; }
+.qe-msg { background: var(--cell); border-radius: 12px; padding: 8px 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qe-msg.us { background: var(--sea-tint); align-self: flex-end; }
+.qe-msg-who { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; display: flex; gap: 6px; align-items: center; }
+.qe-inline { margin-top: 8px; display: grid; gap: 10px; justify-items: start; }
+.qe-inline > .qe-stack { width: 100%; }
+.qe-cbtn[data-new] { border-color: var(--orange); background: var(--amber-tint); color: var(--orange-ink); }
+/* what a conversation is about, and the way to it */
+.qe-about { flex: 1 1 240px; min-width: 0; display: grid; gap: 4px; justify-items: start; overflow-wrap: anywhere; }
+.qe-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.qe-to { display: inline-flex; align-items: center; min-height: 36px; border: 0; background: none; padding: 0; font: inherit; font-size: 0.88rem; font-weight: 700; color: var(--sea-dark); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.qe-h svg { width: 22px; height: 22px; flex: none; color: var(--sea-dark); }
+
+/* the share tab's approval card: a block per side: who, and under it where they stand */
+.qe-ap-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.qe-ap-row + .qe-ap-row { border-top: 1px solid var(--line); padding-top: 12px; }
+.qe-ap-who { font-weight: 700; }
+.qe-ap-ok { color: var(--ok-dark); font-weight: 600; font-size: 0.92rem; }
+
+/* the link's actions: two a row, of one width on a phone */
+.qe-btns > * { display: flex; align-items: center; justify-content: center; text-align: center; min-width: 0; min-height: 48px; padding: 8px 10px; }
+.qe .qe-btns-more { border-top: 1px solid var(--line); padding-top: 12px; }
+.qe .qe-btns-more > .btn-ghost { min-height: 44px; margin-inline-start: 0; }
+/* a date and what sets it: one under the other on a phone, where a date field keeps a width of its own */
+.qe-date { display: grid; gap: 10px; }
+.qe-date > * { min-height: 44px; }
+@media (min-width: 640px) {
+  .qe-btns { grid-template-columns: repeat(2, minmax(160px, max-content)); }
+  .qe-date { grid-template-columns: minmax(180px, 240px) max-content; align-items: end; }
+}
+
+/* ── the money (PaymentsCard.tsx, MoneyTab.tsx) ── */
+.qe-pos { color: var(--ok-dark); }
+.qe-neg { color: var(--danger-dark); }
+.qe-bar { appearance: none; display: block; width: 100%; height: 10px; border: 0; border-radius: 999px; background: var(--sea-tint); overflow: hidden; }
+.qe-bar::-webkit-progress-bar { background: var(--sea-tint); }
+.qe-bar::-webkit-progress-value { background: var(--ok-dark); }
+.qe-bar::-moz-progress-bar { background: var(--ok-dark); }
+.qe-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.qe-three dt { font-size: 0.82rem; color: var(--muted); }
+.qe-three dd { margin: 0; font-weight: 700; font-size: 1.06rem; }
+.qe-money-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.qe-money-row > div:first-child { min-width: 0; flex: 1 1 180px; }
+.qe-stack > .qe-money-row { border-top: 1px solid var(--line); padding-top: 12px; }
+.qe-money-row[data-void] :is(.qe-line-name, .qe-amt) { text-decoration: line-through; color: var(--muted); }
+.qe-line-meta.qe-warn { color: var(--orange-ink); font-weight: 600; }
+.qe-money-form { display: flex; flex-direction: column; gap: 10px; background: var(--cell); padding: 14px 18px; }
+.qe-stack > .qe-money-form { border-radius: 12px; }
+.qe-profit { width: 100%; border-collapse: collapse; }
+.qe-profit :is(th, td) { padding: 8px 4px; border-top: 1px solid var(--line); text-align: start; font-size: 0.94rem; }
+.qe-profit thead th { border-top: 0; font-size: 0.82rem; color: var(--muted); }
+.qe-profit tbody tr:last-child > * { font-weight: 700; }
+.qe-vert > .qe-picker { padding-top: 14px; }

@@ -2,12 +2,11 @@
 // generated relative to "today" so day-chips, the calendar and auto-expire
 // visuals always look alive. Never imported by production code.
 import type { AdminUser } from '../types'
-import type { ContractRow, QuoteRow } from '../modules/quotes/types'
-import {
-  DEFAULT_CLAUSES,
-  DEFAULT_CONTRACT_DATA,
-  DEFAULT_DETAILS_FIELDS,
-} from '../modules/quotes/contract-defaults'
+import { VERTICALS } from '../modules/quotes/types'
+import type { CatalogItem, ContractRow, LeadSource, QuoteRow } from '../modules/quotes/types'
+import type { Template } from '../modules/quotes/contract'
+import { formatDate } from '../modules/quotes/format'
+import { showsVat } from '../modules/quotes/totals'
 
 const iso = (daysFromToday: number): string => {
   const d = new Date()
@@ -35,6 +34,7 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   sent_date: null,
   paid_date: null,
   archived: false,
+  closed_at: null,
   event_confirmed: false,
   notes: '',
   subtotal: null,
@@ -43,9 +43,36 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   vat_rate: 0.18,
   deposit_pct: 30,
   content: {},
-  prep_checklist: [],
+  lead_source_id: null,
+  valid_until: null,
   ...over,
 })
+
+// The lead sources 62_quotes_catalog.sql seeds, and a saved list per vertical. The saved prices
+// are plainly made up — 100, 200, 300 … in list order, one left without a price — so none reads
+// as a price list (this repo is public).
+export const leadSourcesFixture: LeadSource[] = ['אתר', 'אינסטגרם', 'פייסבוק', 'גוגל', 'המלצה', 'לקוח חוזר', 'אחר'].map(
+  (label, i) => ({ id: `00000000-0000-4000-8000-0000000a${String(i + 1).padStart(4, '0')}`, label, sort: (i + 1) * 10, active: true }),
+)
+
+const cat = (vertical: CatalogItem['vertical'], i: number, name: string, description: string, price: number | null): CatalogItem => ({
+  id: `00000000-0000-4000-8000-0000000b${VERTICALS.indexOf(vertical)}${String(i).padStart(3, '0')}`,
+  vertical,
+  name,
+  description,
+  price,
+  sort: i * 10,
+  active: true,
+})
+export const catalogFixture: CatalogItem[] = [
+  cat('venue', 1, 'המתחם ליום מלא', 'שימוש במתחם כולו, כולל פינות הישיבה והגישה לחוף', 100),
+  cat('venue', 2, 'המתחם לחצי יום', 'עד חמש שעות', 200),
+  cat('venue', 3, 'ציוד הגברה, מקרן ומסך', '', 300),
+  cat('food', 1, 'קפה ומאפה של בוקר', 'לאדם', 400),
+  cat('food', 2, 'ארוחת צהריים', 'לאדם, כולל מנה צמחונית למי שיבקש', 500),
+  cat('content', 1, 'הנחיית יום גיבוש ופעילות', 'שעתיים וחצי, בשתי קבוצות', 600),
+  cat('content', 2, 'סיור מודרך בכפר', 'כשעה', null),
+]
 
 // Quote money here is plainly made up — subtotals 1000, 2000, … 10000 in list order (drafts
 // carry none), VAT on top, deposits 30% of the total, and the finance rows tied to them — so
@@ -53,6 +80,8 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
 // mirror the menu seed in supabase/schema/51_pos_menu.sql, which the POS needs.
 export const quotesFixture: QuoteRow[] = [
   q({
+    // a quote built in the vertical editor: its lines come from the saved lists above, and the
+    // mock network computes its totals as the database would (mock-net.ts applyTotals)
     quote_number: 'LY-260706-019',
     customer_name: 'משפחת אבו חמיד',
     contact_person: 'מוחמד',
@@ -61,6 +90,22 @@ export const quotesFixture: QuoteRow[] = [
     guests: '25',
     issue_date: iso(-3),
     status: 'draft',
+    lead_source_id: leadSourcesFixture[4].id,
+    content: {
+      layout: 'verticals',
+      items: [
+        { id: 'v1', vertical: 'venue', name: 'המתחם ליום מלא', desc: 'שימוש במתחם כולו, כולל פינות הישיבה והגישה לחוף', qty: 1, price: 100 },
+        { id: 'v2', vertical: 'food', name: 'קפה ומאפה של בוקר', desc: 'לאדם', qty: 25, price: 4 },
+        { id: 'v3', vertical: 'food', name: 'ארוחת צהריים', desc: 'לאדם, כולל מנה צמחונית למי שיבקש', qty: 25, price: 5 },
+        { id: 'v4', vertical: 'content', name: 'הנחיית יום גיבוש ופעילות', desc: 'שעתיים וחצי, בשתי קבוצות', qty: 1, price: 600 },
+      ],
+      vatRate: 0.18,
+      discountPct: 10,
+      depositPct: 30,
+      tweaks: { showVat: true },
+      terms: 'תנאים לדוגמה: ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות.',
+      cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
+    },
   }),
   q({
     quote_number: 'LY-260708-020',
@@ -139,14 +184,6 @@ export const quotesFixture: QuoteRow[] = [
     event_confirmed: true,
     subtotal: 4000,
     final_price: 4720,
-    prep_checklist: [
-      { text: 'אישור סופי של מספר אורחים', done: true },
-      { text: 'הזמנת דגים מהמזח', done: true },
-      { text: 'סידור שולחנות ותאורה', done: true },
-      { text: 'תיאום חניה עם הכפר', done: true },
-      { text: 'הכנת פינת קפה', done: false },
-      { text: 'בדיקת מערכת הגברה', done: false },
-    ],
   }),
   q({
     quote_number: 'LY-260615-014',
@@ -183,6 +220,7 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-38),
     status: 'paid',
     paid_date: iso(-17),
+    closed_at: iso(-17),
     subtotal: 7000,
     final_price: 8260,
   }),
@@ -196,6 +234,7 @@ export const quotesFixture: QuoteRow[] = [
     issue_date: iso(-50),
     status: 'paid',
     paid_date: iso(-38),
+    closed_at: iso(-38),
     archived: true,
     subtotal: 8000,
     final_price: 9440,
@@ -228,10 +267,63 @@ export const quotesFixture: QuoteRow[] = [
     status: 'paid',
     event_confirmed: true,
     paid_date: iso(-28),
+    closed_at: iso(-28),
     subtotal: 10000,
     final_price: 11800,
   }),
 ]
+
+// A made-up template for the preview: three short clauses and three lines, not the venue's terms.
+const templateFixture: Template = {
+  company: 'חברה לדוגמה בע״מ',
+  signer: 'שם לדוגמה',
+  declaration: 'קראתי את ההסכם, הבנתי אותו ואני מסכים/ה לתנאיו (נוסח לדוגמה).',
+  clauses: [
+    { id: 'k1', title: 'מטרת ההסכם', text: 'סעיף לדוגמה: ההסכם מסדיר את השימוש במתחם לאירוע אחד, כמפורט בעיקרי ההסכם.' },
+    { id: 'k2', title: 'מספר משתתפים', text: 'סעיף לדוגמה: מספר המשתתפים לא יעלה על התקרה שבעיקרי ההסכם, אלא באישור מראש ובכתב.' },
+    { id: 'k3', title: 'ניקיון ופינוי', text: 'סעיף לדוגמה: בסיום האירוע הלקוח משאיר את המתחם נקי ומסודר.' },
+  ],
+  facts: [
+    { key: 'guestsCap', label: 'תקרת משתתפים', value: '30', note: 'אלא אם אושר אחרת' },
+    { key: 'cleaningFee', label: 'דמי ניקיון חריג', value: '', note: '' },
+    { key: 'gracePeriod', label: 'זמן חסד לפינוי', value: '30 דקות', note: '' },
+  ],
+}
+
+/** what generate_contract writes (64_quotes_contract_template.sql), in the preview's words; the mock builds the same */
+export function contractContent(quote: QuoteRow, template: Template): Record<string, unknown> {
+  const amount = quote.final_price ?? quote.subtotal
+  const quoteFacts: [string, string, string][] = [
+    ['customer', 'שם הלקוח', quote.customer_name],
+    ['phone', 'טלפון', quote.phone],
+    ['email', 'דוא״ל', quote.email],
+    ['eventDate', 'תאריך האירוע', quote.event_date ? formatDate(quote.event_date) : ''],
+    ['hours', 'שעות האירוע', quote.hours],
+    ['eventType', 'סוג האירוע', quote.event_type],
+    ['guests', 'מספר משתתפים', quote.guests],
+    ['price', 'התמורה', amount ? `${amount.toLocaleString('en-US')} ₪ ${showsVat(quote.content) ? '(כולל מע״מ)' : '(לא כולל מע״מ)'}` : ''],
+    ['paymentTerms', 'תנאי תשלום', amount ? `מקדמה ${quote.deposit_pct ?? 30}% בהזמנה, היתרה ביום האירוע` : ''],
+  ]
+  return {
+    v: 2,
+    company: template.company,
+    customer: quote.customer_name,
+    signer: template.signer,
+    declaration: template.declaration,
+    clauses: template.clauses,
+    facts: [
+      ...quoteFacts.filter(([, , value]) => value).map(([key, label, value]) => ({ key, label, value, note: '', src: 'quote' })),
+      ...template.facts.map((f) => ({ ...f, src: 'template' })),
+    ],
+    appendix: {
+      quote_number: quote.quote_number, issue_date: quote.issue_date, customer_name: quote.customer_name,
+      contact_person: quote.contact_person, phone: quote.phone, email: quote.email, event_type: quote.event_type,
+      event_date: quote.event_date, hours: quote.hours, guests: quote.guests, content: quote.content,
+      subtotal: quote.subtotal, discount_pct: quote.discount_pct, final_price: quote.final_price,
+      vat_rate: quote.vat_rate, deposit_pct: quote.deposit_pct,
+    },
+  }
+}
 
 const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => ({
   id: uid(),
@@ -242,23 +334,10 @@ const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => (
   sent_date: null,
   signed_date: null,
   signed_name: null,
-  content: {
-    data: {
-      ...DEFAULT_CONTRACT_DATA,
-      signDate: ddmm(-2),
-      customerName: quote.customer_name,
-      phone: quote.phone,
-      email: quote.email,
-      eventDate: quote.event_date ? quote.event_date.split('-').reverse().join('/') : '',
-      hours: quote.hours,
-      eventType: quote.event_type,
-      guests: quote.guests,
-      price: quote.final_price ? `${quote.final_price.toLocaleString('en-US')} ₪ (כולל מע״מ)` : '',
-    },
-    clauses: DEFAULT_CLAUSES,
-    fields: DEFAULT_DETAILS_FIELDS,
-    ownerSignature: '',
-  },
+  signed_method: null,
+  document_path: null,
+  content: contractContent(quote, templateFixture),
+  updated_at: quote.issue_date + 'T09:00:00+00:00',
   ...over,
 })
 
@@ -269,19 +348,37 @@ const wix = quotesFixture[8]
 export const contractsFixture: ContractRow[] = [
   contract(intel, {}),
   contract(cohen, { status: 'signed', signed_date: iso(-10), signed_name: 'אבי כהן' }),
-  contract(wix, { status: 'signed', signed_date: iso(-30), signed_name: 'תום שגב' }),
+  // a contract the old page wrote: its own shape and words, shown read-only
+  contract(wix, {
+    status: 'signed',
+    signed_date: iso(-30),
+    signed_name: 'תום שגב',
+    content: {
+      data: { signDate: ddmm(-32), customerName: wix.customer_name, guests: wix.guests, signerName: 'שם לדוגמה' },
+      clauses: [
+        { title: 'מטרת ההסכם', text: 'סעיף לדוגמה בנוסח הישן: השוכר משתמש במתחם לאירוע אחד.' },
+        { title: 'ניקיון', text: 'סעיף לדוגמה בנוסח הישן: השוכר משאיר את המתחם נקי.' },
+      ],
+      fields: [
+        { key: 'customerName', label: 'שם השוכר', notes: '' },
+        { key: 'guests', label: 'מספר משתתפים', notes: 'עד 30' },
+      ],
+      ownerSignature: '',
+    },
+  }),
 ]
 
 export const settingsFixture = {
   id: true,
-  default_prep_checklist: [
-    'אישור סופי של מספר אורחים',
-    'הזמנת דגים מהמזח',
-    'סידור שולחנות ותאורה',
-    'תיאום חניה עם הכפר',
-  ],
-  quote_defaults: {},
-  contract_template: {},
+  quote_defaults: {
+    depositPct: 30,
+    vatRate: 0.18,
+    terms: 'תנאים לדוגמה: ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות.',
+    cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
+  },
+  contract_template: templateFixture,
+  sharing_enabled: true,
+  validity_days: 14,
 }
 
 export const ownerSecretsFixture = {
@@ -294,6 +391,7 @@ export const permissionsFixture = [
   'quotes.manage',
   'quotes.contracts',
   'quotes.settings',
+  'quotes.sign_alone',
   'users.view',
   'users.manage',
   'users.delete',

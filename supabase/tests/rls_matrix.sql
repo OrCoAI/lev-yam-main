@@ -173,6 +173,15 @@ begin
   raise notice 'ok: %', label;
 end $$;
 
+-- Mark contracts signed with no signature behind them, for a test about something else (as postgres):
+-- the lockdown (73) refuses it, and has its own section. A real signing goes through sign_contract.
+create function pg_temp.sign_by_hand(variadic quote_ids uuid[]) returns void language plpgsql as $$
+begin
+  alter table quotes.contracts disable trigger quotes_contracts_signed_has_record;
+  update quotes.contracts set status = 'signed' where quote_id = any (quote_ids);
+  alter table quotes.contracts enable trigger quotes_contracts_signed_has_record;
+end $$;
+
 -- The shared "locked-out" baseline — what an identity with ZERO module grants
 -- must (not) see. Runs under whatever identity become()/become_anon() set last.
 create function pg_temp.assert_locked_out(prefix text)
@@ -492,9 +501,9 @@ select pg_temp.assert_check_denied('manager: recurrence weekday outside 0-6 refu
   $q$ update events.events set recur_weekdays = array[7]::smallint[] where title = 'rls-evt new' $q$);
 select pg_temp.assert_ok('manager: can upload to events-public (events.manage)',
   $q$ insert into storage.objects (bucket_id, name) values ('events-public', 'rls-evt/manager.jpg') $q$);
-select pg_temp.assert_rows('manager: quotes-docs still unreachable (events policies are bucket-scoped)',
-  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
-select pg_temp.assert_denied('manager: cannot write into quotes-docs through the events policies',
+select pg_temp.assert_rows('manager: reads quotes-docs by its own policy (quotes.contracts + quotes.view), not the events ones',
+  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 1);
+select pg_temp.assert_denied('manager: cannot write into quotes-docs outside a quote''s signed-file path',
   $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'rls-evt/x.txt') $q$);
 select pg_temp.assert_raises('manager: cannot detach an event from its quote (source guard)',
   $q$ update events.events set source_module = null, source_id = null where title = 'rls-evt quote' $q$,
@@ -718,7 +727,7 @@ select pg_temp.assert_denied('staff: cannot write core catalog (roles)',
   $q$ insert into core.roles (key, label_he) values ('rls-test-role', 'nope') $q$);
 select pg_temp.assert_raises('staff: cannot draw a quote number (quotes.manage check)',
   $q$ select quotes.next_quote_number() $q$, 'quotes.manage');
-select pg_temp.assert_rows('staff: quotes-docs storage objects unreachable (zero policies)',
+select pg_temp.assert_rows('staff: quotes-docs storage objects unreachable (no quotes.contracts)',
   $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
 
 -- =====================================================================
@@ -1032,12 +1041,20 @@ select pg_temp.assert_raises('manager: discount kind "other" still requires a wr
           'oh_charge',0,'extras_total',0,'discount',20,'grand_total',-20,'tip',0,
           'discount_kind','other'),
         '[]'::jsonb) $q$, 'לפרט את סיבת ההנחה');
-select pg_temp.assert_raises('manager: SIGNED contract rejects UPDATE (immutable)',
+-- the lockdown (73) refuses the write itself; the immutability stands behind it, for every writer
+select pg_temp.assert_denied('manager: a contract is not updated by hand',
+  $q$ update quotes.contracts set signed_name = 'tampered'
+      where id = 'cccccccc-0000-0000-0000-000000000002' $q$);
+select pg_temp.assert_denied('manager: ...nor deleted',
+  $q$ delete from quotes.contracts where id = 'cccccccc-0000-0000-0000-000000000002' $q$);
+reset role;
+select pg_temp.assert_raises('SIGNED contract rejects UPDATE (immutable), even for the table''s owner',
   $q$ update quotes.contracts set signed_name = 'tampered'
       where id = 'cccccccc-0000-0000-0000-000000000002' $q$, 'כבר נחתם');
-select pg_temp.assert_raises('manager: SIGNED contract rejects DELETE (immutable)',
+select pg_temp.assert_raises('SIGNED contract rejects DELETE (immutable), even for the table''s owner',
   $q$ delete from quotes.contracts
       where id = 'cccccccc-0000-0000-0000-000000000002' $q$, 'לא ניתן למחוק');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_denied('manager: cannot write core catalog (roles)',
   $q$ insert into core.roles (key, label_he) values ('rls-test-role', 'nope') $q$);
 select pg_temp.assert_noop('manager: role_permissions delete is a silent noop',
@@ -1255,6 +1272,3898 @@ select pg_temp.assert_rows('finance.categories is granted to owner ONLY',
       join core.roles r on r.id = rp.role_id
       join core.permissions p on p.id = rp.permission_id
       where p.key = 'finance.categories' and r.key <> 'owner' $q$, 0);
+
+-- =====================================================================
+--  QUOTES — saved lists, lead sources, totals in the database (62)
+-- =====================================================================
+reset role;
+-- The money math, held to the same vectors as the owner screens' mirror:
+-- app-src/src/modules/quotes/totals.test.ts reads the dollar-quoted block
+-- tagged `vectors` below (the tag appears nowhere else in this file). Change
+-- the rules, the mirror and these together.
+create function pg_temp.assert_totals(vectors jsonb) returns void language plpgsql as $$
+declare v jsonb; got jsonb;
+begin
+  for v in select * from jsonb_array_elements(vectors) loop
+    got := coalesce(quotes.compute_totals(v -> 'content'), 'null'::jsonb);
+    if got is distinct from v -> 'expect' then
+      raise exception 'FAIL: totals — % — expected %, got %', v ->> 'name', v -> 'expect', got;
+    end if;
+  end loop;
+  raise notice 'ok: quotes.compute_totals matches % vectors', jsonb_array_length(vectors);
+end $$;
+
+select pg_temp.assert_totals($vectors$
+[
+{"name": "flat: VAT on, no discount", "content": {"items": [{"qty": "1", "price": "1000"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 1000, "vat": 180, "total": 1180, "layout": "flat", "balance": 826, "deposit": 354, "vatRate": 0.18, "discount": 0, "subtotal": 1000, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "flat: the total is exact before the shekel rounding (1475 + 18% = 1740.5 → 1741)", "content": {"items": [{"qty": "1", "price": "1475"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1475, "vat": 265.5, "total": 1741, "layout": "flat", "balance": 1218.7, "deposit": 522.3, "vatRate": 0.18, "discount": 0, "subtotal": 1475, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "flat: discount on, several lines, VAT off", "content": {"items": [{"qty": "25", "price": "120"}, {"qty": "1", "price": "2,500"}, {"qty": "2.5", "price": "33.33"}], "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": "40", "discountPct": "7.5"}, "expect": {"net": 5164.58, "vat": 0, "total": 5165, "layout": "flat", "balance": 3099, "deposit": 2066, "vatRate": 0.18, "discount": 418.75, "subtotal": 5583.33, "byVertical": null, "depositPct": 40, "discountPct": 7.5}},
+{"name": "flat: missing keys take the old page's defaults", "content": {"items": [{"qty": "2", "price": "500"}], "tweaks": {"showDiscount": true}}, "expect": {"net": 900, "vat": 162, "total": 1062, "layout": "flat", "balance": 743.4, "deposit": 318.6, "vatRate": 0.18, "discount": 100, "subtotal": 1000, "byVertical": null, "depositPct": 30, "discountPct": 10}},
+{"name": "flat: unreadable numbers are 0, readable prefixes count", "content": {"items": [{"qty": "x", "price": "100"}, {"qty": "1.5.2", "price": "₪ 200 לאדם"}, {"qty": null, "price": "50"}, {"desc": "no numbers"}], "tweaks": {"showVat": true, "showDiscount": true}, "vatRate": 0.18, "depositPct": "abc", "discountPct": ""}, "expect": {"net": 300, "vat": 54, "total": 354, "layout": "flat", "balance": 354, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 300, "byVertical": null, "depositPct": 0, "discountPct": 0}},
+{"name": "flat: an empty item list totals 0", "content": {"items": [], "tweaks": {}}, "expect": {"net": 0, "vat": 0, "total": 0, "layout": "flat", "balance": 0, "deposit": 0, "vatRate": 0.18, "discount": 0, "subtotal": 0, "byVertical": null, "depositPct": 30, "discountPct": 0}},
+{"name": "no items array: no totals yet", "content": {"greeting": "שלום"}, "expect": null},
+{"name": "verticals: the demo quote", "content": {"items": [{"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "1", "price": "1000", "vertical": "venue"}, {"qty": "40", "price": "10", "vertical": "food"}, {"qty": "40", "price": "40", "vertical": "food"}, {"qty": "1", "price": "1000", "vertical": "content"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "10"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 500.0, "subtotal": 5000.0, "byVertical": {"food": 2000.0, "venue": 2000.0, "content": 1000.0}, "depositPct": 30, "discountPct": 10}},
+{"name": "verticals: every amount rounded to the agora and still adds up", "content": {"items": [{"qty": "3", "price": "33.33", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "7"}, "expect": {"net": 92.99, "vat": 16.74, "total": 109.73, "layout": "verticals", "balance": 76.81, "deposit": 32.92, "vatRate": 0.18, "discount": 7.0, "subtotal": 99.99, "byVertical": {"food": 99.99}, "depositPct": 30, "discountPct": 7}},
+{"name": "verticals: VAT rounds a true half up", "content": {"items": [{"qty": "1", "price": "854.25", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 854.25, "vat": 153.77, "total": 1008.02, "layout": "verticals", "balance": 1008.02, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 854.25, "byVertical": {"venue": 854.25}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: the deposit to the agora (1005 × 30%)", "content": {"items": [{"qty": "1", "price": "1005", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 1005.0, "vat": 0.0, "total": 1005.0, "layout": "verticals", "balance": 703.5, "deposit": 301.5, "vatRate": 0.18, "discount": 0.0, "subtotal": 1005.0, "byVertical": {"venue": 1005.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "verticals: no float noise (0.1 + 0.2)", "content": {"items": [{"qty": "1", "price": "0.1", "vertical": "food"}, {"qty": "1", "price": "0.2", "vertical": "food"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 0.3, "vat": 0.0, "total": 0.3, "layout": "verticals", "balance": 0.3, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 0.3, "byVertical": {"food": 0.3}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: a fractional quantity, a line that lands on half an agora (2.5 × 100.01)", "content": {"items": [{"qty": "2.5", "price": "100.01", "vertical": "content"}, {"qty": "1", "price": "0.13", "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.17, "depositPct": "33.33", "discountPct": "12.5"}, "expect": {"net": 218.89, "vat": 37.21, "total": 256.1, "layout": "verticals", "balance": 170.74, "deposit": 85.36, "vatRate": 0.17, "discount": 31.27, "subtotal": 250.16, "byVertical": {"venue": 0.13, "content": 250.03}, "depositPct": 33.33, "discountPct": 12.5}},
+{"name": "flat: rates are taken at their stored precision (33.335% → 33.34%, 0.1234 → 0.123)", "content": {"items": [{"qty": "1", "price": "100000"}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.1234, "depositPct": "33.335", "discountPct": "0"}, "expect": {"net": 100000, "vat": 12300, "total": 112300, "layout": "flat", "balance": 74859.18, "deposit": 37440.82, "vatRate": 0.123, "discount": 0, "subtotal": 100000, "byVertical": null, "depositPct": 33.34, "discountPct": 0}},
+{"name": "verticals: odd vertical keys are summed like any other; a non-string one counts under ''", "content": {"items": [{"qty": "1", "price": "10", "vertical": "constructor"}, {"qty": "1", "price": "20", "vertical": "__proto__"}, {"qty": "1", "price": "30", "vertical": 5}, {"qty": "1", "price": "40"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 100.0, "vat": 0.0, "total": 100.0, "layout": "verticals", "balance": 100.0, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 100.0, "byVertical": {"": 70.0, "__proto__": 20.0, "constructor": 10.0}, "depositPct": 0, "discountPct": 0}},
+{"name": "verticals: a JSON number in exponent form is read as the number it is", "content": {"items": [{"qty": 1.5e1, "price": 1e2, "vertical": "venue"}, {"qty": 2, "price": 1500, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 4500.0, "byVertical": {"venue": 4500.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "verticals: the discount is discountPct itself; the old page's showDiscount switch is not read", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": 30, "discountPct": 10}, "expect": {"net": 900.0, "vat": 0.0, "total": 900.0, "layout": "verticals", "balance": 630.0, "deposit": 270.0, "vatRate": 0.18, "discount": 100.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 10}},
+{"name": "verticals: no discountPct is no discount (an old flat quote's default of 10 is not taken)", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": 30}, "expect": {"net": 1000.0, "vat": 0.0, "total": 1000.0, "layout": "verticals", "balance": 700.0, "deposit": 300.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 0}}
+]
+$vectors$::jsonb);
+
+-- A quote seeded the old way: its stored total is not what its lines add up
+-- to (as an imported quote's may not be). The trigger is switched off for the
+-- one insert only; the ALTER's lock lasts until this transaction rolls back.
+alter table quotes.quotes disable trigger quotes_quotes_totals;
+insert into quotes.quotes (id, quote_number, customer_name, created_by, content, final_price, subtotal)
+values ('cccccccc-0000-0000-0000-0000000000b1', 'RLS-TEST-LEGACY', 'rls-test legacy',
+        'aaaaaaaa-0000-0000-0000-000000000001',
+        '{"items":[{"qty":"1","price":"1000"}],"tweaks":{"showVat":true}}', 999, 999);
+alter table quotes.quotes enable trigger quotes_quotes_totals;
+insert into quotes.lead_sources (id, label, sort)
+values ('cccccccc-0000-0000-0000-0000000000c1', 'rls-test lead', 990);
+insert into quotes.catalog_items (id, vertical, name, sort)
+values ('cccccccc-0000-0000-0000-0000000000d1', 'food', 'rls-test item', 990);
+
+-- No client role may run any of the money-math functions: the trigger alone does.
+do $$
+declare bad text;
+begin
+  select string_agg(r || ' → ' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
+                    'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)',
+                    'quotes.apply_totals()']) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the money math is executable by a client role: %', bad;
+  end if;
+  -- ...and the seven are all there is under those names: an overload left behind by an older
+  -- version of the file would be a function this list does not look at
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p
+  where p.pronamespace = 'quotes'::regnamespace
+    and p.proname in ('num', 'strict_num', 'strict_amount', 'truthy', 'round_half_up', 'compute_totals', 'apply_totals')
+    and p.oid::regprocedure::text not in (
+      'quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
+      'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)', 'quotes.apply_totals()');
+  if bad is not null then
+    raise exception 'FAIL: a money-math function has an overload the matrix does not check: %', bad;
+  end if;
+  raise notice 'ok: no client role can execute the seven money-math functions';
+end $$;
+
+-- quotes.strict_amount with no precision refuses: it must never pass a number through unchecked
+do $$
+begin
+  begin
+    perform quotes.strict_amount('1.005'::jsonb, null);
+  exception when raise_exception then
+    raise notice 'ok: strict_amount refuses when it is given no precision';
+    return;
+  end;
+  raise exception 'FAIL: strict_amount with a null precision let a number through';
+end $$;
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read quotes.catalog_items',
+  $q$ select 1 from quotes.catalog_items limit 1 $q$);
+select pg_temp.assert_denied('anon cannot read quotes.lead_sources',
+  $q$ select 1 from quotes.lead_sources limit 1 $q$);
+select pg_temp.assert_denied('anon cannot run quotes.compute_totals',
+  $q$ select quotes.compute_totals('{}'::jsonb) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff: saved lists hidden (no quotes.view)',
+  $q$ select 1 from quotes.catalog_items where name like 'rls-test%' $q$, 0);
+select pg_temp.assert_rows('staff: lead sources hidden (no quotes.view)',
+  $q$ select 1 from quotes.lead_sources where label like 'rls-test%' $q$, 0);
+select pg_temp.assert_denied('staff: cannot add to a saved list',
+  $q$ insert into quotes.catalog_items (vertical, name) values ('venue', 'rls-test nope') $q$);
+select pg_temp.assert_denied('staff: cannot run the money math directly (only the trigger does)',
+  $q$ select quotes.compute_totals('{}'::jsonb) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('manager: reads the saved lists',
+  $q$ select 1 from quotes.catalog_items where name = 'rls-test item' $q$, 1);
+select pg_temp.assert_ok('manager: adds to a saved list (quotes.settings)',
+  $q$ insert into quotes.catalog_items (vertical, name, description, price)
+      values ('content', 'rls-test item 2', 'detail', 100) $q$);
+select pg_temp.assert_ok('manager: archives a saved item',
+  $q$ update quotes.catalog_items set active = false where id = 'cccccccc-0000-0000-0000-0000000000d1' $q$);
+select pg_temp.assert_denied('manager: cannot delete a saved item (removing is archiving)',
+  $q$ delete from quotes.catalog_items where id = 'cccccccc-0000-0000-0000-0000000000d1' $q$);
+select pg_temp.assert_ok('manager: adds a lead source',
+  $q$ insert into quotes.lead_sources (label) values ('rls-test lead 2') $q$);
+select pg_temp.assert_denied('manager: cannot delete a lead source',
+  $q$ delete from quotes.lead_sources where id = 'cccccccc-0000-0000-0000-0000000000c1' $q$);
+insert into quotes.quotes (customer_name) values ('rls-test lead quote');
+select pg_temp.assert_ok('manager: picks a lead source on a quote',
+  $q$ update quotes.quotes set lead_source_id = 'cccccccc-0000-0000-0000-0000000000c1'
+      where customer_name = 'rls-test lead quote' $q$);
+select pg_temp.assert_fk_denied('manager: a quote cannot name a lead source that does not exist',
+  $q$ update quotes.quotes set lead_source_id = gen_random_uuid()
+      where customer_name = 'rls-test lead quote' $q$);
+
+-- the trigger: a status flip or a note never recomputes a stored total …
+select pg_temp.assert_ok('manager: a status change on the old-style quote',
+  $q$ update quotes.quotes set status = 'sent', notes = 'rls-test'
+      where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+select pg_temp.assert_num('totals: a status change keeps the stored total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 999);
+-- … but writing a total, or the content, derives it from the lines. As the table's owner from here:
+-- the rules below hold for every writer, and what a client may write at all is the lockdown's (73)
+reset role;
+select pg_temp.assert_ok('totals: writes a total by hand',
+  $q$ update quotes.quotes set final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000000b1' $q$);
+select pg_temp.assert_num('totals: a hand-written total is replaced by the lines'' total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1180);
+select pg_temp.assert_num('totals: the subtotal is derived too',
+  (select subtotal from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b1'), 1000);
+select pg_temp.assert_ok('totals: creates a quote with lines and a made-up total',
+  $q$ insert into quotes.quotes (id, quote_number, customer_name, content, final_price, deposit_pct)
+      values ('cccccccc-0000-0000-0000-0000000000b2', 'RLS-TEST-NEW', 'rls-test new',
+              '{"layout":"verticals","items":[{"vertical":"venue","qty":"1","price":"1005"}],
+                "depositPct":"30","tweaks":{"showVat":false}}', 5, 99) $q$);
+select pg_temp.assert_num('totals: a new quote stores its lines'' total',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1005);
+select pg_temp.assert_num('totals: and its content''s deposit percent',
+  (select deposit_pct from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 30);
+select pg_temp.assert_ok('totals: creates a quote with no body yet',
+  $q$ insert into quotes.quotes (id, quote_number, customer_name, final_price)
+      values ('cccccccc-0000-0000-0000-0000000000b3', 'RLS-TEST-EMPTY', 'rls-test empty', 5) $q$);
+select pg_temp.assert_rows('totals: a quote with no lines has no total',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b3' and final_price is null $q$, 1);
+-- one quote takes both shapes of body below; the rule that a layout stays (71) has its own check
+alter table quotes.quotes disable trigger quotes_quotes_layout_stays;
+select pg_temp.assert_ok('totals: replaces a body with one that has no lines',
+  $q$ update quotes.quotes set content = '{"greeting":"x"}' where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_rows('totals: content without lines clears the stored total',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2' and final_price is null and deposit_pct is null $q$, 1);
+select pg_temp.assert_raises('totals: a body of more than 500 lines is refused',
+  $q$ update quotes.quotes set content = jsonb_build_object('items',
+        (select jsonb_agg(jsonb_build_object('qty', '1', 'price', '1')) from generate_series(1, 501)))
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, '500');
+select pg_temp.assert_raises('totals: a price of more than 200 characters is refused',
+  $q$ update quotes.quotes set content = jsonb_build_object('items',
+        jsonb_build_array(jsonb_build_object('qty', '1', 'price', repeat('x', 201))))
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+select pg_temp.assert_raises('totals: a huge JSON number is refused',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1e300,"price":1}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+select pg_temp.assert_raises('totals: a JSON number of more than twenty decimals is refused',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1e-300,"price":1}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ארוך');
+-- a vertical quote's quantities, prices and rates are numbers and nothing else (quotes.strict_num):
+-- a value that silently counted as 0 would be a wrong total. Quantities and prices have at most
+-- two decimals, as have the discount and the deposit, and the VAT rate three
+-- (quotes.strict_amount): a finer one is read differently by a browser
+select pg_temp.assert_raises('totals: a vertical quote refuses a price finer than the agora',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":200000,"price":0.00499999999999999999}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a quantity with three decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":"1.005","price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a discount finer than its column, never rounded',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000000}],"discountPct":12.3449999999999999999}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a deposit with three decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"depositPct":33.333}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_raises('totals: ...and a VAT rate with four decimals',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"vatRate":0.1785}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'ספרות');
+select pg_temp.assert_ok('totals: a VAT rate of three decimals is a rate the column stores',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"vatRate":0.175,"depositPct":"12.50"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...and is the rate the total is computed with',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1175);
+select pg_temp.assert_raises('totals: ...and a VAT switch that is not true or false',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":{"showVat":1e-400}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'כן או לא');
+select pg_temp.assert_raises('totals: ...a JSON null included',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":{"showVat":null}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'כן או לא');
+select pg_temp.assert_ok('totals: a vertical quote whose tweaks hold no switch is saved',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":1000}],"tweaks":"none"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...with VAT, the default',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1180);
+select pg_temp.assert_ok('totals: an old flat quote keeps any switch',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1,"price":1000}],"tweaks":{"showVat":0}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...read by its truthiness, as the old page read it',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1000);
+select pg_temp.assert_raises('totals: ...and a discount that is not a plain number',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"discountPct":"50 percent"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...and a deposit that is not a number at all',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":1,"price":10}],"depositPct":"abc"}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: a vertical quote refuses a price that is not a plain number',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":2,"price":"1,250"}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...a quantity that is missing',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_raises('totals: ...and a quantity that is true',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[{"vertical":"food","qty":true,"price":10}]}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$, 'שאינם מספר');
+select pg_temp.assert_ok('totals: saves a vertical quote the way the editor writes it',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[
+        {"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":1000},
+        {"id":"b","vertical":"food","name":"y","desc":"","qty":2.5,"price":99.9}],
+        "vatRate":0.18,"discountPct":10,"depositPct":30,"tweaks":{"showVat":true},
+        "terms":"","cancellation":""}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: the editor''s quote stores its total to the agora',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1327.23);
+select pg_temp.assert_ok('totals: an old flat quote still takes a price written as text',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":"1","price":"1,250 ₪"}],"tweaks":{"showVat":false}}'
+      where id = 'cccccccc-0000-0000-0000-0000000000b2' $q$);
+select pg_temp.assert_num('totals: ...read the way the old page read it',
+  (select final_price from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000000b2'), 1250);
+
+alter table quotes.quotes enable trigger quotes_quotes_layout_stays;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+
+-- what a new quote starts with is in the settings row (62 §6)
+select pg_temp.assert_rows('settings: the quote defaults carry the deposit, the VAT rate and both texts',
+  $q$ select 1 from quotes.settings
+      where quote_defaults ?& array['depositPct', 'vatRate', 'terms', 'cancellation']
+        and jsonb_typeof(quote_defaults -> 'depositPct') = 'number'
+        and length(quote_defaults ->> 'terms') > 0 $q$, 1);
+
+-- ---------------------------------------------------------------------
+--  The contract is built in the database (64_quotes_contract_template.sql).
+--  Savepoint: the template written here and the contracts built from it must
+--  not reach the sections below.
+-- ---------------------------------------------------------------------
+reset role;
+do $$
+declare bad text;
+  helpers text[] := array['quotes.is_text(jsonb,integer,integer)', 'quotes.contract_quote_keys()',
+                          'quotes.fact_text_ok(jsonb)', 'quotes.assert_clauses(jsonb)',
+                          'quotes.assert_template_facts(jsonb)', 'quotes.assert_contract_template(jsonb)',
+                          'quotes.check_contract_template()', 'quotes.contract_quote_facts(quotes.quotes)',
+                          'quotes.contract_appendix(quotes.quotes)', 'quotes.refreshed_content(jsonb,quotes.quotes)'];
+  doors   text[] := array['quotes.generate_contract(uuid,text)', 'quotes.save_contract_text(uuid,jsonb,jsonb)'];
+begin
+  select string_agg(r || ' → ' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r, unnest(helpers) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a contract helper is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a contract function is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  -- an overload left behind by an older version of the file would be a function nobody checks
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p
+  where p.pronamespace = 'quotes'::regnamespace
+    and p.proname in ('is_text', 'contract_quote_keys', 'fact_text_ok',
+                      'assert_clauses', 'assert_template_facts', 'assert_contract_template',
+                      'check_contract_template', 'contract_quote_facts', 'contract_appendix',
+                      'generate_contract', 'save_contract_text')
+    and p.oid::regprocedure::text <> all (helpers || doors);
+  if bad is not null then
+    raise exception 'FAIL: a contract function has an overload the matrix does not check: %', bad;
+  end if;
+  -- reading a contract is the select policy's alone: no FOR ALL policy on the table
+  select string_agg(policyname || ' (' || cmd || ')', ', ') into bad from pg_policies
+  where schemaname = 'quotes' and tablename = 'contracts' and cmd in ('ALL', 'SELECT') and policyname <> 'quotes_contracts_select';
+  if bad is not null then
+    raise exception 'FAIL: a policy other than quotes_contracts_select lets a role read contracts: %', bad;
+  end if;
+  raise notice 'ok: the contract helpers are closed to clients; the two doors are open to a signed-in user only';
+end $$;
+select pg_temp.assert_rows('contract template: seeded with clauses, in the customer page''s words',
+  $q$ select 1 from quotes.settings
+      where jsonb_array_length(contract_template -> 'clauses') >= 1
+        and contract_template ->> 'company' <> ''
+        and contract_template::text !~ 'המשכיר|השוכר|טבלת הפרטים' $q$, 1);
+
+-- The template's rules, held to the same vectors as the owner screens' mirror:
+-- app-src/src/modules/quotes/contract.test.ts reads the dollar-quoted block
+-- tagged `templates` below (the tag appears nowhere else in this file). Each
+-- vector is the base template with edits: [path, value], where a value
+-- {"$repeat": n} is n x's and {"$copies": n, "id": field} is n copies of the
+-- list's first element, its id field suffixed 1..n. "reserved" is the list of
+-- keys the quote fills; every one of them is refused as a template line's key.
+create function pg_temp.expand_template(base jsonb, edits jsonb) returns jsonb language plpgsql as $$
+declare t jsonb := base; e jsonb; path text[]; v jsonb; first jsonb;
+begin
+  for e in select * from jsonb_array_elements(coalesce(edits, '[]')) loop
+    path := string_to_array(e ->> 0, '.');
+    v := e -> 1;
+    if jsonb_typeof(v) = 'object' and v ? '$repeat' then
+      v := to_jsonb(repeat('x', (v ->> '$repeat')::int));
+    elsif jsonb_typeof(v) = 'object' and v ? '$copies' then
+      first := t #> path -> 0;
+      v := (select jsonb_agg(jsonb_set(first, array[v ->> 'id'], to_jsonb((first ->> (v ->> 'id')) || i)) order by i)
+            from generate_series(1, (v ->> '$copies')::int) i);
+    end if;
+    t := jsonb_set(t, path, v);
+  end loop;
+  return t;
+end $$;
+create function pg_temp.template_refused(t jsonb) returns boolean language plpgsql as $$
+begin
+  perform quotes.assert_contract_template(t);
+  return false;
+exception when raise_exception then
+  return true;
+end $$;
+create function pg_temp.assert_templates(spec jsonb) returns void language plpgsql as $$
+declare v jsonb; k text; n int := 0;
+begin
+  if quotes.contract_quote_keys() is distinct from
+     (select array_agg(r.key order by r.o) from jsonb_array_elements_text(spec -> 'reserved') with ordinality r(key, o)) then
+    raise exception 'FAIL: template vectors — "reserved" is not quotes.contract_quote_keys()';
+  end if;
+  for v in select * from jsonb_array_elements(spec -> 'vectors') loop
+    if pg_temp.template_refused(pg_temp.expand_template(spec -> 'base', v -> 'edits')) = (v ->> 'ok')::boolean then
+      raise exception 'FAIL: template vector — % — expected %', v ->> 'name',
+        case when (v ->> 'ok')::boolean then 'stored' else 'refused' end;
+    end if;
+    n := n + 1;
+  end loop;
+  for k in select * from jsonb_array_elements_text(spec -> 'reserved') loop
+    if not pg_temp.template_refused(jsonb_set(spec -> 'base', '{facts,0,key}', to_jsonb(k))) then
+      raise exception 'FAIL: template vector — a line keyed % is stored', k;
+    end if;
+  end loop;
+  raise notice 'ok: quotes.assert_contract_template agrees with % template vectors and % reserved keys',
+    n, jsonb_array_length(spec -> 'reserved');
+end $$;
+
+select pg_temp.assert_templates($templates$
+{"reserved": ["customer", "phone", "email", "eventDate", "hours", "eventType", "guests", "price", "paymentTerms"],
+ "base": {"company": "c", "signer": "", "declaration": "d",
+          "clauses": [{"id": "a", "title": "t", "text": "x"}],
+          "facts": [{"key": "cap", "label": "l", "value": "", "note": ""}]},
+ "vectors": [
+  {"name": "the base", "ok": true},
+  {"name": "company at its limit", "ok": true, "edits": [["company", {"$repeat": 200}]]},
+  {"name": "company over it", "ok": false, "edits": [["company", {"$repeat": 201}]]},
+  {"name": "company of spaces", "ok": false, "edits": [["company", "   "]]},
+  {"name": "signer at its limit", "ok": true, "edits": [["signer", {"$repeat": 120}]]},
+  {"name": "signer over it", "ok": false, "edits": [["signer", {"$repeat": 121}]]},
+  {"name": "declaration at its limit", "ok": true, "edits": [["declaration", {"$repeat": 2000}]]},
+  {"name": "declaration over it", "ok": false, "edits": [["declaration", {"$repeat": 2001}]]},
+  {"name": "no declaration", "ok": false, "edits": [["declaration", ""]]},
+  {"name": "no clauses", "ok": false, "edits": [["clauses", []]]},
+  {"name": "clauses at their limit", "ok": true, "edits": [["clauses", {"$copies": 60, "id": "id"}]]},
+  {"name": "clauses over it", "ok": false, "edits": [["clauses", {"$copies": 61, "id": "id"}]]},
+  {"name": "clause title at its limit", "ok": true, "edits": [["clauses.0.title", {"$repeat": 200}]]},
+  {"name": "clause title over it", "ok": false, "edits": [["clauses.0.title", {"$repeat": 201}]]},
+  {"name": "clause title of spaces", "ok": false, "edits": [["clauses.0.title", "   "]]},
+  {"name": "clause text at its limit", "ok": true, "edits": [["clauses.0.text", {"$repeat": 8000}]]},
+  {"name": "clause text over it", "ok": false, "edits": [["clauses.0.text", {"$repeat": 8001}]]},
+  {"name": "no clause text", "ok": false, "edits": [["clauses.0.text", ""]]},
+  {"name": "clause id at its limit", "ok": true, "edits": [["clauses.0.id", {"$repeat": 40}]]},
+  {"name": "clause id over it", "ok": false, "edits": [["clauses.0.id", {"$repeat": 41}]]},
+  {"name": "clause id in capitals", "ok": false, "edits": [["clauses.0.id", "A"]]},
+  {"name": "clause id with a space", "ok": false, "edits": [["clauses.0.id", "a b"]]},
+  {"name": "clause id of the alphabet's marks", "ok": true, "edits": [["clauses.0.id", "a_b-9"]]},
+  {"name": "two clauses under one id", "ok": false, "edits": [["clauses", {"$copies": 2, "id": "id"}], ["clauses.1.id", "a1"]]},
+  {"name": "no lines", "ok": true, "edits": [["facts", []]]},
+  {"name": "lines at their limit", "ok": true, "edits": [["facts", {"$copies": 30, "id": "key"}]]},
+  {"name": "lines over it", "ok": false, "edits": [["facts", {"$copies": 31, "id": "key"}]]},
+  {"name": "no line label", "ok": false, "edits": [["facts.0.label", ""]]},
+  {"name": "line label at its limit", "ok": true, "edits": [["facts.0.label", {"$repeat": 120}]]},
+  {"name": "line label over it", "ok": false, "edits": [["facts.0.label", {"$repeat": 121}]]},
+  {"name": "line value at its limit", "ok": true, "edits": [["facts.0.value", {"$repeat": 300}]]},
+  {"name": "line value over it", "ok": false, "edits": [["facts.0.value", {"$repeat": 301}]]},
+  {"name": "line note at its limit", "ok": true, "edits": [["facts.0.note", {"$repeat": 300}]]},
+  {"name": "line note over it", "ok": false, "edits": [["facts.0.note", {"$repeat": 301}]]},
+  {"name": "line key at its limit", "ok": true, "edits": [["facts.0.key", {"$repeat": 40}]]},
+  {"name": "line key over it", "ok": false, "edits": [["facts.0.key", {"$repeat": 41}]]},
+  {"name": "line key starting with a digit", "ok": false, "edits": [["facts.0.key", "1x"]]},
+  {"name": "line key with an underscore", "ok": true, "edits": [["facts.0.key", "x_1"]]},
+  {"name": "line key like a reserved one, not one", "ok": true, "edits": [["facts.0.key", "customerName"]]},
+  {"name": "two lines under one key", "ok": false, "edits": [["facts", {"$copies": 2, "id": "key"}], ["facts.1.key", "cap1"]]}
+ ]}
+$templates$::jsonb);
+
+savepoint quotes_contract;
+insert into quotes.quotes (id, quote_number, customer_name, phone, email, event_type, event_date, hours, guests,
+                           created_by, content)
+values ('cccccccc-0000-0000-0000-0000000000e1', 'RLS-TEST-CT', 'rls-test contract', '050-0000000',
+        'rls-test@levyam.test', 'rls-test event', '2027-03-05', '10:00–14:00', '25',
+        'aaaaaaaa-0000-0000-0000-000000000001',
+        '{"layout":"verticals","items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":1000}],
+          "vatRate":0.18,"depositPct":30,"tweaks":{"showVat":true},"terms":"","cancellation":""}'),
+       ('cccccccc-0000-0000-0000-0000000000e2', 'RLS-TEST-CT-OLD', 'rls-test old contract', '', '', '',
+        null, '', '', 'aaaaaaaa-0000-0000-0000-000000000001', '{}'),
+       ('cccccccc-0000-0000-0000-0000000000e3', 'RLS-TEST-CT-NONE', 'rls-test no contract', '', '', '',
+        null, '', '', 'aaaaaaaa-0000-0000-0000-000000000001', '{}');
+-- a contract the old client wrote: no "v", its own shape
+insert into quotes.contracts (id, quote_id, content)
+values ('cccccccc-0000-0000-0000-0000000000e4', 'cccccccc-0000-0000-0000-0000000000e2',
+        '{"data":{"customer":"rls-test old contract"},"clauses":[{"id":"k1","title":"t","text":"x"}],"fields":[]}');
+-- a quote that holds every detail fills a line for each reserved key, in the list's order
+select pg_temp.assert_rows('contract: the quote''s lines are quotes.contract_quote_keys(), in order',
+  $q$ select 1 from quotes.quotes q
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and (select array_agg(f ->> 'key' order by ord)
+             from jsonb_array_elements(quotes.contract_quote_facts(q)) with ordinality e(f, ord))
+            = quotes.contract_quote_keys() $q$, 1);
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot build a contract',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$);
+select pg_temp.assert_denied('anon cannot edit a contract''s text',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4', '[]', '[]') $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot build a contract (no quotes.contracts)',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$, '(quotes.contracts)');
+select pg_temp.assert_raises('staff: cannot edit a contract''s text',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4', '[]', '[]') $q$, '(quotes.contracts)');
+select pg_temp.assert_noop('staff: cannot change the contract template',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- a template that is not the shape is refused, whoever writes it
+select pg_temp.assert_raises('template: a key the template does not have is refused',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"}],"ownerSignature":"data:image/png;base64,AAAA"}' $q$,
+  'תבנית ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and a missing company name',
+  $q$ update quotes.settings set contract_template = '{"company":"  ","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"}]}' $q$, 'תבנית ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and no clauses at all',
+  $q$ update quotes.settings set contract_template =
+        '{"company":"c","signer":"","declaration":"d","facts":[],"clauses":[]}' $q$, 'בין סעיף אחד ל-60');
+select pg_temp.assert_raises('template: ...and a clause with a field of its own',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x","html":"<b>"}]}' $q$, 'סעיף בהסכם צריך כותרת');
+select pg_temp.assert_raises('template: ...and a clause whose title is only spaces',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"   ","text":"x"}]}' $q$, 'סעיף בהסכם צריך כותרת');
+select pg_temp.assert_raises('template: ...and two clauses under one id',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d","facts":[],
+        "clauses":[{"id":"a","title":"t","text":"x"},{"id":"a","title":"t2","text":"y"}]}' $q$, 'שני סעיפים בהסכם');
+select pg_temp.assert_raises('template: ...and a line posing as one the quote fills',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d",
+        "clauses":[{"id":"a","title":"t","text":"x"}],
+        "facts":[{"key":"price","label":"התמורה","value":"1","note":""}]}' $q$, 'שורה בעיקרי ההסכם צריכה');
+select pg_temp.assert_raises('template: ...and two lines under one key',
+  $q$ update quotes.settings set contract_template = '{"company":"c","signer":"","declaration":"d",
+        "clauses":[{"id":"a","title":"t","text":"x"}],
+        "facts":[{"key":"cap","label":"l","value":"1","note":""},{"key":"cap","label":"m","value":"2","note":""}]}' $q$,
+  'שתי שורות בעיקרי ההסכם');
+select pg_temp.assert_ok('manager: saves a template (quotes.settings)',
+  $q$ update quotes.settings set contract_template = '{"company":"rls-test בע״מ","signer":"rls signer",
+        "declaration":"rls declaration",
+        "clauses":[{"id":"a","title":"T1","text":"X1"},{"id":"b","title":"T2","text":"X2"}],
+        "facts":[{"key":"cap","label":"תקרה","value":"30","note":"n"}]}' $q$);
+
+-- building
+select pg_temp.assert_raises('contract: a quote that does not exist is refused',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000ef') $q$, 'ההצעה לא נמצאה');
+select pg_temp.assert_ok('manager: builds a contract from the template and the quote',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1') $q$);
+select pg_temp.assert_rows('contract: version 2, a draft, numbered after its quote, the template''s clauses',
+  $q$ select 1 from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and contract_number = 'C-RLS-TEST-CT'
+        and status = 'draft' and content -> 'v' = '2'
+        and content ->> 'company' = 'rls-test בע״מ' and content ->> 'customer' = 'rls-test contract'
+        and content ->> 'signer' = 'rls signer' and content ->> 'declaration' = 'rls declaration'
+        and jsonb_array_length(content -> 'clauses') = 2 and content #>> '{clauses,1,text}' = 'X2' $q$, 1);
+select pg_temp.assert_raises('contract: a second contract for the quote is refused, the first left alone',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'create') $q$, 'כבר יש הסכם');
+select pg_temp.assert_raises('contract: a way of building the function does not know is refused',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'replace') $q$, 'אופן בנייה לא מוכר');
+select pg_temp.assert_raises('contract: a quote with no contract has nothing to rebuild',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e3', 'rebuild') $q$, 'אין הסכם עדיין');
+select pg_temp.assert_rows('contract: Lev Yam''s signature is not copied into it',
+  $q$ select 1 from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and content::text ~ 'ownerSignature|data:image' $q$, 0);
+select pg_temp.assert_rows('contract: the quote''s lines come first, then the template''s, each marked',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and (select array_agg(f ->> 'key' order by ord)
+             from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, ord))
+            = array['customer','phone','email','eventDate','hours','eventType','guests','price','paymentTerms','cap']
+        and (select array_agg(f ->> 'src' order by ord)
+             from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, ord))
+            = array['quote','quote','quote','quote','quote','quote','quote','quote','quote','template'] $q$, 1);
+select pg_temp.assert_rows('contract: the date, the price and the payment terms read as the contract writes them',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'eventDate' and f ->> 'value' = '05/03/2027')
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'price'
+                      and f ->> 'value' = to_char(q.final_price, 'FM999,999,990') || ' ₪ (כולל מע״מ)')
+        and exists (select 1 from jsonb_array_elements(c.content -> 'facts') f
+                    where f ->> 'key' = 'paymentTerms'
+                      and f ->> 'value' = 'מקדמה 30% בהזמנה, היתרה ביום האירוע') $q$, 1);
+select pg_temp.assert_rows('contract: the appendix is the quote as it stood',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id
+      where q.id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and c.content #>> '{appendix,quote_number}' = 'RLS-TEST-CT'
+        and c.content #> '{appendix,content}' = q.content
+        and (c.content #>> '{appendix,final_price}')::numeric = q.final_price
+        and (c.content #>> '{appendix,deposit_pct}')::numeric = 30 $q$, 1);
+
+-- the owner's edit of one contract
+select pg_temp.assert_raises('contract text: a contract that does not exist is refused',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000ef', '[]', '[]') $q$, 'ההסכם לא נמצא');
+select pg_temp.assert_raises('contract text: no clauses is refused',
+  $q$ select quotes.save_contract_text(id, '[]', '[]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'בין סעיף אחד ל-60');
+select pg_temp.assert_raises('contract text: a line the quote fills cannot be edited',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"customer","value":"someone else","note":""}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_raises('contract text: ...nor a line the contract does not hold',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"nope","value":"1","note":""}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_raises('contract text: ...nor a line''s name or origin',
+  $q$ select quotes.save_contract_text(id, '[{"id":"a","title":"T1","text":"X1"}]',
+        '[{"key":"cap","value":"1","note":"","src":"quote"}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$, 'אפשר לשנות רק');
+select pg_temp.assert_ok('manager: marks the contract sent',
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: edits the contract''s clauses and a template line',
+  $q$ select quotes.save_contract_text(id,
+        '[{"id":"a","title":"T1","text":"X1 edited"},{"id":"new","title":"T3","text":"X3"}]',
+        '[{"key":"cap","value":"45","note":"agreed"}]') from quotes.contracts
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_rows('contract text: stored, the other lines untouched, and a sent contract is a draft again',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and status = 'draft' and sent_date is null
+        and content #>> '{clauses,0,text}' = 'X1 edited' and content #>> '{clauses,1,id}' = 'new'
+        and jsonb_array_length(content -> 'facts') = 10
+        and content #> '{facts,9}' = '{"key":"cap","label":"תקרה","value":"45","note":"agreed","src":"template"}'
+        and content #>> '{facts,0,value}' = 'rls-test contract' $q$, 1);
+
+-- the quote changed: refresh what it fills, keep the text
+select pg_temp.assert_ok('manager: the quote changes',
+  $q$ update quotes.quotes set customer_name = 'rls-test contract renamed', guests = ''
+      where id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: marks the contract sent again',
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' $q$);
+select pg_temp.assert_ok('manager: refreshes the contract from the quote, keeping its text',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'refresh') $q$);
+select pg_temp.assert_rows('contract: the quote''s lines and the appendix follow the quote; the edited text stays; a draft again',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1' and status = 'draft' and sent_date is null
+        and content ->> 'customer' = 'rls-test contract renamed'
+        and content #>> '{facts,0,value}' = 'rls-test contract renamed'
+        and content #>> '{appendix,customer_name}' = 'rls-test contract renamed'
+        and not exists (select 1 from jsonb_array_elements(content -> 'facts') f where f ->> 'key' = 'guests')
+        and content #>> '{clauses,0,text}' = 'X1 edited'
+        and content #> '{facts,8}' = '{"key":"cap","label":"תקרה","value":"45","note":"agreed","src":"template"}' $q$, 1);
+select pg_temp.assert_ok('manager: builds it again from the template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'rebuild') $q$);
+select pg_temp.assert_rows('contract: built again, the template''s text is back, and there is still one contract',
+  $q$ select 1 from quotes.contracts c
+      where quote_id = 'cccccccc-0000-0000-0000-0000000000e1'
+        and content #>> '{clauses,0,text}' = 'X1' and jsonb_array_length(content -> 'clauses') = 2
+        and content #>> '{facts,8,value}' = '30' $q$, 1);
+
+-- a contract the old client wrote
+select pg_temp.assert_raises('old contract: its text cannot be edited here',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-0000000000e4',
+        '[{"id":"a","title":"T1","text":"X1"}]', '[]') $q$, 'בתבנית הקודמת');
+select pg_temp.assert_raises('old contract: ...nor refreshed keeping its text',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e2', 'refresh') $q$, 'בתבנית הקודמת');
+select pg_temp.assert_ok('manager: builds the old contract again, from the template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e2', 'rebuild') $q$);
+select pg_temp.assert_rows('old contract: now version 2, same row, same number',
+  $q$ select 1 from quotes.contracts
+      where id = 'cccccccc-0000-0000-0000-0000000000e4' and contract_number = 'C-RLS-TEST-CT-OLD'
+        and content -> 'v' = '2' and not content ? 'data' and not content ? 'fields' $q$, 1);
+
+-- a signed contract (the seed's) is closed to both doors
+select pg_temp.assert_raises('signed contract: cannot be built again',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000001', 'rebuild') $q$, 'هذه الاتفاقية موقّعة');
+select pg_temp.assert_raises('signed contract: ...nor refreshed',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000001', 'refresh') $q$, 'هذه الاتفاقية موقّعة');
+select pg_temp.assert_raises('signed contract: ...nor its text edited',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-000000000002',
+        '[{"id":"a","title":"T1","text":"X1"}]', '[]') $q$, 'هذه الاتفاقية موقّعة');
+
+-- an empty template is stored, and nothing is built from it
+select pg_temp.assert_ok('manager: empties the template',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+select pg_temp.assert_raises('contract: nothing is built from an empty template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e3') $q$, 'תבנית ההסכם ריקה');
+select pg_temp.assert_rows('contract: ...and no row was left behind',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000000e3' $q$, 0);
+select pg_temp.assert_ok('contract: a refresh that keeps the text needs no template',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000e1', 'refresh') $q$);
+reset role;
+rollback to savepoint quotes_contract;
+
+-- a custom role with quotes.view only: reads the lists, cannot change them.
+-- Savepoint: the extra user/role must not change counts asserted later.
+reset role;
+savepoint quotes_reader;
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until,
+                        created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000007',
+        'authenticated', 'authenticated', 'rls-test-quotesreader@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-quotes-reader', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view'
+where r.key = 'rls-quotes-reader';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000007', id from core.roles where key = 'rls-quotes-reader';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000007');
+select pg_temp.assert_rows('quotes reader: sees the lead sources',
+  $q$ select 1 from quotes.lead_sources where id = 'cccccccc-0000-0000-0000-0000000000c1' $q$, 1);
+select pg_temp.assert_denied('quotes reader: cannot add a lead source (needs quotes.settings)',
+  $q$ insert into quotes.lead_sources (label) values ('rls-test nope') $q$);
+select pg_temp.assert_noop('quotes reader: cannot rename a saved item',
+  $q$ update quotes.catalog_items set name = 'x' where name = 'rls-test item 2' $q$);
+select pg_temp.assert_rows('quotes reader: reads the contract template',
+  $q$ select 1 from quotes.settings where contract_template <> '{}' $q$, 1);
+select pg_temp.assert_noop('quotes reader: cannot change the contract template (needs quotes.settings)',
+  $q$ update quotes.settings set contract_template = '{}' $q$);
+select pg_temp.assert_raises('quotes reader: cannot build a contract (needs quotes.contracts)',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000000b1') $q$, '(quotes.contracts)');
+-- the other way round: contracts without quotes.view must not read a quote through its contract
+reset role;
+delete from core.role_permissions
+where role_id = (select id from core.roles where key = 'rls-quotes-reader');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts'
+where r.key = 'rls-quotes-reader';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000007');
+select pg_temp.assert_raises('contracts without quotes.view: cannot build a contract, which reads the whole quote',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-000000000003'::uuid) $q$, '(quotes.view)');
+select pg_temp.assert_rows('contracts without quotes.view: reads no contract',
+  $q$ select 1 from quotes.contracts $q$, 0);
+select pg_temp.assert_denied('contracts without quotes.view: ...nor through an update that returns it',
+  $q$ update quotes.contracts set status = status where id = 'cccccccc-0000-0000-0000-000000000002' returning content $q$);
+select pg_temp.assert_raises('contracts without quotes.view: cannot mark a contract sent, which returns it whole',
+  $q$ select quotes.set_contract_status('cccccccc-0000-0000-0000-000000000002'::uuid, 'sent') $q$, '(quotes.view)');
+select pg_temp.assert_raises('contracts without quotes.view: cannot edit a contract''s text, which returns it whole',
+  $q$ select quotes.save_contract_text('cccccccc-0000-0000-0000-000000000002'::uuid, '[]', '[]') $q$, '(quotes.view)');
+reset role;
+rollback to savepoint quotes_reader;
+
+-- =====================================================================
+--  SHARING — published versions and the private link (65_quotes_share.sql).
+--  The link functions are the Edge Function's alone (service_role); the
+--  owner's three doors need quotes.manage and quotes.view. Every link call
+--  below passes a fresh address, so only the rate section meets a cap.
+-- =====================================================================
+reset role;
+savepoint quotes_share;
+-- the Israeli date, as quotes.local_today() reads it (a helper no client may call)
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.version_immutable()', 'quotes.local_today()', 'quotes.new_link_token()',
+                          'quotes.version_doc(quotes.quotes)', 'quotes.link_take(text,integer)',
+                          'quotes.jstr(jsonb)', 'quotes.share_closed(quotes.quotes)', 'quotes.version_doc_problem(jsonb)',
+                          'quotes.link_open(text,text,integer)'];
+  doors   text[] := array['quotes.publish_version(uuid,integer,text)', 'quotes.set_share_link(uuid,text)',
+                          'quotes.extend_validity(uuid,date)', 'quotes.version_changes(uuid)'];
+  links   text[] := array['quotes.link_view(text,text)', 'quotes.link_seen(text,text,integer)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a sharing helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an owner door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in ('publish_version', 'set_share_link', 'extend_validity', 'version_changes', 'link_view', 'link_seen', 'link_open')
+    and p.oid::regprocedure::text <> all (doors || links || array['quotes.link_open(text,text,integer)']);
+  if bad is not null then
+    raise exception 'FAIL: a sharing function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(t || ':' || r || ':' || priv, ', ') into bad
+  from unnest(array['quotes.quote_versions', 'quotes.share_links', 'quotes.link_rate']) t,
+       unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where has_table_privilege(r, t, priv)
+    and not (r = 'authenticated' and priv = 'SELECT' and t in ('quotes.quote_versions', 'quotes.share_links'));
+  if bad is not null then
+    raise exception 'FAIL: a sharing table is writable, or link_rate readable, by a client role: %', bad;
+  end if;
+  select string_agg(c.relname, ', ') into bad from pg_class c
+  where c.oid in ('quotes.quote_versions'::regclass, 'quotes.share_links'::regclass, 'quotes.link_rate'::regclass)
+    and not c.relrowsecurity;
+  if bad is not null then
+    raise exception 'FAIL: RLS is off on %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes'
+             and tablename in ('quote_versions', 'share_links', 'link_rate') and cmd <> 'SELECT') then
+    raise exception 'FAIL: a sharing table has a client write policy';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'link_rate') then
+    raise exception 'FAIL: link_rate has a policy';
+  end if;
+  -- the Edge Function's role reaches the two link functions and nothing else of the module
+  -- has_*_privilege counts grants to PUBLIC and column grants too (the role bypasses RLS: any
+  -- privilege on a table would be a read of all of it)
+  select string_agg(c.oid::regclass::text, ', ') into bad
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  where n.nspname = 'quotes' and (
+    (c.relkind in ('r', 'p', 'v', 'm', 'f')
+       and (has_table_privilege('service_role', c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+            or has_any_column_privilege('service_role', c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')))
+    or (c.relkind = 'S' and has_sequence_privilege('service_role', c.oid, 'USAGE,SELECT,UPDATE')));
+  if bad is not null then
+    raise exception 'FAIL: service_role holds a privilege on a quotes table: %', bad;
+  end if;
+  if has_schema_privilege('service_role', 'quotes', 'CREATE') then
+    raise exception 'FAIL: service_role can create objects in the quotes schema';
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes' and has_function_privilege('service_role', p.oid, 'execute')
+    and p.oid not in ('quotes.link_view(text,text)'::regprocedure, 'quotes.link_seen(text,text,integer)'::regprocedure,
+                      -- the conversation's two (66_quotes_comments.sql)
+                      'quotes.link_comment(text,text,integer,text,text,text)'::regprocedure,
+                      'quotes.link_request(text,text,integer,text,text,text)'::regprocedure,
+                      -- the agreement's (67_quotes_agreement.sql)
+                      'quotes.link_approve(text,text,integer,text)'::regprocedure,
+                      -- the signing's (68_quotes_signing.sql)
+                      'quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'::regprocedure);
+  if bad is not null then
+    raise exception 'FAIL: service_role can run a quotes function besides the link functions: %', bad;
+  end if;
+  raise notice 'ok: the sharing helpers and the link functions are closed to clients; the doors are open to a signed-in user; the tables are read-only to clients';
+end $$;
+
+-- a vertical quote with a phone and an e-mail, an old flat one, an empty one
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005a1', 'RLS-TEST-SH', 'rls-test share', 'rls contact',
+        '050-1111111', 'rls@share.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"l1","vertical":"venue","name":"rls venue","desc":"d","qty":1,"price":100},
+           {"id":"l2","vertical":"food","name":"rls food","desc":"","qty":"2","price":10}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30,"tweaks":{"showVat":true},"terms":"t","cancellation":"c"}'),
+       ('cccccccc-0000-0000-0000-0000000005a2', 'RLS-TEST-SH-FLAT', 'rls-test flat', '', '', '', '', null, '', '',
+        '{"items":[{"id":"a","desc":"x","qty":"1","price":"5"}]}'),
+       ('cccccccc-0000-0000-0000-0000000005a3', 'RLS-TEST-SH-EMPTY', 'rls-test empty', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[]}');
+update quotes.settings set sharing_enabled = false, validity_days = 14;
+
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read a published version',
+  $q$ select 1 from quotes.quote_versions $q$);
+select pg_temp.assert_denied('anon cannot call the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', '') $q$);
+select pg_temp.assert_denied('anon cannot publish',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot publish (no quotes.manage)',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot ask what a new version would change',
+  $q$ select quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot make a link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot extend a quote''s validity',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', current_date + 3) $q$, '(quotes.manage)');
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot call the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', '') $q$);
+select pg_temp.assert_denied('owner: ...nor say a version was seen',
+  $q$ select quotes.link_seen('AAAAAAAAAAAAAAAAAAAAAA', '', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor the helper behind both',
+  $q$ select quotes.link_open('AAAAAAAAAAAAAAAAAAAAAA', '', null) $q$);
+select pg_temp.assert_denied('owner: cannot write a version directly',
+  $q$ insert into quotes.quote_versions (quote_id, version, doc)
+      values ('cccccccc-0000-0000-0000-0000000005a1', 1, '{}') $q$);
+select pg_temp.assert_denied('owner: ...nor a link',
+  $q$ insert into quotes.share_links (quote_id, token)
+      values ('cccccccc-0000-0000-0000-0000000005a1', 'AAAAAAAAAAAAAAAAAAAAAA') $q$);
+select pg_temp.assert_denied('owner: ...nor read the rate counters',
+  $q$ select 1 from quotes.link_rate $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an old flat quote cannot be shared',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a2', 0) $q$, 'לפי תחומים');
+select pg_temp.assert_raises('publish: ...nor a quote with no lines',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אין שורות');
+select pg_temp.assert_raises('publish: a screen that expects a version that is not there is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 1) $q$, 'גרסה חדשה יותר');
+select pg_temp.assert_raises('publish: a note longer than 300 characters is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, repeat('x', 301)) $q$, '300');
+select pg_temp.assert_raises('link: none before a version is published',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, 'פרסמו גרסה');
+select pg_temp.assert_rows('changes: none before the first version',
+  $q$ select 1 where quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') is null $q$, 1);
+select pg_temp.assert_ok('manager: publishes the quote',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0, '  first  ') $q$);
+select pg_temp.assert_rows('publish: version 1, the note trimmed, the quote sent and valid for 14 days',
+  $q$ select 1 from quotes.quote_versions v join quotes.quotes q on q.id = v.quote_id
+      where v.quote_id = 'cccccccc-0000-0000-0000-0000000005a1' and v.version = 1 and v.change_note = 'first'
+        and q.status = 'sent' and q.valid_until = pg_temp.il_today() + 14 $q$, 1);
+select pg_temp.assert_rows('publish: the version holds the details, the lines and the database''s totals — never the phone or the e-mail',
+  $q$ select 1 from quotes.quote_versions v join quotes.quotes q on q.id = v.quote_id
+      where v.quote_id = 'cccccccc-0000-0000-0000-0000000005a1'
+        and v.doc ->> 'customer' = 'rls-test share' and v.doc ->> 'hours' = '09:00–16:00'
+        and jsonb_array_length(v.doc -> 'lines') = 2 and v.doc #> '{lines,1,qty}' = '2'
+        and (v.doc #>> '{totals,total}')::numeric = q.final_price and q.final_price = 141.6
+        and not v.doc ? 'phone' and not v.doc ? 'email' and not v.doc ? 'notes'
+        and position('050-1111111' in v.doc::text) = 0 and position('rls@share.test' in v.doc::text) = 0 $q$, 1);
+select pg_temp.assert_rows('changes: none right after publishing',
+  $q$ select 1 where quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') is null $q$, 1);
+select pg_temp.assert_denied('manager: cannot change a published version',
+  $q$ update quotes.quote_versions set doc = '{}' $q$);
+select pg_temp.assert_raises('link: an action the function does not know is refused',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'delete') $q$, 'פעולה לא מוכרת');
+select pg_temp.assert_raises('link: there is nothing to switch off before one was made',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'disable') $q$, 'אין קישור');
+do $$
+declare a text; b text;
+begin
+  select token into a from quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create');
+  select token into b from quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create');
+  if a !~ '^[A-Za-z0-9_-]{22}$' or a is distinct from b then
+    raise exception 'FAIL: link: a second create replaced the token (% / %)', a, b;
+  end if;
+  raise notice 'ok: link: made once, 22 URL-safe characters; a second create returns the same link';
+end $$;
+select pg_temp.assert_rows('manager: reads the link (quotes.manage + quotes.view)',
+  $q$ select 1 from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' $q$, 1);
+-- the working copy moves on; the customer keeps seeing version 1
+select pg_temp.assert_ok('manager: edits the quote after publishing',
+  $q$ update quotes.quotes set customer_name = 'rls-test share renamed'
+      where id = 'cccccccc-0000-0000-0000-0000000005a1' $q$);
+select pg_temp.assert_rows('changes: after an edit, version 1 against the quote now — never the phone or the e-mail',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share' and c #>> '{now,customer}' = 'rls-test share renamed'
+        and position('050-1111111' in c::text) = 0 and position('rls@share.test' in c::text) = 0 $q$, 1);
+select pg_temp.assert_raises('publish: a stale screen cannot publish over version 1',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 0) $q$, 'גרסה חדשה יותר');
+
+reset role;
+select pg_temp.assert_raises('a published version is unchangeable even for the table''s owner',
+  $q$ update quotes.quote_versions set change_note = 'x' $q$, 'אינה משתנה');
+
+-- the link, as the Edge Function calls it. The counters start empty: a local stack keeps the
+-- last ten minutes of real calls, and this block counts what its own calls write.
+delete from quotes.link_rate;
+create function pg_temp.lv(qid uuid) returns jsonb language sql as $$
+  select quotes.link_view((select token from quotes.share_links where quote_id = qid), gen_random_uuid()::text)
+$$;
+select pg_temp.assert_rows('link: with sharing switched off, a real link answers like an unknown one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.assert_rows('link: ...and switched off, nothing is written (no rate counter)',
+  $q$ select 1 from quotes.link_rate $q$, 0);
+update quotes.settings set sharing_enabled = true;
+select pg_temp.assert_rows('link: opens version 1 — the published copy, not the working one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @>
+        '{"state":"open","version":1,"note":"first","doc":{"customer":"rls-test share"}}'
+      and pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') ->> 'validUntil' = (pg_temp.il_today() + 14)::text
+      and position('050-1111111' in pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1')::text) = 0 $q$, 1);
+select pg_temp.assert_rows('link: an unknown token, a malformed one and none at all answer not_found',
+  $q$ select 1 where quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', 'x1') = '{"error":"not_found"}'
+      and quotes.link_view('short', 'x2') = '{"error":"not_found"}'
+      and quotes.link_view(null, 'x3') = '{"error":"not_found"}'
+      and quotes.link_view((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1') || 'A', 'x4')
+          = '{"error":"not_found"}' $q$, 1);
+select pg_temp.assert_rows('link: "seen" of a version that is not the latest is stale; of the latest, recorded',
+  $q$ select 1 where quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x5', 2)
+          = '{"error":"stale"}'
+      and quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x6', null)
+          = '{"error":"not_found"}'
+      and quotes.link_seen((select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'), 'x7', 1)
+          = '{"ok":true}' $q$, 1);
+select pg_temp.assert_rows('link: the version seen is on the link',
+  $q$ select 1 from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1'
+      and seen_version = 1 and seen_at is not null $q$, 1);
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role calls the link function',
+  $q$ select quotes.link_view('AAAAAAAAAAAAAAAAAAAAAA', 'x9') $q$);
+select pg_temp.assert_denied('...and reads no table: the two functions are all it has',
+  $q$ select 1 from quotes.share_links $q$);
+select pg_temp.assert_denied('...nor calls the helper behind them',
+  $q$ select quotes.link_open('AAAAAAAAAAAAAAAAAAAAAA', '', null) $q$);
+reset role;
+
+-- switching off, and replacing
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: switches the link off',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'disable') $q$);
+reset role;
+select pg_temp.assert_rows('link: a switched-off link answers like an unknown one',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: switches it on again',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'enable') $q$);
+reset role;
+create temp table rls_old_token as
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: replaces the link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'replace') $q$);
+select pg_temp.assert_ok('manager: publishes version 2',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 1, '') $q$);
+reset role;
+select pg_temp.assert_rows('link: the old address is dead, the new one opens version 2 with the new name, nothing marked seen',
+  $q$ select 1 from quotes.share_links l
+      where l.quote_id = 'cccccccc-0000-0000-0000-0000000005a1' and l.enabled and l.seen_version is null
+        and l.token <> (select token from rls_old_token)
+        and quotes.link_view((select token from rls_old_token), 'x8') = '{"error":"not_found"}'
+        and pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @>
+            '{"state":"open","version":2,"doc":{"customer":"rls-test share renamed"}}' $q$, 1);
+
+-- what changed is counted from the version the customer opened, not from one they skipped
+savepoint changes;
+update quotes.quotes set guests = '26' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+update quotes.share_links set seen_version = 1 where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('changes: version 2 not opened — counted from version 1, which was',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share' and c #>> '{now,guests}' = '26' $q$, 1);
+reset role;
+update quotes.share_links set seen_version = null where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('changes: nothing opened — counted from the latest',
+  $q$ select 1 from quotes.version_changes('cccccccc-0000-0000-0000-0000000005a1') c
+      where c #>> '{before,customer}' = 'rls-test share renamed' $q$, 1);
+reset role;
+rollback to savepoint changes;
+
+-- validity
+update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: past its valid-until date the quote still opens, read-only (expired)',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"expired","version":2}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an expired quote is extended first',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'תוקף ההצעה עבר');
+select pg_temp.assert_ok('manager: the lazy sweep runs',
+  $q$ select quotes.auto_expire() $q$);
+select pg_temp.assert_rows('validity: the sweep expires a published quote past its date',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1' and status = 'expired' $q$, 1);
+select pg_temp.assert_raises('validity: not to a day that has passed',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() - 1) $q$, 'בין היום לשנה');
+select pg_temp.assert_raises('validity: ...nor more than a year ahead',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 366) $q$, 'בין היום לשנה');
+select pg_temp.assert_ok('manager: extends the validity of the expired quote',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 7) $q$);
+select pg_temp.assert_rows('validity: extending reopens it — sent again, valid for a week',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1'
+      and status = 'sent' and valid_until = pg_temp.il_today() + 7 $q$, 1);
+select pg_temp.assert_ok('manager: extends a quote never published',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a3', pg_temp.il_today() + 7) $q$);
+reset role;
+select pg_temp.assert_rows('link: an extended quote is open again',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"open"}' $q$, 1);
+update quotes.quotes set sent_date = current_date - 30 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.auto_expire();
+reset role;
+select pg_temp.assert_rows('validity: a published quote follows its date, not the seven-day rule',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005a1' and status = 'sent' $q$, 1);
+
+-- what closes a link
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: an archived quote answers not_found',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+update quotes.quotes set archived = false, event_date = current_date - 31 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: ...and so does one whose event was more than 30 days ago',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+update quotes.quotes set event_date = pg_temp.il_today() - 30 where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: ...while 30 days after the event it still opens',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') @> '{"state":"open"}' $q$, 1);
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: a declined quote answers not_found',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') = '{"error":"not_found"}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a declined quote is not published',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'שנדחתה');
+select pg_temp.assert_raises('validity: ...nor extended',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 3) $q$, 'שנדחתה');
+reset role;
+update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+
+-- rate limits: per caller 30 a minute, per link 60, nothing for everyone
+delete from quotes.link_rate;
+create function pg_temp.lv_from(qid uuid, ip text) returns jsonb language sql as $$
+  select quotes.link_view((select token from quotes.share_links where quote_id = qid), ip)
+$$;
+do $$
+declare
+  i integer;
+  r jsonb;
+  s1 constant uuid := 'cccccccc-0000-0000-0000-0000000005a1';
+begin
+  for i in 1..30 loop
+    r := pg_temp.lv_from(s1, 'rl-a');
+    if not r ? 'state' then
+      raise exception 'FAIL: rate: ask % from one address was refused: %', i, r;
+    end if;
+  end loop;
+  if pg_temp.lv_from(s1, 'rl-a') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a 31st ask from one address in a minute was answered';
+  end if;
+  if not pg_temp.lv_from(s1, 'rl-b') ? 'state' then
+    raise exception 'FAIL: rate: another address was refused with the first';
+  end if;
+  -- 31 asks of this link were answered so far; 29 more make 60, the cap
+  for i in 1..29 loop
+    r := pg_temp.lv_from(s1, 'rl-c' || i);
+    if not r ? 'state' then
+      raise exception 'FAIL: rate: ask % of the link (from a new address) was refused: %', i, r;
+    end if;
+  end loop;
+  if pg_temp.lv_from(s1, 'rl-d') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a 61st ask of one link in a minute was answered';
+  end if;
+  -- an address nobody has is counted exactly like a real one: 60, then refused
+  for i in 1..60 loop
+    r := quotes.link_view('ZZZZZZZZZZZZZZZZZZZZZZ', 'rl-u' || i);
+    if r <> '{"error":"not_found"}' then
+      raise exception 'FAIL: rate: ask % of an unknown address answered %', i, r;
+    end if;
+  end loop;
+  if quotes.link_view('ZZZZZZZZZZZZZZZZZZZZZZ', 'rl-u61') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: an unknown address is not counted like a known one (tells them apart)';
+  end if;
+  -- nothing counts for everyone: a flood of guesses never shuts a real link
+  if exists (select 1 from quotes.link_rate where bucket = 'all') then
+    raise exception 'FAIL: rate: an ask was counted for everyone';
+  end if;
+  raise notice 'ok: rate: 30 asks a minute from one caller, 60 for one address asked for, known or not; nothing for everyone';
+end $$;
+select pg_temp.assert_rows('rate: the address is kept as a hash only',
+  $q$ select 1 from quotes.link_rate where position('rl-' in bucket) > 0 $q$, 0);
+-- a switched-off link is counted exactly as an unknown one: 60 a minute, then refused
+delete from quotes.link_rate;
+insert into quotes.share_links (quote_id, token, enabled)
+values ('cccccccc-0000-0000-0000-0000000005a3', 'OFFOFFOFFOFFOFFOFFOFF0', false);
+do $$
+begin
+  for i in 1..60 loop
+    if quotes.link_view('OFFOFFOFFOFFOFFOFFOFF0', 'rl-o' || i) <> '{"error":"not_found"}' then
+      raise exception 'FAIL: rate: ask % of a switched-off link did not answer like an unknown one', i;
+    end if;
+  end loop;
+  if quotes.link_view('OFFOFFOFFOFFOFFOFFOFF0', 'rl-o61') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: rate: a switched-off link is not counted like an unknown one';
+  end if;
+  raise notice 'ok: rate: a switched-off link is counted and refused exactly as an unknown one';
+end $$;
+delete from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005a3';
+-- a caller the function could not read (none sent) shares no count with the others like it:
+-- only the address asked for is counted
+delete from quotes.link_rate;
+do $$
+begin
+  for i in 1..40 loop
+    if not pg_temp.lv_from('cccccccc-0000-0000-0000-0000000005a1', null) ? 'state' then
+      raise exception 'FAIL: rate: ask % without a caller was refused', i;
+    end if;
+  end loop;
+  if exists (select 1 from quotes.link_rate where bucket like 'ip:%') then
+    raise exception 'FAIL: rate: an ask without a caller was counted as a caller';
+  end if;
+  raise notice 'ok: rate: asks without a readable caller share no count';
+end $$;
+delete from quotes.link_rate;
+-- 700 guesses this minute, each from its own caller: the real link still opens
+do $$ begin perform quotes.link_view(rpad('G' || g, 22, 'x'), 'rl-g' || g) from generate_series(1, 700) g; end $$;
+select pg_temp.assert_rows('rate: after a flood of guesses from many callers, a real link still opens',
+  $q$ select 1 where pg_temp.lv_from('cccccccc-0000-0000-0000-0000000005a1', 'rl-f') ? 'state' $q$, 1);
+delete from quotes.link_rate;
+
+-- a version the customer's page could not read is never published (link/read.ts's limits);
+-- a credit line within a total of zero or more (68 refuses a total below zero)
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"n1","vertical":"venue","name":"n","desc":"","qty":1,"price":-5},
+    {"id":"n2","vertical":"venue","name":"m","desc":"","qty":1,"price":10}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a line with a negative price is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'שאי אפשר לפרסם');
+reset role;
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"d1","vertical":"venue","name":"a","desc":"","qty":1,"price":5},
+    {"id":"d1","vertical":"food","name":"b","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: two lines with one id are refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'שאי אפשר לפרסם');
+reset role;
+update quotes.quotes set customer_name = repeat('x', 301), content = '{"layout":"verticals","items":[
+    {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: a customer name past 300 characters is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'פרט ארוך מדי');
+reset role;
+update quotes.quotes set customer_name = 'rls-test empty', event_date = '12026-01-01'
+where id = 'cccccccc-0000-0000-0000-0000000005a3';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: an event date past the year 9999 is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, 'אינו תאריך תקין');
+reset role;
+update quotes.quotes set event_date = null where id = 'cccccccc-0000-0000-0000-0000000005a3';
+update quotes.quotes set customer_name = 'rls-test empty' where id = 'cccccccc-0000-0000-0000-0000000005a3';
+-- a discount above 100% (a negative total) never reaches publishing: 68 refuses to store it
+select pg_temp.assert_raises('money: a discount above 100% (a negative total) is not stored',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[
+        {"id":"c1","vertical":"venue","name":"a","desc":"","qty":1,"price":5}],"vatRate":0.18,"discountPct":150,"depositPct":30}'
+      where id = 'cccccccc-0000-0000-0000-0000000005a3' $q$, 'מתחת לאפס');
+select pg_temp.assert_rows('publish: ...and nothing of the refused ones was kept',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005a3' $q$, 0);
+
+do $$
+begin
+  update quotes.quotes set valid_until = '12026-01-01' where id = 'cccccccc-0000-0000-0000-0000000005a1';
+  raise exception 'FAIL: valid_until: a direct write of a day the page cannot read was stored';
+exception when check_violation then
+  raise notice 'ok: valid_until: a direct write of a day the page cannot read is refused';
+end $$;
+
+-- a quote answered before its validity ran out stays open on the link (as the sweep keeps it);
+-- a published quote is approved by both sides' approvals (67), written here directly
+insert into quotes.approvals (quote_id, version, side, method, name, note)
+select 'cccccccc-0000-0000-0000-0000000005a1', max(version), s, m, n, x
+from quotes.quote_versions, (values ('owner', 'owner', null, null), ('customer', 'owner_manual', null, 'rls')) a(s, m, n, x)
+where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' group by s, m, n, x;
+update quotes.quotes set status = 'approved', valid_until = pg_temp.il_today() - 1
+where id = 'cccccccc-0000-0000-0000-0000000005a1';
+select pg_temp.assert_rows('link: an approved quote past its validity still opens, not as expired',
+  $q$ select 1 where pg_temp.lv('cccccccc-0000-0000-0000-0000000005a1') ->> 'state' = 'open' $q$, 1);
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005a1';
+update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() + 3
+where id = 'cccccccc-0000-0000-0000-0000000005a1';
+
+-- signing closes the quote to publishing and to a new validity
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005a1', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('publish: after signing a change is a new quote',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a1', 2) $q$, 'ההסכם נחתם');
+select pg_temp.assert_raises('validity: ...and there is no validity to extend',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a1', pg_temp.il_today() + 3) $q$, 'ההסכם נחתם');
+reset role;
+
+-- a role with quotes.manage but not quotes.view: the doors copy or return the whole quote
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-sharemanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-share-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-share-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-share-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot publish (it copies the whole quote)',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005a3', 0) $q$, '(quotes.view)');
+select pg_temp.assert_raises('no quotes.view: ...nor asks whether there is something to publish',
+  $q$ select quotes.publish_due('cccccccc-0000-0000-0000-0000000005a3') $q$, '(quotes.view)');
+select pg_temp.assert_raises('no quotes.view: ...nor whether a contract is behind its quote',
+  $q$ select quotes.contract_stale(gen_random_uuid()) $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot touch the link',
+  $q$ select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005a1', 'create') $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot extend the validity',
+  $q$ select quotes.extend_validity('cccccccc-0000-0000-0000-0000000005a3', pg_temp.il_today() + 3) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads no link and no version',
+  $q$ select 1 from quotes.share_links union all select 1 from quotes.quote_versions $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-share-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-share-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the versions',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005a1' $q$, 2);
+select pg_temp.assert_rows('view without manage: ...but not the link (its token opens the customer''s page)',
+  $q$ select 1 from quotes.share_links $q$, 0);
+reset role;
+rollback to savepoint quotes_share;
+
+-- =====================================================================
+--  CONVERSATION — comments and change requests on a shared quote
+--  (66_quotes_comments.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_talk;
+-- (the SHARING block's helper went with its savepoint)
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.talk_trim(text)', 'quotes.link_turn(uuid,text,integer)', 'quotes.talk_text_problem(text,integer,boolean)', 'quotes.anchor_shown(uuid,jsonb,text)', 'quotes.link_name_problem(text)',
+                          'quotes.request_problem(text,text,text)', 'quotes.link_talk(uuid,integer,boolean)',
+                          'quotes.link_write_gate(text,text,integer)'];
+  doors   text[] := array['quotes.post_reply(uuid,text,text)', 'quotes.set_thread_resolved(uuid,text,boolean)',
+                          'quotes.decide_request(bigint,boolean)'];
+  links   text[] := array['quotes.link_view(text,text)', 'quotes.link_comment(text,text,integer,text,text,text)',
+                          'quotes.link_request(text,text,integer,text,text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a conversation helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run a conversation helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a conversation door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    -- every name the lists hold: a function added to them is checked for overloads too
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: a conversation function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(t || ':' || r || ':' || priv, ', ') into bad
+  from unnest(array['quotes.comments', 'quotes.comment_threads', 'quotes.change_requests']) t,
+       unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, t, priv) or (priv in ('INSERT', 'UPDATE', 'REFERENCES')
+                                              and has_any_column_privilege(r, t, priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: a conversation table is writable by a client role: %', bad;
+  end if;
+  if has_table_privilege('anon', 'quotes.comments', 'SELECT') then
+    raise exception 'FAIL: anon can read the conversation';
+  end if;
+  select string_agg(c.relname, ', ') into bad from pg_class c
+  where c.oid in ('quotes.comments'::regclass, 'quotes.comment_threads'::regclass, 'quotes.change_requests'::regclass)
+    and not c.relrowsecurity;
+  if bad is not null then
+    raise exception 'FAIL: RLS is off on %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes'
+             and tablename in ('comments', 'comment_threads', 'change_requests') and cmd <> 'SELECT') then
+    raise exception 'FAIL: a conversation table has a client write policy';
+  end if;
+  raise notice 'ok: the conversation''s helpers and link functions are closed to clients; its doors are open to a signed-in user; its tables are read-only to clients';
+end $$;
+
+-- a published vertical quote with two lines, and one never published
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'RLS-TEST-TK', 'rls-test talk', 'rls contact',
+        '050-2222222', 'rls@talk.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"t1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100},
+           {"id":"t2","vertical":"food","name":"rls food","desc":"","qty":2,"price":10}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000005b2', 'RLS-TEST-TK-DRAFT', 'rls-test draft', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[{"id":"u1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005b1', 0, '');
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005b1', 'create');
+reset role;
+
+-- the Edge Function's calls, each in a fresh minute and from a fresh address
+-- (the limits are tested on their own below)
+create function pg_temp.tk() returns text language sql as $$
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+$$;
+create function pg_temp.lc(ver integer, anchor text, body text, nm text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_comment(pg_temp.tk(), gen_random_uuid()::text, ver, anchor, body, nm)
+$$;
+create function pg_temp.lr(ver integer, field text, a text, b text default '') returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_request(pg_temp.tk(), gen_random_uuid()::text, ver, field, a, b)
+$$;
+create function pg_temp.talk() returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.tk(), gen_random_uuid()::text) -> 'talk'
+$$;
+
+-- who may do what
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the messages',
+  $q$ select 1 from quotes.comments $q$);
+select pg_temp.assert_denied('anon cannot read the change requests',
+  $q$ select 1 from quotes.change_requests $q$);
+select pg_temp.assert_denied('anon cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+select pg_temp.assert_denied('anon cannot write as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'general', 'x', 'y') $q$);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff (no quotes.view): reads no message, thread or request',
+  $q$ select 1 from quotes.comments union all select 1 from quotes.comment_threads
+      union all select 1 from quotes.change_requests $q$, 0);
+select pg_temp.assert_raises('staff: cannot answer (no quotes.manage)',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot mark a thread handled',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: cannot decide a request',
+  $q$ select quotes.decide_request(1, true) $q$, '(quotes.manage)');
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot write as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'general', 'x', 'y') $q$);
+select pg_temp.assert_denied('owner: ...nor ask for a change as the customer',
+  $q$ select quotes.link_request('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'guests', '9', '') $q$);
+select pg_temp.assert_denied('owner: ...nor call the gate behind both',
+  $q$ select quotes.link_write_gate('AAAAAAAAAAAAAAAAAAAAAA', '', 1) $q$);
+select pg_temp.assert_denied('owner: cannot write a message directly',
+  $q$ insert into quotes.comments (quote_id, anchor, side, body, version)
+      values ('cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'x', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor a request',
+  $q$ insert into quotes.change_requests (quote_id, field, value_a, version)
+      values ('cccccccc-0000-0000-0000-0000000005b1', 'guests', '9', 1) $q$);
+select pg_temp.assert_denied('owner: ...nor mark a thread directly',
+  $q$ insert into quotes.comment_threads (quote_id, anchor) values ('cccccccc-0000-0000-0000-0000000005b1', 'general') $q$);
+reset role;
+
+-- the customer writes
+select pg_temp.assert_rows('link: before anything is written, the conversation is empty and a change may be asked for',
+  $q$ select 1 where pg_temp.talk() = '{"threads":[],"requests":[],"changed":false,"canRequest":true}' $q$, 1);
+select pg_temp.assert_rows('comment: the customer writes on the quote as a whole, trimmed, with a name',
+  $q$ select 1 where pg_temp.lc(1, 'general', '  שאלה  ', ' דנה ') @>
+        '{"talk":{"threads":[{"anchor":"general","msgs":[{"who":"you","name":"דנה","text":"שאלה","isNew":false}]}]}}' $q$, 1);
+select pg_temp.assert_rows('comment: ...and on a line the version shows',
+  $q$ select 1 where pg_temp.lc(1, 'line:t1', 'on the venue', 'דנה') -> 'talk' -> 'threads' @> '[{"anchor":"line:t1"}]' $q$, 1);
+select pg_temp.assert_rows('comment: stored as the customer''s, with the version it was written on',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and side = 'customer' and author is null and version = 1 $q$, 2);
+select pg_temp.assert_rows('comment: a line the version does not show is refused',
+  $q$ select 1 where pg_temp.lc(1, 'line:nope', 'x', 'y') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: ...and so is a clause (the link shows no contract yet) and no anchor',
+  $q$ select 1 where pg_temp.lc(1, 'clause:c1', 'x', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, null, 'x', 'y') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: a version that is not on the link is stale',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"stale"}'
+      and pg_temp.lc(null, 'general', 'x', 'y') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('comment: empty, too long, or holding a control character is refused, with the reason',
+  $q$ select 1 where pg_temp.lc(1, 'general', '   ', 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', repeat('x', 2001), 'y') ->> 'why' like 'ההודעה ארוכה%'
+      and pg_temp.lc(1, 'general', 'a' || chr(7) || 'b', 'y') ->> 'why' like '%תווים%'
+      and pg_temp.lc(1, 'general', 'line one' || chr(10) || chr(9) || 'line two', 'y') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: a message of line breaks and tabs only is empty',
+  $q$ select 1 where pg_temp.lc(1, 'general', E'\n\t\r\n', 'y') ->> 'why' like 'ההודעה ריקה%' $q$, 1);
+select pg_temp.assert_rows('comment: a character that turns the text around, hides or is a C1 control is refused',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'abc' || chr(8238) || 'def', 'y') ->> 'why' like '%תווים%'
+      and pg_temp.lc(1, 'general', 'a' || chr(8294) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(65279) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(8232) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(133) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', 'דנה' || chr(8238)) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', 'abc' || chr(8238) || 'def') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: nothing visible is empty, and invisible characters that hide text are refused',
+  $q$ select 1 where pg_temp.lc(1, 'general', chr(160) || chr(12288) || chr(8207), 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', 'x', chr(160)) ->> 'why' like 'השם חסר%'
+      and pg_temp.lc(1, 'general', 'a' || chr(8203) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(917601) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(8288) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', chr(8203)) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', chr(12644) || chr(10240) || chr(8199) || chr(8239), 'y') ->> 'why' like 'ההודעה ריקה%'
+      and pg_temp.lc(1, 'general', 'a' || chr(917760) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(65024) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'a' || chr(173) || 'b', 'y') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', chr(1564), 'y') ->> 'why' like 'ההודעה ריקה%' $q$, 1);
+select pg_temp.assert_rows('comment: ...while the marks Hebrew and Arabic keyboards type are kept',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'שלום' || chr(8207) || ' 3 ' || chr(128104) || chr(8205) || chr(128105), 'דנה') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: the name is one line of at most 80, and required',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', repeat('n', 81)) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', null) ->> 'error' = 'invalid'
+      and pg_temp.lc(1, 'general', 'x', ' ') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('comment: a bad name is refused as the name, not as the message',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', ' ') ->> 'why' like 'השם חסר%' $q$, 1);
+select pg_temp.assert_rows('comment: nothing of the refused ones was kept',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' $q$, 4);
+select pg_temp.assert_rows('link: messages are numbered within the quote, from 1, never by the table''s ids',
+  $q$ select 1 where pg_temp.talk() #> '{threads,0,msgs,0,seq}' = '1'
+      and (select array_agg((m ->> 'seq')::int order by (m ->> 'seq')::int)
+           from jsonb_array_elements(pg_temp.talk() -> 'threads') t, jsonb_array_elements(t -> 'msgs') m)
+          = array[1, 2, 3, 4] $q$, 1);
+select pg_temp.assert_rows('comment: an unknown token answers not_found',
+  $q$ select 1 where quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', 'x1', 1, 'general', 'x', 'y') = '{"error":"not_found"}' $q$, 1);
+
+-- the customer asks for changes; the quote does not change
+select pg_temp.assert_rows('request: more participants waits, and the quote still says 25',
+  $q$ select 1 where pg_temp.lr(1, 'guests', '40') -> 'talk' -> 'requests' = '[{"field":"guests","a":"40","b":""}]'
+      and (select guests from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1') = '25' $q$, 1);
+select pg_temp.assert_rows('request: asking for what the version already shows withdraws the request',
+  $q$ select 1 where pg_temp.lr(1, 'guests', '25') -> 'talk' -> 'requests' = '[]' $q$, 1);
+-- (a step that writes runs as its own statement: one statement reads one snapshot,
+-- and the terms of its WHERE may run in any order)
+do $$
+declare r jsonb;
+begin
+  perform pg_temp.lr(1, 'guests', '40');
+  perform pg_temp.lr(1, 'guests', '40');
+  r := pg_temp.lr(1, 'guests', '50') -> 'talk' -> 'requests';
+  if r <> '[{"field":"guests","a":"50","b":""}]' then
+    raise exception 'FAIL: request: another value did not replace the waiting one: %', r;
+  end if;
+  if (select string_agg(status, ',' order by id) from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1') <> 'withdrawn,replaced,pending' then
+    raise exception 'FAIL: request: asking twice for one value did not keep one request';
+  end if;
+  raise notice 'ok: request: asking twice for one value keeps one request; another value replaces it';
+  r := pg_temp.lr(1, 'date', (pg_temp.il_today() + 5)::text);
+  if not r -> 'talk' -> 'requests' @> '[{"field":"date"}]' then
+    raise exception 'FAIL: request: a date from today on was refused: %', r;
+  end if;
+  r := pg_temp.lr(1, 'hours', '10:00', '18:00');
+  if not r -> 'talk' -> 'requests' @> '[{"field":"hours","a":"10:00","b":"18:00"}]' then
+    raise exception 'FAIL: request: real hours were refused: %', r;
+  end if;
+  r := pg_temp.lr(1, 'date', null) -> 'talk' -> 'requests';
+  if r <> '[{"field":"guests","a":"50","b":""},{"field":"hours","a":"10:00","b":"18:00"}]' then
+    raise exception 'FAIL: request: a request with no value did not withdraw: %', r;
+  end if;
+  raise notice 'ok: request: a date from today on and real hours wait; a request with no value withdraws';
+  if pg_temp.lr(1, 'hours', '09:00', '16:00') -> 'talk' -> 'requests' @> '[{"field":"hours"}]' then
+    raise exception 'FAIL: request: the hours the version shows, asked again, did not withdraw';
+  end if;
+  perform pg_temp.lr(1, 'hours', '10:00', '18:00');
+  raise notice 'ok: request: the hours the version shows, asked again, withdraw';
+end $$;
+select pg_temp.assert_rows('request: a bad value is refused with the reason',
+  $q$ select 1 where pg_temp.lr(1, 'hours', '16:00', '09:00') ->> 'why' like 'שעת הסיום%'
+      and pg_temp.lr(1, 'hours', '25:00', '26:00') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'guests', '0') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'guests', '1000') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', (pg_temp.il_today() - 1)::text) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', '2027-02-30') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'date', (pg_temp.il_today() + 1101)::text) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'customer', repeat('c', 81)) ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'type', 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.lr(1, 'phone', '050') ->> 'why' like 'פרט שאי אפשר%'
+      and pg_temp.lr(1, null, '1') ->> 'error' = 'invalid'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('request: none of it touched the quote',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and guests = '25' and hours = '09:00–16:00' and event_date = current_date + 20 $q$, 1);
+
+-- Lev Yam reads and answers
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('manager: reads the four messages and the two waiting requests',
+  $q$ select 1 from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'
+      union all select 1 from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and status = 'pending' $q$, 6);
+select pg_temp.assert_denied('manager: cannot change a message',
+  $q$ update quotes.comments set body = 'x' $q$);
+select pg_temp.assert_denied('manager: ...nor a request (a decision goes through decide_request)',
+  $q$ update quotes.change_requests set status = 'accepted' $q$);
+select pg_temp.assert_ok('manager: answers on the quote as a whole',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', '  תשובה  ') $q$);
+select pg_temp.assert_rows('reply: stored as Lev Yam''s, by the one who wrote it, and the thread is handled',
+  $q$ select 1 from quotes.comments c join quotes.comment_threads t using (quote_id, anchor)
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and c.side = 'owner' and c.body = 'תשובה'
+        and c.author_name is null and c.author = 'aaaaaaaa-0000-0000-0000-000000000002'
+        and t.handled_at is not null and not t.resolved $q$, 1);
+select pg_temp.assert_raises('reply: not on a line the customer cannot see',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'line:nope', 'x') $q$, 'אין שיחה כזאת');
+select pg_temp.assert_raises('reply: not on a quote never published',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b2', 'general', 'x') $q$, 'עוד לא פורסמה');
+select pg_temp.assert_raises('reply: not an empty one',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', ' ') $q$, 'ההודעה ריקה');
+select pg_temp.assert_raises('reply: not one holding a control character',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'a' || chr(27)) $q$, 'תווים');
+select pg_temp.assert_raises('handled: only a thread that exists',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', true) $q$, 'אין שיחה כזאת');
+reset role;
+
+-- what is new to the customer: Lev Yam's messages after the page last reported a version shown
+update quotes.share_links set seen_at = now() - interval '1 minute'
+where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: the reply is new to a customer who looked before it came',
+  $q$ select 1 where pg_temp.talk() -> 'threads' @>
+        '[{"anchor":"general","msgs":[{"who":"us","name":null,"text":"תשובה","isNew":true}]}]' $q$, 1);
+-- (a reply is stamped by the clock, not the transaction's start: so is this visit)
+update quotes.share_links set seen_at = clock_timestamp() where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: ...and not after the page reported the version shown again; the customer''s own never are',
+  $q$ select 1 where not pg_temp.talk() @> '{"threads":[{"msgs":[{"isNew":true}]}]}' $q$, 1);
+
+-- handled, and reopened by the customer
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: marks the thread handled',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$);
+reset role;
+select pg_temp.assert_rows('comment: the customer writes on the handled thread',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'עוד שאלה', 'דנה') ? 'talk' $q$, 1);
+select pg_temp.assert_rows('comment: ...which reopens it',
+  $q$ select 1 from quotes.comment_threads
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and anchor = 'general' and not resolved $q$, 1);
+
+-- deciding
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manager: accepts the participants request',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'guests' and status = 'pending'), true) $q$);
+select pg_temp.assert_ok('manager: accepts the hours request',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'hours' and status = 'pending'), true) $q$);
+select pg_temp.assert_rows('decide: accepting writes the detail into the working copy, by the one who decided',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000005b1'
+      and q.guests = '50' and q.hours = '10:00–18:00'
+      and (select count(*) from quotes.change_requests r where r.quote_id = q.id and r.status = 'accepted'
+             and r.decided_at is not null and r.decided_by = 'aaaaaaaa-0000-0000-0000-000000000002') = 2 $q$, 1);
+select pg_temp.assert_raises('decide: a request already decided is not decided again',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'guests' and status = 'accepted'), false) $q$, 'כבר הוחלט');
+select pg_temp.assert_raises('decide: ...nor one that was replaced',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and status = 'replaced'), true) $q$, 'כבר הוחלט');
+select pg_temp.assert_raises('decide: an unknown request',
+  $q$ select quotes.decide_request(-1, true) $q$, 'הבקשה לא נמצאה');
+select pg_temp.assert_raises('decide: a decision is yes or no',
+  $q$ select quotes.decide_request(-1, null) $q$, 'אישור או דחייה');
+reset role;
+select pg_temp.assert_rows('link: the customer still sees the version — told a change is coming, nothing waiting',
+  $q$ select 1 where pg_temp.talk() @> '{"requests":[],"changed":true}'
+      and (select doc ->> 'guests' from quotes.quote_versions
+           where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and version = 1) = '25' $q$, 1);
+savepoint back;
+update quotes.quotes q set guests = v.doc ->> 'guests', hours = v.doc ->> 'hours', event_type = v.doc ->> 'type', event_date = (v.doc ->> 'date')::date
+from quotes.quote_versions v where v.quote_id = q.id and v.version = 1 and q.id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link: ...but not when Lev Yam set the details back: no next version will show it',
+  $q$ select 1 where pg_temp.talk() @> '{"changed":false}' $q$, 1);
+rollback to savepoint back;
+select pg_temp.assert_rows('request: a declined one changes nothing on the quote',
+  $q$ select 1 where pg_temp.lr(1, 'type', 'ערב חברה') ? 'talk' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.decide_request((select id from quotes.change_requests
+  where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'type' and status = 'pending'), false);
+select pg_temp.assert_rows('decide: ...declined, and the type is unchanged',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1' and event_type = 'יום צוות' $q$, 1);
+
+-- a new version: the conversation follows the lines it shows
+update quotes.quotes set content = '{"layout":"verticals","items":[
+    {"id":"t1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+    "vatRate":0.18,"discountPct":0,"depositPct":30}'
+where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005b1', 1, '');
+reset role;
+select pg_temp.assert_rows('comment: a screen still on version 1 is stale',
+  $q$ select 1 where pg_temp.lc(1, 'general', 'x', 'y') = '{"error":"stale"}' $q$, 1);
+-- (decisions and versions are stamped by the clock under the quote's lock: version 2 came after them)
+select pg_temp.assert_rows('link: after the new version the change is in the copy, no longer announced',
+  $q$ select 1 where pg_temp.talk() @> '{"changed":false}' $q$, 1);
+select pg_temp.assert_rows('comment: on a line of version 2',
+  $q$ select 1 where pg_temp.lc(2, 'line:t1', 'ok', 'דנה') ? 'talk' $q$, 1);
+-- a line removed later: its thread stays with Lev Yam, gone from the customer's page
+insert into quotes.comments (quote_id, anchor, side, author_name, body, version)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', 'customer', 'דנה', 'old line', 1);
+insert into quotes.comment_threads (quote_id, anchor) values ('cccccccc-0000-0000-0000-0000000005b1', 'line:t2');
+select pg_temp.assert_rows('link: a thread on a line the version no longer shows is not on the page',
+  $q$ select 1 where not pg_temp.talk() -> 'threads' @> '[{"anchor":"line:t2"}]'
+      and pg_temp.talk() -> 'threads' @> '[{"anchor":"line:t1"}]' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('reply: Lev Yam can still answer a thread whose line has gone',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'line:t2', 'x') $q$);
+reset role;
+
+-- what closes the conversation (both approvals written directly: a published quote is approved by them, 67)
+insert into quotes.approvals (quote_id, version, side, method, note)
+values ('cccccccc-0000-0000-0000-0000000005b1', 2, 'owner', 'owner', null),
+       ('cccccccc-0000-0000-0000-0000000005b1', 2, 'customer', 'owner_manual', 'rls');
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('approved: the customer may still write, but asks for no change',
+  $q$ select 1 where pg_temp.talk() @> '{"canRequest":false}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"closed"}'
+      and pg_temp.lc(2, 'general', 'x', 'y') -> 'talk' @> '{"canRequest":false}' $q$, 1);
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+update quotes.quotes set status = 'sent', valid_until = pg_temp.il_today() - 1
+where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('expired: no message and no request',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"closed"}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"closed"}'
+      and pg_temp.talk() @> '{"canRequest":false}' $q$, 1);
+update quotes.quotes set valid_until = pg_temp.il_today() + 3 where id = 'cccccccc-0000-0000-0000-0000000005b1';
+update quotes.settings set sharing_enabled = false;
+select pg_temp.assert_rows('sharing off: a write answers like an unknown link',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"not_found"}'
+      and pg_temp.lr(2, 'guests', '60') = '{"error":"not_found"}' $q$, 1);
+update quotes.settings set sharing_enabled = true;
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.assert_rows('link off: ...and so does a write on a switched-off link',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') = '{"error":"not_found"}' $q$, 1);
+update quotes.share_links set enabled = true where quote_id = 'cccccccc-0000-0000-0000-0000000005b1';
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000005b1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('archived: Lev Yam does not answer on an archived quote',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, 'בארכיון');
+reset role;
+update quotes.quotes set archived = false where id = 'cccccccc-0000-0000-0000-0000000005b1';
+
+-- the write limit: ten a minute per link, on top of 65's
+delete from quotes.link_rate;
+do $$
+declare
+  i integer;
+  r jsonb;
+begin
+  for i in 1..10 loop
+    r := quotes.link_comment(pg_temp.tk(), 'wr-' || i, 2, 'general', 'm' || i, 'דנה');
+    if not r ? 'talk' then
+      raise exception 'FAIL: write limit: write % was refused: %', i, r;
+    end if;
+  end loop;
+  if quotes.link_request(pg_temp.tk(), 'wr-11', 2, 'guests', '70', '') <> '{"error":"rate_limited"}' then
+    raise exception 'FAIL: write limit: an 11th write in a minute was answered';
+  end if;
+  if not quotes.link_view(pg_temp.tk(), 'wr-12') ? 'state' then
+    raise exception 'FAIL: write limit: reading stopped with the writes';
+  end if;
+  if exists (select 1 from quotes.link_rate where position(pg_temp.tk() in bucket) > 0) then
+    raise exception 'FAIL: write limit: the link is kept in the counter as it is, not as a hash';
+  end if;
+  raise notice 'ok: write limit: ten writes a minute per link, reading goes on; the link is counted as a hash';
+end $$;
+
+-- the caps: the customer stops at 400 of theirs or 450 in all, Lev Yam at 500; 200 requests
+insert into quotes.comments (quote_id, anchor, side, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'fill', 2
+from generate_series(1, 450 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.assert_rows('cap: at 450 in all the customer stops, with fewer than 400 of theirs',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') ->> 'why' like '%מלאה%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('cap: ...and Lev Yam can still answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+delete from quotes.comments where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and body = 'fill';
+insert into quotes.comments (quote_id, anchor, side, author_name, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'customer', 'דנה', 'fill', 2
+from generate_series(1, 400 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and side = 'customer'));
+select pg_temp.assert_rows('cap: a quote holding 400 of the customer''s messages takes no more from them',
+  $q$ select 1 where pg_temp.lc(2, 'general', 'x', 'y') ->> 'why' like '%מלאה%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('cap: ...while Lev Yam can still answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+insert into quotes.comments (quote_id, anchor, side, body, version)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'general', 'owner', 'fill', 2
+from generate_series(1, 500 - (select count(*) from quotes.comments
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('cap: at 500 in all, Lev Yam too is refused',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, 'מלאה');
+reset role;
+insert into quotes.change_requests (quote_id, field, value_a, version, status, decided_at)
+select 'cccccccc-0000-0000-0000-0000000005b1', 'guests', '9', 2, 'withdrawn', now()
+from generate_series(1, 200 - (select count(*) from quotes.change_requests
+                               where quote_id = 'cccccccc-0000-0000-0000-0000000005b1'));
+select pg_temp.assert_rows('cap: a quote with 200 requests takes no new one; withdrawing still works',
+  $q$ select 1 where pg_temp.lr(2, 'guests', '70') ->> 'why' like 'יותר מדי%'
+      and pg_temp.lr(2, 'guests', null) ? 'talk' $q$, 1);
+
+-- signed: no change is accepted (declining still is)
+insert into quotes.change_requests (quote_id, field, value_a, version)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'contact', 'someone else', 2);
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005b1', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('decide: after signing a change is not accepted',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'contact' and status = 'pending'), true) $q$, 'ההסכם נחתם');
+select pg_temp.assert_ok('decide: ...but it can be declined',
+  $q$ select quotes.decide_request((select id from quotes.change_requests
+      where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' and field = 'contact' and status = 'pending'), false) $q$);
+reset role;
+select pg_temp.assert_rows('signed: the contact is unchanged',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005b1' and contact_person = 'rls contact' $q$, 1);
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role writes as the customer',
+  $q$ select quotes.link_comment('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, 'general', 'x', 'y') $q$);
+select pg_temp.assert_denied('...and reads none of the conversation''s tables',
+  $q$ select 1 from quotes.comments $q$);
+select pg_temp.assert_denied('...nor calls an owner door',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$);
+reset role;
+
+-- quotes.manage without quotes.view, and the other way round
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-talkmanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-talk-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-talk-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-talk-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot mark a thread',
+  $q$ select quotes.set_thread_resolved('cccccccc-0000-0000-0000-0000000005b1', 'general', true) $q$, '(quotes.view)');
+select pg_temp.assert_raises('manage without view: cannot decide (it returns the whole quote)',
+  $q$ select quotes.decide_request(-1, true) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads none of the conversation',
+  $q$ select 1 from quotes.comments union all select 1 from quotes.comment_threads
+      union all select 1 from quotes.change_requests $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-talk-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-talk-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the threads',
+  $q$ select 1 from quotes.comment_threads where quote_id = 'cccccccc-0000-0000-0000-0000000005b1' $q$, 3);
+select pg_temp.assert_raises('view without manage: cannot answer',
+  $q$ select quotes.post_reply('cccccccc-0000-0000-0000-0000000005b1', 'general', 'x') $q$, '(quotes.manage)');
+reset role;
+rollback to savepoint quotes_talk;
+
+-- =====================================================================
+--  AGREEMENT — both sides approve a published version, the contract is
+--  built from it (67_quotes_agreement.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_agree;
+create function pg_temp.il_today() returns date language sql stable as $$
+  select (now() at time zone 'Asia/Jerusalem')::date
+$$;
+do $$
+declare
+  helpers text[] := array['quotes.approval_immutable()', 'quotes.is_published(quotes.quotes)', 'quotes.version_published()', 'quotes.is_agreed(uuid)',
+                          'quotes.latest_version(uuid)', 'quotes.approve_refusal(quotes.quotes,integer)',
+                          'quotes.contract_basis(quotes.quotes)', 'quotes.approve_problem(quotes.quotes,integer)',
+                          'quotes.agree_if_both(uuid)', 'quotes.check_agreed_status()', 'quotes.link_contract(uuid)',
+                          'quotes.anchor_shown(uuid,jsonb,text)', 'quotes.link_agreement(uuid,integer,boolean)',
+                          'quotes.link_more(uuid,integer,boolean)', 'quotes.build_contract(uuid,text)'];
+  doors   text[] := array['quotes.approve_version(uuid,integer,text)', 'quotes.approve_blocker(uuid)', 'quotes.publish_due(uuid)'];
+  links   text[] := array['quotes.link_approve(text,text,integer,text)', 'quotes.link_view(text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an agreement helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run an agreement helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: an agreement door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a link function is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    -- every name the lists hold: a function added to them is checked for overloads too
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: an agreement function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(r || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, 'quotes.approvals', priv) or (priv in ('INSERT', 'UPDATE', 'REFERENCES')
+                                                              and has_any_column_privilege(r, 'quotes.approvals', priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: the approvals are writable by a client role: %', bad;
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'quotes.approvals'::regclass) then
+    raise exception 'FAIL: RLS is off on quotes.approvals';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'approvals' and cmd <> 'SELECT') then
+    raise exception 'FAIL: the approvals have a client write policy';
+  end if;
+  raise notice 'ok: the agreement''s helpers and link function are closed to clients; its doors are open to a signed-in user; the approvals are read-only to clients';
+end $$;
+
+-- a published vertical quote with a phone and an e-mail, and one never published
+insert into quotes.quotes (id, quote_number, customer_name, contact_person, phone, email, event_type,
+                           event_date, guests, hours, content)
+values ('cccccccc-0000-0000-0000-0000000005c1', 'RLS-TEST-AG', 'rls-test agree', 'rls contact',
+        '050-3333333', 'rls@agree.test', 'יום צוות', current_date + 20, '25', '09:00–16:00',
+        '{"layout":"verticals","items":[
+           {"id":"g1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000005c2', 'RLS-TEST-AG-OLD', 'rls-test unpublished', '', '', '', '', null, '', '',
+        '{"layout":"verticals","items":[{"id":"h1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 0, '');
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000005c1', 'create');
+reset role;
+
+create function pg_temp.tk() returns text language sql as $$
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000005c1'
+$$;
+create function pg_temp.lv() returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.tk(), gen_random_uuid()::text)
+$$;
+create function pg_temp.la(ver integer, nm text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_approve(pg_temp.tk(), gen_random_uuid()::text, ver, nm)
+$$;
+create function pg_temp.lc(ver integer, anchor text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_comment(pg_temp.tk(), gen_random_uuid()::text, ver, anchor, 'on a clause', 'דנה')
+$$;
+create function pg_temp.ok(side text) returns bigint language sql as $$
+  select count(*) from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and side = $1
+$$;
+
+-- publishing keeps the copy a contract takes; the link never shows it
+select pg_temp.assert_rows('publish: the version keeps the quote as it stood, phone and e-mail included, for its contract',
+  $q$ select 1 from quotes.quote_versions where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and version = 1
+      and appendix ->> 'phone' = '050-3333333' and appendix ->> 'email' = 'rls@agree.test'
+      and appendix -> 'content' -> 'items' -> 0 ->> 'id' = 'g1' $q$, 1);
+select pg_temp.assert_rows('link: before anyone approved, nobody did, the customer may, and there is no contract',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":false,"you":false,"canApprove":true}'
+      and pg_temp.lv() -> 'contract' = 'null' $q$, 1);
+select pg_temp.assert_rows('link: the version''s copy (phone, e-mail) is nowhere in the answer',
+  $q$ select 1 where position('050-3333333' in pg_temp.lv()::text) = 0 and position('rls@agree.test' in pg_temp.lv()::text) = 0 $q$, 1);
+
+-- who may do what
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the approvals', $q$ select 1 from quotes.approvals $q$);
+select pg_temp.assert_denied('anon cannot approve',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('staff: cannot approve (no quotes.manage)',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, '(quotes.manage)');
+select pg_temp.assert_raises('staff: ...nor ask what stands in the way (no quotes.view)',
+  $q$ select quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') $q$, '(quotes.view)');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot approve as the customer',
+  $q$ select quotes.link_approve('AAAAAAAAAAAAAAAAAAAAAA', '', 1, 'x') $q$);
+select pg_temp.assert_denied('owner: cannot write an approval directly',
+  $q$ insert into quotes.approvals (quote_id, version, side, method) values ('cccccccc-0000-0000-0000-0000000005c1', 1, 'owner', 'owner') $q$);
+select pg_temp.assert_raises('owner: a published quote is not approved by the status select',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_ok('owner: ...while a quote never published still is',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c2' $q$);
+select pg_temp.assert_raises('owner: a published quote''s contract waits for both approvals',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1') $q$, 'כששני הצדדים אישרו');
+reset role;
+
+-- Lev Yam approves only the version the customer sees
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('blocker: nothing stands in the way after publishing',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') is null $q$, 1);
+select pg_temp.assert_rows('blocker: none before the first version either (nothing to approve)',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c2') is null $q$, 1);
+update quotes.quotes set notes = 'internal', phone = '050-4444444' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('blocker: ...nor after a change the customer does not see (notes, phone)',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') is null $q$, 1);
+update quotes.quotes set content = jsonb_set(content, '{items}', content -> 'items' || '[{"id":"g2","vertical":"food","name":"rls food","desc":"","qty":2,"price":10}]')
+where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('blocker: a new line is unpublished, and says so',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like '%שינויים שהלקוח עוד לא רואה%' $q$, 1);
+select pg_temp.assert_raises('approve: refused while the quote holds what the customer does not see',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, 'שינויים שהלקוח עוד לא רואה');
+select pg_temp.assert_raises('approve: ...and so is recording the customer''s',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1, 'by phone') $q$, 'שינויים שהלקוח עוד לא רואה');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 1, '');
+select pg_temp.assert_raises('approve: a version that is no longer the latest is refused',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 1) $q$, 'גרסה חדשה יותר');
+select pg_temp.assert_ok('approve: Lev Yam approves version 2',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 2) $q$);
+select pg_temp.assert_ok('approve: ...twice is once',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 2) $q$);
+reset role;
+select pg_temp.assert_rows('approve: one approval, Lev Yam''s, by the user who gave it; the quote still waits',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.version = 2 and a.side = 'owner' and a.method = 'owner'
+        and a.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and q.status = 'sent'
+        and (select count(*) from quotes.approvals where quote_id = q.id) = 1 $q$, 1);
+select pg_temp.assert_rows('link: the customer sees that Lev Yam approved, and may approve too',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":true,"you":false,"canApprove":true}' $q$, 1);
+
+-- the customer approves on the link
+select pg_temp.assert_rows('link approve: a version that is not on the link is stale',
+  $q$ select 1 where pg_temp.la(1, 'דנה') = '{"error":"stale"}' and pg_temp.la(null, 'דנה') = '{"error":"stale"}' $q$, 1);
+select pg_temp.assert_rows('link approve: a name is required, on one line, with nothing hidden in it',
+  $q$ select 1 where pg_temp.la(2, '  ') ->> 'why' like 'השם חסר%'
+      and pg_temp.la(2, null) ->> 'error' = 'invalid'
+      and pg_temp.la(2, 'a' || chr(10) || 'b') ->> 'error' = 'invalid'
+      and pg_temp.la(2, 'דנה' || chr(8238)) ->> 'error' = 'invalid'
+      and pg_temp.la(2, repeat('x', 81)) ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('link approve: nothing was stored for those',
+  $q$ select 1 where pg_temp.ok('customer') = 0 $q$, 1);
+select pg_temp.assert_rows('link approve: both sides approved — the answer carries the agreement and the contract',
+  $q$ select 1 where pg_temp.la(2, ' דנה לוי ') @> '{"agreement":{"us":true,"you":true,"canApprove":false}}'
+      and jsonb_array_length(pg_temp.lv() -> 'contract' -> 'clauses') = 18 $q$, 1);
+select pg_temp.assert_rows('agreed: the customer''s approval holds the name, trimmed; the quote is approved',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.side = 'customer' and a.method = 'link'
+        and a.name = 'דנה לוי' and a.by_user is null and q.status = 'approved' $q$, 1);
+select pg_temp.assert_rows('agreed: the contract is built, its appendix the version (its phone, not the one changed since)',
+  $q$ select 1 from quotes.contracts c
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and c.status = 'draft' and c.content ->> 'v' = '2'
+        and c.content -> 'appendix' = (select appendix from quotes.quote_versions
+                                       where quote_id = c.quote_id and version = 2)
+        and c.content -> 'appendix' ->> 'phone' = '050-4444444'
+        and c.content -> 'facts' @> '[{"key":"phone","value":"050-4444444"}]' $q$, 1);
+select pg_temp.assert_rows('link: the contract shows its lines without the phone and the e-mail, and no empty line',
+  $q$ select 1 where pg_temp.lv() -> 'contract' -> 'facts' @> '[{"label":"שם הלקוח","value":"rls-test agree"}]'
+      and position('050-4444444' in pg_temp.lv()::text) = 0 and position('rls@agree.test' in pg_temp.lv()::text) = 0
+      and not exists (select 1 from jsonb_array_elements(pg_temp.lv() -> 'contract' -> 'facts') f where f ->> 'value' = '')
+      and pg_temp.lv() -> 'contract' -> 'clauses' -> 0 ?& array['id', 'title', 'text'] $q$, 1);
+select pg_temp.assert_rows('link approve: again is the same answer, and no second approval',
+  $q$ select 1 where pg_temp.la(2, 'someone') -> 'agreement' ->> 'you' = 'true' and pg_temp.ok('customer') = 1 $q$, 1);
+select pg_temp.assert_rows('comment: a clause of the contract the link shows takes a message; one it does not is refused',
+  $q$ select 1 where pg_temp.lc(2, 'clause:k1') -> 'talk' -> 'threads' @> '[{"anchor":"clause:k1"}]'
+      and pg_temp.lc(2, 'clause:nope') ->> 'error' = 'invalid' $q$, 1);
+do $$
+begin
+  update quotes.approvals set note = 'x' where quote_id = 'cccccccc-0000-0000-0000-0000000005c1';
+  raise exception 'FAIL: an approval was changed';
+exception when raise_exception then
+  if sqlerrm not like 'אישור שניתן%' then raise; end if;
+  raise notice 'ok: an approval given is never changed';
+end $$;
+
+-- the agreement holds the status
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('agreed: back to sent by the status select is refused',
+  $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שינוי הוא גרסה חדשה');
+select pg_temp.assert_ok('agreed: ...declined is not',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+select pg_temp.assert_ok('agreed: ...and back to approved, the agreement standing',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+-- the contract keeps the agreed version, whatever the working copy says since
+update quotes.quotes set customer_name = 'rls-test renamed' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.assert_rows('contract: the working copy changed, the agreed version did not: nothing to refresh',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and quotes.contract_stale(c.id) = false $q$, 1);
+select pg_temp.assert_ok('contract: refreshing it after the quote changed',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'refresh') $q$);
+reset role;
+select pg_temp.assert_rows('contract: ...takes the agreed version again, not the working copy',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1'
+      and content ->> 'customer' = 'rls-test agree' and content -> 'appendix' ->> 'customer_name' = 'rls-test agree' $q$, 1);
+
+-- a new version voids the approvals and the unsigned contract
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 2, 'renamed');
+reset role;
+select pg_temp.assert_rows('publish: the quote waits for an answer again, its unsigned contract gone',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000005c1' and q.status = 'sent'
+      and not exists (select 1 from quotes.contracts c where c.quote_id = q.id)
+      and not quotes.is_agreed(q.id) $q$, 1);
+select pg_temp.assert_rows('publish: ...the approvals of version 2 stay as history, and the link shows none on 3',
+  $q$ select 1 where pg_temp.ok('owner') = 1 and pg_temp.ok('customer') = 1
+      and pg_temp.lv() -> 'agreement' = '{"us":false,"you":false,"canApprove":true}'
+      and pg_temp.lv() -> 'contract' = 'null' $q$, 1);
+select pg_temp.assert_rows('publish: a clause thread is off the page with the contract',
+  $q$ select 1 where not pg_temp.lv() -> 'talk' -> 'threads' @> '[{"anchor":"clause:k1"}]'
+      and pg_temp.lc(3, 'clause:k1') ->> 'error' = 'invalid' $q$, 1);
+
+-- the customer approved by phone: Lev Yam records it, with a note; either order
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('manual: the note is one line',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, 'a' || chr(10) || 'b') $q$, 'איך הלקוח אישר');
+select pg_temp.assert_raises('manual: ...of at most 140',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, repeat('x', 141)) $q$, 'איך הלקוח אישר');
+select pg_temp.assert_raises('manual: ...and not empty',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, '  ') $q$, 'איך הלקוח אישר');
+select pg_temp.assert_ok('manual: the customer''s approval, recorded',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3, '  אישרה בשיחת טלפון ') $q$);
+reset role;
+select pg_temp.assert_rows('manual: stored as the customer''s, by Lev Yam, with the note trimmed; nothing agreed yet',
+  $q$ select 1 from quotes.approvals a join quotes.quotes q on q.id = a.quote_id
+      where a.quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and a.version = 3 and a.side = 'customer'
+        and a.method = 'owner_manual' and a.note = 'אישרה בשיחת טלפון' and a.name is null
+        and a.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and q.status = 'sent' $q$, 1);
+select pg_temp.assert_rows('link: an approval recorded for the customer counts as theirs; approving again changes nothing',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' = '{"us":false,"you":true,"canApprove":false}'
+      and pg_temp.la(3, 'דנה') -> 'contract' = 'null'
+      and (select count(*) from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and version = 3) = 1 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('manual: Lev Yam approves second',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 3) $q$);
+reset role;
+select pg_temp.assert_rows('manual: ...the quote is agreed, its contract built from version 3',
+  $q$ select 1 from quotes.quotes q join quotes.contracts c on c.quote_id = q.id
+      where q.id = 'cccccccc-0000-0000-0000-0000000005c1' and q.status = 'approved'
+        and c.content -> 'appendix' = (select appendix from quotes.quote_versions where quote_id = q.id and version = 3)
+        and c.content ->> 'customer' = 'rls-test renamed' $q$, 1);
+
+-- what an approval needs: a quote waiting for an answer, in its validity, a template, a kept copy
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: nothing changed since version 3, and the share tab is told',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') = false $q$, 1);
+select pg_temp.assert_raises('publish: ...a version that says the same is refused, the approvals and the contract stay',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 3, 'again') $q$, 'לא השתנה דבר');
+reset role;
+select pg_temp.assert_rows('publish: ...they did',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' and quotes.is_agreed('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
+update quotes.quotes set phone = '050-3333334' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: a new phone is a change: the contract holds it',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 3, '');
+reset role;
+update quotes.quotes set valid_until = pg_temp.il_today() - 1 where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: not past the validity',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 4) $q$, 'ועוד בתוקף');
+select pg_temp.assert_rows('blocker: ...which the share tab is told',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like '%ועוד בתוקף%' $q$, 1);
+reset role;
+select pg_temp.assert_rows('link approve: an expired quote is closed, and offers no approval',
+  $q$ select 1 where pg_temp.la(4, 'דנה') = '{"error":"closed"}' and pg_temp.lv() -> 'agreement' ->> 'canApprove' = 'false' $q$, 1);
+update quotes.quotes set valid_until = pg_temp.il_today() + 3 where id = 'cccccccc-0000-0000-0000-0000000005c1';
+create temp table agree_template as select contract_template from quotes.settings where id;
+update quotes.settings set contract_template = '{}';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: not while the contract template is empty',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 4) $q$, 'תבנית ההסכם ריקה');
+select pg_temp.assert_rows('blocker: ...and the share tab is told why',
+  $q$ select 1 where quotes.approve_blocker('cccccccc-0000-0000-0000-0000000005c1') like 'תבנית ההסכם ריקה%' $q$, 1);
+reset role;
+select pg_temp.assert_rows('link: ...nor does the customer get to approve; asking says so in their words',
+  $q$ select 1 where pg_temp.lv() -> 'agreement' ->> 'canApprove' = 'false'
+      and pg_temp.la(4, 'דנה') ->> 'why' like 'אי אפשר לאשר%' and pg_temp.ok('customer') = 2 $q$, 1);
+update quotes.settings set contract_template = (select contract_template from agree_template);
+alter table quotes.quote_versions disable trigger quotes_versions_published;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 4, '');
+select pg_temp.assert_raises('approve: a version published before 67 kept no copy — publish again',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 5) $q$, 'פרסמו גרסה חדשה');
+reset role;
+alter table quotes.quote_versions enable trigger quotes_versions_published;
+
+-- the customer first on the link, then Lev Yam
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('publish: a version with no kept copy can be published again as it is',
+  $q$ select 1 where quotes.publish_due('cccccccc-0000-0000-0000-0000000005c1') $q$, 1);
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 5, '');
+reset role;
+select pg_temp.assert_rows('link first: the customer approves, the quote still waits for Lev Yam',
+  $q$ select 1 where pg_temp.la(6, 'דנה') @> '{"agreement":{"us":false,"you":true,"canApprove":false},"contract":null}'
+      and (select status from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000005c1') = 'sent' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('link first: ...Lev Yam approves',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$);
+reset role;
+select pg_temp.assert_rows('link first: ...and the link shows the contract',
+  $q$ select 1 where pg_temp.lv() @> '{"state":"open","agreement":{"us":true,"you":true}}'
+      and pg_temp.lv() -> 'contract' ? 'clauses' $q$, 1);
+
+-- an agreed quote does not go back to waiting by way of another status (the gate's reviews)
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('agreed: may be declined',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+select pg_temp.assert_raises('agreed: ...but not sent again from there without a new version',
+  $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_raises('agreed: ...nor marked expired',
+  $q$ update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 'שני הצדדים אישרו');
+select pg_temp.assert_ok('agreed: ...and approved again from declined',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000005c1' $q$);
+reset role;
+
+-- signed: nothing more is approved
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000005c3', 'RLS-TEST-AG-S', 'rls-test signed', current_date + 20,
+        '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c3', 0, '');
+reset role;
+insert into quotes.contracts (quote_id, status, signed_date, signed_name, signed_at)
+values ('cccccccc-0000-0000-0000-0000000005c3', 'signed', current_date, 'rls-test signer', now());
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('signed: no approval',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c3', 1) $q$, 'ההסכם כבר נחתם');
+reset role;
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role approves as the customer',
+  $q$ select quotes.link_approve('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, 'x') $q$);
+select pg_temp.assert_denied('...and reads no approval', $q$ select 1 from quotes.approvals $q$);
+select pg_temp.assert_denied('...nor approves as Lev Yam',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$);
+reset role;
+
+-- quotes.manage without quotes.view, and the other way round
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-agreemanage@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-agree-manage', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-agree-manage';
+insert into core.user_roles (user_id, role_id)
+select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage without view: cannot approve (it returns the whole quote)',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$, '(quotes.view)');
+select pg_temp.assert_rows('manage without view: reads no approval',
+  $q$ select 1 from quotes.approvals $q$, 0);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-agree-manage');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.view' where r.key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view without manage: reads the approvals',
+  $q$ select 1 from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 6);
+select pg_temp.assert_raises('view without manage: cannot approve',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 6) $q$, '(quotes.manage)');
+reset role;
+-- manage and view without quotes.contracts: the agreement still builds the contract, and a new
+-- version still deletes one not signed — the contract is the agreement's, not this user's edit
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.manage' where r.key = 'rls-agree-manage';
+update quotes.quotes set guests = '26' where id = 'cccccccc-0000-0000-0000-0000000005c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('manage + view, no contracts: builds no contract by hand',
+  $q$ select quotes.generate_contract('cccccccc-0000-0000-0000-0000000005c1', 'rebuild') $q$, '(quotes.contracts)');
+select pg_temp.assert_ok('manage + view, no contracts: publishes a new version',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000005c1', 6, '') $q$);
+reset role;
+select pg_temp.assert_rows('...which deleted the unsigned contract',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 0);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('manage + view, no contracts: records the customer''s approval',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7, 'rls phone') $q$);
+select pg_temp.assert_raises('manage + view, no contracts: ...and does not commit Lev Yam to a contract',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7) $q$, '(quotes.contracts)');
+reset role;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts' where r.key = 'rls-agree-manage';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('manage + view + contracts: approves for Lev Yam',
+  $q$ select quotes.approve_version('cccccccc-0000-0000-0000-0000000005c1', 7) $q$);
+reset role;
+select pg_temp.assert_rows('...and the agreement built the contract',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000005c1' $q$, 1);
+rollback to savepoint quotes_agree;
+
+-- =====================================================================
+--  SIGNING — on the link and on paper; the money of a signed quote
+--  (68_quotes_signing.sql, the quotes-docs policies of 50_storage.sql)
+-- =====================================================================
+reset role;
+savepoint quotes_sign;
+do $$
+declare
+  helpers text[] := array['quotes.signature_immutable()', 'quotes.contract_hash(jsonb)', 'quotes.id_number(text)',
+                          'quotes.contract_terms(quotes.contracts)', 'quotes.signed_hash(quotes.contracts)',
+                          'quotes.unpublished_changes(uuid)', 'quotes.awaits_agreement(uuid)', 'quotes.sign_blocker(quotes.contracts)',
+                          'quotes.sig_strokes(jsonb)', 'quotes.owner_signature_ok(text)', 'quotes.money_rules()',
+                          'quotes.sign_contract(quotes.contracts,text,text,integer,text,jsonb,text,inet,text,text,uuid)',
+                          'quotes.link_contract(uuid)', 'quotes.contract_to_sign(uuid,timestamp with time zone)'];
+  doors   text[] := array['quotes.mark_signed_paper(uuid,timestamp with time zone,text,text)', 'quotes.sign_without_customer(uuid,timestamp with time zone)', 'quotes.contract_sign_blocker(uuid)', 'quotes.contract_stale(uuid)'];
+  links   text[] := array['quotes.link_sign(text,text,integer,text,text,text,jsonb,text,text)'];
+  bad     text;
+begin
+  select string_agg(f, ', ') into bad from unnest(helpers || links) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a signing helper or link function is executable by a client role: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(helpers || doors) f
+  where has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: the Edge Function''s role can run a signing helper or owner door: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: a signing door is open to anon, or closed to a signed-in user: %', bad;
+  end if;
+  select string_agg(f, ', ') into bad from unnest(links) f
+  where not has_function_privilege('service_role', f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: link_sign is closed to the Edge Function: %', bad;
+  end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || links || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || links || helpers);
+  if bad is not null then
+    raise exception 'FAIL: a signing function has an overload the matrix does not check: %', bad;
+  end if;
+  select string_agg(r || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated']) r,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) priv
+  where (has_table_privilege(r, 'quotes.contract_signatures', priv)
+         or (priv in ('INSERT', 'UPDATE', 'REFERENCES') and has_any_column_privilege(r, 'quotes.contract_signatures', priv)))
+    and not (r = 'authenticated' and priv = 'SELECT');
+  if bad is not null then
+    raise exception 'FAIL: the signing records are writable by a client role: %', bad;
+  end if;
+  if not (select relrowsecurity from pg_class where oid = 'quotes.contract_signatures'::regclass) then
+    raise exception 'FAIL: RLS is off on quotes.contract_signatures';
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'quotes' and tablename = 'contract_signatures' and cmd <> 'SELECT') then
+    raise exception 'FAIL: the signing records have a client write policy';
+  end if;
+  -- the signed file: read and a new file, never an update or a delete
+  select string_agg(policyname || ':' || cmd, ', ' order by policyname) into bad
+  from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'quotes_docs%';
+  if bad is distinct from 'quotes_docs_insert:INSERT, quotes_docs_select:SELECT' then
+    raise exception 'FAIL: the quotes-docs policies are not exactly a read and a new file: %', bad;
+  end if;
+  if exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects'
+             and policyname not like 'quotes_docs%' and coalesce(qual, '') || coalesce(with_check, '') like '%quotes-docs%') then
+    raise exception 'FAIL: another storage policy reaches quotes-docs';
+  end if;
+  raise notice 'ok: the signing''s helpers and link function are closed to clients; its door is open to a signed-in user; the records are read-only; quotes-docs takes a read and a new file only';
+end $$;
+
+-- the ID and company number rule, and what a drawn signature may be
+select pg_temp.assert_rows('id number: five to nine digits with the check digit right, padded to nine',
+  $q$ select 1 where quotes.id_number('123456782') = '123456782' and quotes.id_number(' 12345678-2 ') = '123456782'
+      and quotes.id_number('18') is null and quotes.id_number('00018') = '000000018'
+      and quotes.id_number('123456789') is null and quotes.id_number('12a456782') is null
+      and quotes.id_number('00000') is null and quotes.id_number('1234567820') is null
+      and quotes.id_number(null) is null and quotes.id_number('١٢٣٤٥٦٧٨٢') = '123456782'
+      and quotes.id_number('۱۲۳۴۵۶۷۸۲') = '123456782' $q$, 1);
+select pg_temp.assert_rows('strokes: rebuilt from their numbers alone, rounded, any other key dropped',
+  $q$ select 1 where quotes.sig_strokes('[{"aspect":2.5,"pts":[0.1,0.2,0.3,0.4,0.5,0.1234],"x":"<b>"}]')
+      = '[{"aspect":2.5,"pts":[0.1,0.2,0.3,0.4,0.5,0.123]}]' $q$, 1);
+select pg_temp.assert_rows('strokes: anything else is no signature',
+  $q$ select 1 where quotes.sig_strokes('[]') is null and quotes.sig_strokes('{}') is null and quotes.sig_strokes(null) is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5,1.5]}]') is null
+      and quotes.sig_strokes('[{"aspect":2,"pts":[0.1,0.2,0.3,0.4,0.5,"0.6"]}]') is null
+      and quotes.sig_strokes('[{"aspect":"2","pts":[0.1,0.2,0.3,0.4,0.5,0.6]}]') is null
+      and quotes.sig_strokes('[{"aspect":50,"pts":[0.1,0.2,0.3,0.4,0.5,0.6]}]') is null
+      and quotes.sig_strokes('[[0.1,0.2,0.3,0.4,0.5,0.6]]') is null
+      and quotes.sig_strokes(jsonb_build_array(jsonb_build_object('aspect', 2,
+            'pts', (select jsonb_agg(0.5) from generate_series(1, 4002))))) is null $q$, 1);
+
+-- two agreed quotes, each with its link and its contract
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000006c1', 'RLS-TEST-SG', 'rls-test sign', current_date + 20,
+        '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000006c2', 'RLS-TEST-SG-P', 'rls-test paper', current_date + 25,
+        '{"layout":"verticals","items":[{"id":"p1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":50}],
+          "vatRate":0.18,"discountPct":0,"depositPct":30}'),
+       ('cccccccc-0000-0000-0000-0000000006c3', 'RLS-TEST-SG-M', 'rls-test money', current_date + 25,
+        -- a flat body: an old quote, which keeps its manual 'paid' step
+        '{"items":[{"id":"m1","desc":"rls venue","qty":"1","price":"50"}],"vatRate":0.18,"depositPct":"30"}');
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version(id, 0, '') from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.set_share_link(id, 'create') from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.approve_version(id, 1) from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2');
+select quotes.approve_version('cccccccc-0000-0000-0000-0000000006c2', 1, 'rls phone');
+reset role;
+
+create function pg_temp.stk(qid uuid) returns text language sql as $$
+  select token from quotes.share_links where quote_id = qid
+$$;
+create function pg_temp.slv(qid uuid) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.stk(qid), gen_random_uuid()::text)
+$$;
+create function pg_temp.sh() returns text language sql as $$
+  select pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'contract' ->> 'hash'
+$$;
+create function pg_temp.ls(ver integer, hash text, nm text, idn text, ink jsonb) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_sign(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, ver, hash, nm, idn, ink,
+                          '203.0.113.7', 'rls-agent' || chr(10) || 'x')
+$$;
+create function pg_temp.ink() returns jsonb language sql as $$
+  select '[{"aspect":3,"pts":[0.1,0.2,0.3,0.4,0.5,0.6]},{"aspect":3,"pts":[0.7,0.7]}]'::jsonb
+$$;
+create function pg_temp.nsig() returns bigint language sql as $$
+  select count(*) from quotes.contract_signatures
+  where quote_id in ('cccccccc-0000-0000-0000-0000000006c1', 'cccccccc-0000-0000-0000-0000000006c2')
+$$;
+
+-- the first is agreed on the link (Lev Yam approved above), the second by phone
+select quotes.link_approve(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.assert_rows('link: the agreed contract carries its terms — the parties, Lev Yam''s signer, the declaration — their hash, and no signature yet',
+  $q$ select 1 from quotes.contracts c
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and c.status = 'draft'
+        and pg_temp.sh() = quotes.contract_hash(quotes.contract_terms(c))
+        and (pg_temp.slv(c.quote_id) -> 'contract') - 'hash' - 'signed' = quotes.contract_terms(c)
+        and pg_temp.slv(c.quote_id) -> 'contract' ->> 'declaration' = c.content ->> 'declaration'
+        and c.content ->> 'declaration' <> '' and pg_temp.slv(c.quote_id) -> 'contract' ->> 'company' = c.content ->> 'company'
+        and pg_temp.slv(c.quote_id) -> 'contract' ? 'signer' and pg_temp.slv(c.quote_id) -> 'contract' ? 'customer'
+        and pg_temp.slv(c.quote_id) -> 'contract' -> 'signed' = 'null' $q$, 1);
+
+-- who may sign how
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_denied('owner (a client JWT): cannot sign as the customer',
+  $q$ select quotes.link_sign('AAAAAAAAAAAAAAAAAAAAAA', '', 1, '', '', '', '[]', null, null) $q$);
+select pg_temp.assert_denied('owner: cannot write a signing record directly',
+  $q$ insert into quotes.contract_signatures (contract_id, quote_id, method, signer_name, content_hash)
+      select id, quote_id, 'paper', 'x', repeat('0', 64) from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+reset role;
+select pg_temp.become_anon();
+select pg_temp.assert_denied('anon cannot read the signing records', $q$ select 1 from quotes.contract_signatures $q$);
+reset role;
+
+-- what the customer sends is checked before anything is stored
+select pg_temp.assert_rows('link sign: a contract other than the one there now is stale (a hash changed, none, a version)',
+  $q$ select 1 where pg_temp.ls(1, repeat('0', 64), 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.ls(1, null, 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.ls(2, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}' $q$, 1);
+-- the declaration is part of what is signed: changed after the page read it, the signing is stale
+create temp table sign_seen as select pg_temp.sh() as h;
+update quotes.contracts set content = jsonb_set(content, '{declaration}', to_jsonb('rls: another declaration'::text))
+  where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a declaration changed since the page read it is stale, and nothing is stored',
+  $q$ select 1 from sign_seen where pg_temp.ls(1, h, 'דנה', '123456782', pg_temp.ink()) = '{"error":"stale"}'
+      and pg_temp.sh() <> h and pg_temp.nsig() = 0 $q$, 1);
+-- the quote changed after it was agreed and not published: the money would not be what was agreed
+create temp table sign_was as select content from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1';
+update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '777') where id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a quote changed since it was agreed is not signed (the money would not be the agreed), and nothing is stored',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) ->> 'why' like 'בהצעה או בהסכם יש שינויים%'
+      and quotes.unpublished_changes('cccccccc-0000-0000-0000-0000000006c1') and pg_temp.nsig() = 0 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('contract screen: ...and Lev Yam is told why',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and quotes.contract_sign_blocker(c.id) like 'בהצעה יש שינויים שלא פורסמו%' $q$, 1);
+reset role;
+update quotes.quotes q set content = w.content from sign_was w where q.id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: ...and a quote put back as it was agreed has none',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and not quotes.unpublished_changes(c.quote_id) and quotes.sign_blocker(c) is null $q$, 1);
+-- the appendix (נספח א׳) the signed copy prints must be the version agreed to
+create temp table appx_was as select content -> 'appendix' as a from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+update quotes.contracts set content = jsonb_set(content, '{appendix,final_price}', '1') where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.assert_rows('link sign: a contract whose appendix is not the agreed version is not signed, and nothing is stored',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', pg_temp.ink()) ->> 'why' like 'בהצעה או בהסכם יש שינויים%'
+      and quotes.sign_blocker(c) like 'נספח ההסכם אינו הגרסה שאושרה%' and pg_temp.nsig() = 0 $q$, 1);
+update quotes.contracts k set content = jsonb_set(k.content, '{appendix}', w.a) from appx_was w where k.quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('contract screen: an agreed contract as built has nothing in the way',
+  $q$ select 1 from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+reset role;
+select pg_temp.assert_rows('link sign: a name, an ID number and a signature are required, as stored',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), '  ', '123456782', pg_temp.ink()) ->> 'why' like 'השם חסר%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה' || chr(8238), '123456782', pg_temp.ink()) ->> 'error' = 'invalid'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456789', pg_temp.ink()) ->> 'why' like 'מספר הזהות%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '', pg_temp.ink()) ->> 'error' = 'invalid'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', '[]') ->> 'why' like 'החתימה ריקה%'
+      and pg_temp.ls(1, pg_temp.sh(), 'דנה', '123456782', '"data:image/png;base64,AAAA"') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.assert_rows('link sign: nothing was stored for those, and the contract still waits',
+  $q$ select 1 from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'draft'
+      and pg_temp.nsig() = 0 $q$, 1);
+
+-- the customer signs
+create temp table sign_answer as
+  select pg_temp.ls(1, pg_temp.sh(), ' דנה לוי ', ' 12345678-2 ', pg_temp.ink()) as a;
+select pg_temp.assert_rows('link sign: the answer carries the signed contract — the name, how, the strokes, Lev Yam''s signature',
+  $q$ select 1 from sign_answer
+      where a -> 'contract' -> 'signed' @> '{"name":"דנה לוי","method":"link","us":"data:image/png;base64,iVBORw0KGgo="}'
+        and a -> 'contract' -> 'signed' -> 'strokes' = pg_temp.ink()
+        and a -> 'contract' -> 'signed' ->> 'd' ~ '^\d{2}\.\d{2}\.\d{4}$' and a -> 'contract' -> 'signed' ->> 't' ~ '^\d{2}:\d{2}$'
+        and a ? 'talk' and a -> 'agreement' ->> 'you' = 'true' $q$, 1);
+select pg_temp.assert_rows('link sign: ...and never the ID number, the address or the device',
+  $q$ select 1 from sign_answer where position('123456782' in a::text) = 0 and position('203.0.113' in a::text) = 0
+      and position('rls-agent' in a::text) = 0
+      and position('123456782' in pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1')::text) = 0 $q$, 1);
+select pg_temp.assert_rows('signed: one record — the name trimmed, nine digits, the strokes, the address, one line of device, the hash, the version',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and s.method = 'link' and s.version = 1
+        and s.signer_name = 'דנה לוי' and s.id_number = '123456782' and s.strokes = pg_temp.ink()
+        and s.ip = '203.0.113.7'::inet and s.user_agent = 'rls-agentx' and s.by_user is null and s.document_path is null
+        and s.owner_signature = 'data:image/png;base64,iVBORw0KGgo='
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) and s.content_hash = pg_temp.sh() $q$, 1);
+select pg_temp.assert_rows('signed: the contract with it — status, the name, the time; no address or device on the contract (quotes.view reads it)',
+  $q$ select 1 from quotes.contracts c join quotes.contract_signatures s on s.contract_id = c.id
+      where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and c.status = 'signed' and c.signed_name = 'דנה לוי'
+        and c.signed_at = s.signed_at and c.signer_ip is null and c.signer_user_agent is null
+        and c.signed_date = (s.signed_at at time zone 'Asia/Jerusalem')::date $q$, 1);
+select pg_temp.assert_rows('signed: the event is confirmed (30''s trigger), the quote approved',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and event_confirmed $q$, 1);
+select pg_temp.assert_rows('link sign: again — another name — answers the signing that stands, and stores nothing',
+  $q$ select 1 where pg_temp.ls(1, pg_temp.sh(), 'someone else', '000000018', pg_temp.ink()) -> 'contract' -> 'signed' ->> 'name' = 'דנה לוי'
+      and pg_temp.nsig() = 1 $q$, 1);
+select pg_temp.assert_rows('signed: the link writes nothing more (a message is closed)',
+  $q$ select 1 where quotes.link_comment(pg_temp.stk('cccccccc-0000-0000-0000-0000000006c1'), gen_random_uuid()::text, 1,
+                                         'general', 'after', 'דנה') = '{"error":"closed"}' $q$, 1);
+do $$
+begin
+  update quotes.contract_signatures set signer_name = 'x' where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+  raise exception 'FAIL: a signing record was changed';
+exception when raise_exception then
+  if sqlerrm not like 'רישום חתימה%' then raise; end if;
+  raise notice 'ok: a signing record is never changed';
+end $$;
+do $$
+begin
+  delete from quotes.contract_signatures where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+  raise exception 'FAIL: a signing record was deleted';
+exception when raise_exception then
+  if sqlerrm not like 'רישום חתימה%' then raise; end if;
+  raise notice 'ok: ...nor deleted';
+end $$;
+
+-- a signed quote's money stays as it was signed
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('signed: a new version is refused',
+  $q$ select quotes.publish_version('cccccccc-0000-0000-0000-0000000006c1', 1, '') $q$, 'ההסכם נחתם');
+select pg_temp.assert_raises('signed: the lines do not change',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+reset role;
+select pg_temp.assert_ok('signed: a total written by hand is worked out again from the lines',
+  $q$ update quotes.quotes set deposit_pct = 50, final_price = 1 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_rows('signed: ...so it stays as signed',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and deposit_pct <> 50 and final_price <> 1 $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('signed: a note still does',
+  $q$ update quotes.quotes set notes = 'rls after signing' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_ok('signed: ...and the same content written again changes nothing, so it passes',
+  $q$ update quotes.quotes set content = content where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$);
+select pg_temp.assert_ok('paid: an unsigned quote marked paid by hand (an old quote''s step)',
+  $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$);
+select pg_temp.assert_raises('paid: ...keeps its lines',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '60') where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$, 'הצעה שנחתמה או שולמה');
+reset role;   -- the money rules (68), for every writer; a client meets the lockdown's (73) first
+select pg_temp.assert_raises('signed: the lines are frozen for the table''s owner too (68)',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '61') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('paid: ...and those of a paid one',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '61') where id = 'cccccccc-0000-0000-0000-0000000006c3' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('money: a deposit past 100% is refused, in words',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '150') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'המקדמה היא בין 0');
+select pg_temp.assert_raises('money: ...and so is a total below zero (a credit line may not outweigh the rest)',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '-50') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'מתחת לאפס');
+select pg_temp.assert_ok('money: a credit line within the total is fine',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items}', content -> 'items' || '[{"id":"p2","vertical":"venue","name":"credit","desc":"","qty":1,"price":-10}]')
+      where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+-- the paper quote back as it was agreed (the paper signing below needs it so)
+update quotes.quotes set content = jsonb_set(content, '{items}',
+    (select jsonb_agg(e order by o) from jsonb_array_elements(content -> 'items') with ordinality x(e, o) where e ->> 'id' <> 'p2'))
+  where id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.assert_rows('money: ...and taken out again, the paper quote is as agreed',
+  $q$ select 1 where not quotes.unpublished_changes('cccccccc-0000-0000-0000-0000000006c2') $q$, 1);
+-- the checks stand behind the trigger: a writer past it is still refused
+alter table quotes.quotes disable trigger quotes_quotes_totals_rules;
+select pg_temp.assert_check_denied('money: past the trigger, the deposit check still holds',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '150') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_check_denied('money: ...and so does the total''s',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '-500') where id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+alter table quotes.quotes enable trigger quotes_quotes_totals_rules;
+
+-- who reads a signing record: quotes.contracts and quotes.view together
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_rows('owner: reads the signing record', $q$ select 1 from quotes.contract_signatures where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('staff: reads none', $q$ select 1 from quotes.contract_signatures $q$, 0);
+reset role;
+insert into auth.users (instance_id, id, aud, role, email, encrypted_password, banned_until, created_at, updated_at)
+values ('00000000-0000-0000-0000-000000000000', 'aaaaaaaa-0000-0000-0000-000000000008',
+        'authenticated', 'authenticated', 'rls-test-signview@levyam.test',
+        extensions.crypt(gen_random_uuid()::text, extensions.gen_salt('bf')), 'infinity', now(), now());
+insert into core.roles (key, label_he, label_ar) values ('rls-sign', 'בדיקה', 'اختبار');
+insert into core.user_roles (user_id, role_id) select 'aaaaaaaa-0000-0000-0000-000000000008', id from core.roles where key = 'rls-sign';
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key in ('quotes.view', 'quotes.manage') where r.key = 'rls-sign';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('view + manage, no contracts: reads no signing record (it holds an ID number)',
+  $q$ select 1 from quotes.contract_signatures $q$, 0);
+select pg_temp.assert_rows('view + manage, no contracts: ...nor a signed file',
+  $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
+select pg_temp.assert_denied('view + manage, no contracts: uploads no signed file',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_raises('view + manage, no contracts: records no paper signature',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'x', 'x') from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, '(quotes.contracts)');
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-sign');
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.contracts' where r.key = 'rls-sign';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_rows('contracts, no view: reads no signing record either', $q$ select 1 from quotes.contract_signatures $q$, 0);
+select pg_temp.assert_rows('contracts, no view: ...nor a signed file', $q$ select 1 from storage.objects where bucket_id = 'quotes-docs' $q$, 0);
+reset role;
+
+-- the owner's fallback: the signed file, then the record
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_denied('paper: a file outside the quote''s signed-file name is refused',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/contract.pdf') $q$);
+select pg_temp.assert_denied('paper: ...as is one for a quote whose contract is signed already',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c1/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_denied('paper: ...or a quote with no contract',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c3/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_denied('paper: ...or a folder that only begins like one',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2x/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_ok('paper: the signed file is uploaded under the quote',
+  $q$ insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf') $q$);
+select pg_temp.assert_noop('paper: ...and never overwritten (no update policy)',
+  $q$ update storage.objects set name = 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000001.pdf' where bucket_id = 'quotes-docs' $q$);
+-- as the Storage API deletes: with its switch on, so only the policies stand in the way
+select set_config('storage.allow_delete_query', 'true', true);
+select pg_temp.assert_noop('paper: ...nor deleted (no delete policy)',
+  $q$ delete from storage.objects where bucket_id = 'quotes-docs' $q$);
+select set_config('storage.allow_delete_query', 'false', true);
+select pg_temp.assert_raises('paper: a contract changed since the screen read it is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at - interval '1 second', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'ההסכם השתנה');
+select pg_temp.assert_raises('paper: a file not uploaded is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000009.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'הקובץ החתום לא נמצא');
+select pg_temp.assert_raises('paper: ...and so is another quote''s file',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'rls-test/dummy.txt', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'הקובץ החתום לא נמצא');
+select pg_temp.assert_raises('paper: the signer''s name is one line',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', '')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שם החותם');
+reset role;
+create temp table paper_was as select content from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c2';
+update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '777') where id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('paper: a quote changed since it was agreed, not published, is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שינויים שלא פורסמו');
+reset role;
+update quotes.quotes q set content = w.content from paper_was w where q.id = 'cccccccc-0000-0000-0000-0000000006c2';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- without the customer's signature: the owner alone, and never as if the customer had signed
+select pg_temp.assert_raises('no customer signature: a manager, with contracts and settings, may not',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, '(quotes.sign_alone)');
+reset role;
+savepoint alone;
+update quotes.owner_secrets set owner_signature = '' where id;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: refused while Lev Yam has none saved',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'אין חתימה שמורה');
+reset role;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,AAAA' where id;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: a contract changed since the screen read it is refused',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at - interval '1 second') from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'ההסכם השתנה');
+select pg_temp.assert_ok('no customer signature: the owner closes the contract',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_raises('no customer signature: a second time is refused',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'כבר נחתם');
+reset role;
+select pg_temp.assert_rows('no customer signature: the record is the owner''s, with Lev Yam''s signature, and its name says the customer did not sign',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and s.method = 'owner' and s.by_user = 'aaaaaaaa-0000-0000-0000-000000000001'
+        and s.owner_signature = 'data:image/png;base64,AAAA' and s.strokes is null and s.id_number is null and s.ip is null
+        and s.version = 1 and s.signer_name like '%ללא חתימת הלקוח%' and c.status = 'signed' and c.signed_name = s.signer_name and c.signed_method = 'owner'
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) $q$, 1);
+select pg_temp.assert_rows('no customer signature: the link says so, with Lev Yam''s signature and none of the customer''s',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c2') -> 'contract' -> 'signed'
+      @> '{"method":"owner","strokes":null,"us":"data:image/png;base64,AAAA"}' $q$, 1);
+rollback to savepoint alone;
+savepoint alone;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,AAAA' where id;
+alter table quotes.approvals disable trigger user;
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and side = 'customer';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('no customer signature: refused when the customer never approved',
+  $q$ select quotes.sign_without_customer(c.id, c.updated_at) from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'שני הצדדים אישרו');
+reset role;
+rollback to savepoint alone;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('paper: Lev Yam records the paper signature',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', ' רון כהן ')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$);
+select pg_temp.assert_raises('paper: a second time is refused',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf', 'רון')
+      from quotes.contracts c where c.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' $q$, 'כבר נחתם');
+reset role;
+select pg_temp.assert_rows('paper: the record is Lev Yam''s, with the file and no ID number, strokes or Lev Yam signature',
+  $q$ select 1 from quotes.contract_signatures s join quotes.contracts c on c.id = s.contract_id
+      where s.quote_id = 'cccccccc-0000-0000-0000-0000000006c2' and s.method = 'paper' and s.signer_name = 'רון כהן'
+        and s.by_user = 'aaaaaaaa-0000-0000-0000-000000000002' and s.id_number is null and s.strokes is null
+        and s.owner_signature is null and s.ip is null
+        and s.document_path = 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000000.pdf'
+        and c.status = 'signed' and c.document_path = s.document_path and c.signed_name = 'רון כהן'
+        and s.content_hash = quotes.contract_hash(quotes.contract_terms(c)) $q$, 1);
+select pg_temp.assert_rows('paper: the link shows it signed on paper, with no drawn signature and no Lev Yam signature',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c2') -> 'contract' -> 'signed'
+      @> '{"name":"רון כהן","method":"paper","strokes":null,"us":null}' $q$, 1);
+select pg_temp.assert_denied('paper: a file for a quote signed now is refused',
+  $q$ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+      insert into storage.objects (bucket_id, name) values ('quotes-docs', 'cccccccc-0000-0000-0000-0000000006c2/signed-1766400000002.pdf') $q$);
+reset role;
+
+-- the Edge Function's role
+set local role service_role;
+select pg_temp.assert_ok('the Edge Function''s role signs as the customer',
+  $q$ select quotes.link_sign('AAAAAAAAAAAAAAAAAAAAAA', 'x9', 1, '', 'x', 'x', '[]', null, null) $q$);
+select pg_temp.assert_denied('...and reads no signing record', $q$ select 1 from quotes.contract_signatures $q$);
+select pg_temp.assert_denied('...nor records a paper one',
+  $q$ select quotes.mark_signed_paper(gen_random_uuid(), now(), 'x', 'x') $q$);
+reset role;
+
+-- =====================================================================
+--  MONEY — the two payments, the expenses, the profit (71_quotes_money.sql)
+--  On the two quotes signed above: 6c1 (118 = 100 + VAT, deposit 35.40), 6c2.
+-- =====================================================================
+do $$
+declare
+  helpers text[] := array['quotes.is_vertical(jsonb)', 'quotes.is_old_form(jsonb,text)', 'quotes.event_of(uuid)', 'quotes.is_signed(uuid)', 'quotes.received(uuid,text)',
+                          'quotes.planned_deposit(quotes.quotes)', 'quotes.deposit_due(uuid)', 'quotes.take_money(uuid,uuid)', 'quotes.book_amount(uuid)', 'quotes.require_money(boolean)',
+                          'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
+                          'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
+                          'quotes.expense_turn(uuid,text)', 'quotes.attached_entry_guard()', 'quotes.profit(quotes.quotes)',
+                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)', 'quotes.closed_guard()'];
+  doors   text[] := array['quotes.quote_money(uuid)', 'quotes.record_payment(uuid,text,numeric,date,text,text)',
+                          'quotes.void_payment(uuid)', 'quotes.add_expense(uuid,uuid,text,text,numeric,date,text,text)',
+                          'quotes.attachable_expenses(uuid)', 'quotes.attach_expense(uuid,text,uuid)', 'quotes.void_expense(uuid)',
+                          'quotes.correct_payment(uuid,numeric,date,text,text)', 'quotes.set_closed(uuid,boolean)'];
+  bad     text;
+begin
+  select string_agg(r || ' ' || f, ', ') into bad from unnest(helpers) f, unnest(array['anon', 'authenticated', 'service_role']) r
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then raise exception 'FAIL: a money helper is executable by a client role: %', bad; end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('service_role', f, 'execute')
+     or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then raise exception 'FAIL: a money door is open to anon or the link, or closed to a signed-in user: %', bad; end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad
+  from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'quotes'
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || helpers);
+  if bad is not null then raise exception 'FAIL: a money function has an overload the matrix does not check: %', bad; end if;
+  select string_agg(r || ':' || t || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['quotes.payments', 'quotes.expenses']) t,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) priv
+  where has_table_privilege(r, t, priv);
+  if bad is not null then raise exception 'FAIL: the money tables are open to a client role: %', bad; end if;
+  if (select count(*) from pg_class where oid in ('quotes.payments'::regclass, 'quotes.expenses'::regclass) and relrowsecurity) <> 2 then
+    raise exception 'FAIL: RLS is off on a money table';
+  end if;
+  raise notice 'ok: the money tables are closed; their helpers are nobody''s; the doors are a signed-in user''s';
+end $$;
+
+create function pg_temp.exp(qid uuid, k text) returns finance.expected language sql as $$
+  select * from finance.expected where source_module = 'quotes' and source_ref = qid || ':' || k
+$$;
+-- what the books hold for a quote's payments, or for its expenses
+create function pg_temp.booked(qid uuid, knd text) returns numeric language sql as $$
+  select coalesce(sum(amount), 0) from finance.entries
+  where kind = knd and event_id = (select id from events.events where source_module = 'quotes' and source_id = qid)
+$$;
+create function pg_temp.pay(qid uuid, k text) returns uuid language sql as $$
+  select id from quotes.payments where quote_id = qid and kind = k and voided_at is null
+$$;
+
+-- each permission is needed: the reader's two, the writer's four
+create function pg_temp.hold(keys text[]) returns void language sql as $$
+  delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-sign');
+  insert into core.role_permissions (role_id, permission_id)
+  select r.id, p.id from core.roles r join core.permissions p on p.key = any (keys) where r.key = 'rls-sign';
+$$;
+select pg_temp.hold(array['quotes.view', 'quotes.manage', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('money: no finance.view, no reading',
+  $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$, '(finance.view)');
+reset role;
+select pg_temp.hold(array['finance.view', 'quotes.manage', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('money: no quotes.view, no reading',
+  $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$, '(quotes.view)');
+reset role;
+select pg_temp.hold(array['quotes.view', 'finance.view', 'finance.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_ok('money: the two view permissions read it', $q$ select quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') $q$);
+select pg_temp.assert_raises('payment: no quotes.manage, no recording',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 35.4, current_date, 'bank') $q$, '(quotes.manage)');
+reset role;
+select pg_temp.hold(array['quotes.view', 'finance.view', 'quotes.manage']);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000008');
+select pg_temp.assert_raises('payment: no finance.manage, no recording',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 35.4, current_date, 'bank') $q$, '(finance.manage)');
+select pg_temp.assert_raises('payment: ...no taking back',
+  $q$ select quotes.void_payment(gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.assert_raises('money: ...nor put right',
+  $q$ select quotes.correct_payment(gen_random_uuid(), 1, current_date, 'cash') $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no adding',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', 'x', 5, current_date, 'cash') $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no attaching',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'food', gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no list of finance''s expenses',
+  $q$ select quotes.attachable_expenses('cccccccc-0000-0000-0000-0000000006c1') $q$, '(finance.manage)');
+select pg_temp.assert_raises('expense: ...no taking back', $q$ select quotes.void_expense(gen_random_uuid()) $q$, '(finance.manage)');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_denied('staff: the payments cannot be read directly', $q$ select 1 from quotes.payments $q$);
+reset role;
+
+-- before anything is paid
+select pg_temp.assert_rows('link: a signed quote says what the deposit is, by when, and that nothing came',
+  $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment'
+      = jsonb_build_object('deposit', 35.40, 'depositDue', current_date + 7, 'got', 0, 'left', 118) $q$, 1);
+
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- 'paid' is not a choice
+select pg_temp.assert_raises('paid: a signed quote is not marked paid by hand',
+  $q$ update quotes.quotes set status = 'paid' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+reset role;   -- columns a client no longer writes (73): the rule holds without that
+select pg_temp.assert_raises('paid: ...nor with a total of the writer''s own',
+  $q$ update quotes.quotes set status = 'paid', final_price = 0 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+select pg_temp.assert_raises('paid: ...nor by cancelling the plan in the same write',
+  $q$ update quotes.quotes set status = 'paid', final_price = 0, event_confirmed = false where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'כשכל הסכום נרשם');
+insert into quotes.quotes (quote_number, customer_name, content)
+  values ('RLS-TEST-UN', 'x', '{"layout":"verticals","items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+select pg_temp.assert_raises('paid: ...nor does an unsigned one drop its layout to borrow the manual step',
+  $q$ update quotes.quotes set content = content - 'layout' where quote_number = 'RLS-TEST-UN' $q$, 'מבנה ההצעה');
+select pg_temp.assert_raises('paid: ...nor is a shared quote born paid',
+  $q$ insert into quotes.quotes (quote_number, customer_name, status, content)
+      values ('RLS-TEST-BP', 'x', 'paid', '{"layout":"verticals","items":[]}') $q$, 'כשכל הסכום נרשם');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- what is refused
+select pg_temp.assert_raises('payment: the balance waits for the deposit',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 118, current_date, 'bank') $q$, 'אחרי המקדמה');
+select pg_temp.assert_raises('payment: more than is owed is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 118.01, current_date, 'bank') $q$, 'גבוה ממה שנותר');
+select pg_temp.assert_raises('payment: zero is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 0, current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: ...as is NaN',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 'NaN', current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: ...and a part of an agora, never rounded',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10.005, current_date, 'bank') $q$, 'גדול מאפס');
+select pg_temp.assert_raises('payment: a day to come is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10, current_date + 2, 'bank') $q$, 'התאריך הוא היום');
+select pg_temp.assert_raises('payment: a method finance does not know is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 10, current_date, 'cheque') $q$, 'אמצעי תשלום');
+select pg_temp.assert_raises('payment: a quote not signed takes none',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c3', 'deposit', 10, current_date, 'bank') $q$, 'שההסכם שלה נחתם');
+select pg_temp.assert_raises('payment: finance''s own screen cannot record it behind the quote',
+  $q$ select finance.record_payment((select id from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit')) $q$, 'נרשם במסך ההצעה');
+reset role;
+select pg_temp.assert_num('payment: none of those reached the books', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+
+-- a deposit smaller than planned: the rest moves to the balance
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: the deposit, less than planned',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 30, current_date - 1, 'bank', ' 4411 ') $q$);
+select pg_temp.assert_raises('payment: a second deposit is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 5, current_date, 'bank') $q$, 'כבר נרשם');
+select pg_temp.assert_raises('payment: a part of the balance is refused',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 87.99, current_date, 'bank') $q$, 'במלואה');
+reset role;
+select pg_temp.assert_rows('payment: one entry in the books — the amount, the day, how, the event — and the plan closed by it',
+  $q$ select 1 from quotes.payments p join finance.entries e on e.id = p.entry_id
+      join events.events v on v.source_module = 'quotes' and v.source_id = p.quote_id
+      where p.quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and p.reference = '4411' and p.created_by = 'aaaaaaaa-0000-0000-0000-000000000002'
+        and e.kind = 'income' and e.category = 'events' and e.amount = 30 and e.entry_date = current_date - 1
+        and e.payment_method = 'bank' and e.source_module = 'quotes' and e.event_id = v.id
+        and (pg_temp.exp(p.quote_id, 'deposit')).status = 'fulfilled' and (pg_temp.exp(p.quote_id, 'deposit')).fulfilled_by = e.id
+        and (pg_temp.exp(p.quote_id, 'deposit')).amount = 30 and (pg_temp.exp(p.quote_id, 'balance')).amount = 88
+        and (pg_temp.exp(p.quote_id, 'balance')).status = 'open' $q$, 1);
+select pg_temp.assert_rows('payment: ...and the quote is still approved; the link says what came and what is left',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and paid_date is null
+      and pg_temp.slv(id) -> 'payment' @> '{"deposit":30,"got":30,"left":88}' $q$, 1);
+
+-- the balance completes it
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: the balance, in full',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'balance', 88, current_date, 'cash') $q$);
+select pg_temp.assert_rows('paid: the quote is paid, with the day of the last payment',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid' and paid_date = current_date $q$, 1);
+select pg_temp.assert_raises('paid: ...and no other status is chosen for it',
+  $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+reset role;
+select pg_temp.assert_raises('paid: ...nor with a total of the writer''s own',
+  $q$ update quotes.quotes set status = 'declined', final_price = 99999999 where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.assert_raises('paid: ...nor with none',
+  $q$ update quotes.quotes set status = 'declined', final_price = null where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'בטלו את רישום התשלום');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('paid: ...so the lines stay as they were signed',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_raises('payment: the deposit is not taken back before the balance',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$, 'קודם את רישום היתרה');
+reset role;
+select pg_temp.assert_num('paid: the books hold the total, once', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 118);
+select pg_temp.assert_rows('paid: nothing is expected any more; the link says it is all here, and never how',
+  $q$ select 1 where not exists (select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000006c1:%' and status = 'open')
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment' @> '{"got":118,"left":0}'
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1')::text not like '%4411%' $q$, 1);
+
+-- taken back, the last first
+create temp table pays as select kind, id from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1';
+grant select on pays to authenticated;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+-- put right in one step: the books keep what was, its reversal, and what is
+savepoint fix;
+select pg_temp.assert_raises('correct: not the deposit while the balance stands on it',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date, 'bank') $q$, 'קודם את רישום היתרה');
+select pg_temp.assert_raises('correct: a balance is still what is left, and no other sum',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 80, current_date, 'cash') $q$, 'רק כשהתקבלה במלואה');
+select pg_temp.assert_ok('correct: how the balance came',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 88, current_date, 'bank', 'fixed') $q$);
+select pg_temp.assert_raises('correct: ...once, by its old record',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 88, current_date, 'cash') $q$, 'כבר בוטל');
+reset role;
+select pg_temp.assert_rows('correct: ...the quote is still paid, the books hold the total once',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid' and pg_temp.booked(id, 'income') = 118
+      and exists (select 1 from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and voided_at is null and kind = 'balance' and method = 'bank' and reference = 'fixed') $q$, 1);
+rollback to savepoint fix;
+select pg_temp.assert_ok('void: the balance', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$);
+select pg_temp.assert_raises('void: ...once', $q$ select quotes.void_payment((select id from pays where kind = 'balance')) $q$, 'כבר בוטל');
+select pg_temp.assert_rows('void: the quote waits for payment again',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'approved' and paid_date is null $q$, 1);
+savepoint fix;
+select pg_temp.assert_ok('correct: the deposit was 40, not 30',
+  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date - 1, 'bank', '4411') $q$);
+reset role;
+select pg_temp.assert_rows('correct: ...the books, the plan and the link follow',
+  $q$ select 1 where pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income') = 40 and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 78
+      and pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment' @> '{"got":40,"left":78}' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('correct: the same again writes nothing',
+  $q$ select quotes.correct_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid, 40, current_date - 1, 'bank', '4411') $q$);
+reset role;
+select pg_temp.assert_rows('correct: ...two records, one taken back',
+  $q$ select 1 from quotes.payments where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and kind = 'deposit' having count(*) = 2 and count(voided_at) = 1 $q$, 1);
+rollback to savepoint fix;
+select pg_temp.assert_ok('void: then the deposit', $q$ select quotes.void_payment((select id from pays where kind = 'deposit')) $q$);
+reset role;
+select pg_temp.assert_num('void: the books net to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('void: the owner cannot correct what was taken back',
+  $q$ select finance.post_correction((select id from finance.entries where source_module = 'quotes' and amount = 88 and note like '%RLS-TEST-SG)%'), 0, 'rls') $q$, 'אין מה לתקן');
+select pg_temp.assert_raises('void: ...nor its reversal',
+  $q$ select finance.post_correction((select id from finance.entries where source_module = 'quotes' and amount = -88 and note like '%RLS-TEST-SG)%'), 0, 'rls') $q$, 'אין מה לתקן');
+reset role;
+select pg_temp.assert_rows('void: ...by reversals in the period of what they reverse; nothing was edited',
+  $q$ select 1 where (select count(*) from finance.entries where note like 'ביטול רישום תשלום%' and amount in (-30, -88)
+                      and entry_date = case amount when -30 then current_date - 1 else current_date end) = 2 $q$, 1);
+select pg_temp.assert_rows('void: the plan is as signing made it',
+  $q$ select 1 where (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).amount = 35.40
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).status = 'open'
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).fulfilled_by is null
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'deposit')).paid_amount = 0
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 82.60
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).status = 'open' $q$, 1);
+
+-- everything at once: the deposit takes the balance's place, and gives it back
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: all of it as the deposit',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 118, current_date, 'bank') $q$);
+reset role;
+select pg_temp.assert_rows('payment: ...is paid, with no balance expected',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c1' and status = 'paid'
+      and (pg_temp.exp(id, 'balance')).status = 'cancelled' $q$, 1);
+-- a payment is corrected on its quote alone, or the books and the quote would part
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('payment: the owner''s correction in finance is refused, and says where to make it',
+  $q$ select finance.post_correction((select id from finance.entries where amount = 118 and source_module = 'quotes' and note like '%RLS-TEST-SG)%'), 100, 'rls') $q$, 'מתקנים במסך ההצעה');
+select pg_temp.assert_ok('void: that payment',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$);
+reset role;
+select pg_temp.assert_num('void: ...nets to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 0);
+select pg_temp.assert_rows('void: ...and the balance is expected again',
+  $q$ select 1 where (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).status = 'open'
+      and (pg_temp.exp('cccccccc-0000-0000-0000-0000000006c1', 'balance')).amount = 82.60 $q$, 1);
+
+-- the owner's override does not reach it either, by its amount or by its name
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select pg_temp.assert_raises('plan: the owner cannot mark a quote''s deposit paid in finance',
+  $q$ update finance.expected set paid_amount = amount, status = 'fulfilled' where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit' $q$, 'נרשם במסך ההצעה');
+select pg_temp.assert_raises('plan: ...nor by renaming the row first',
+  $q$ update finance.expected set paid_amount = amount, status = 'fulfilled', source_ref = 'zz' where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:deposit' $q$, 'נרשם במסך ההצעה');
+reset role;
+
+-- a balance signing did not plan (the deposit was the whole amount) is planned once the deposit falls short
+select set_config('levyam.finance_posting', 'on', true);
+delete from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000006c1:balance';
+select set_config('levyam.finance_posting', '', true);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('payment: a short deposit, with no balance planned',
+  $q$ select quotes.record_payment('cccccccc-0000-0000-0000-0000000006c1', 'deposit', 30, current_date, 'bank') $q$);
+reset role;
+select pg_temp.assert_rows('payment: ...plans the balance, by the event day, on its event',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000006c1'
+      and (pg_temp.exp(q.id, 'balance')).amount = 88 and (pg_temp.exp(q.id, 'balance')).status = 'open'
+      and (pg_temp.exp(q.id, 'balance')).due_date is not distinct from q.event_date
+      and (pg_temp.exp(q.id, 'balance')).event_id = (pg_temp.exp(q.id, 'deposit')).event_id $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('void: that deposit',
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$);
+reset role;
+
+-- expenses: posted once, reversed by a void
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('expense: a quote not agreed takes none',
+  $q$ select quotes.add_expense(id, gen_random_uuid(), 'food', 'x', 5, current_date, 'cash') from quotes.quotes where quote_number = 'RLS-TEST-SG-M' $q$, 'ששני הצדדים אישרו');
+select pg_temp.assert_raises('expense: it says what it was for',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', ' ', 5, current_date, 'cash') $q$, 'על מה ההוצאה');
+select pg_temp.assert_ok('expense: added',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', gen_random_uuid(), 'food', 'חומרי גלם', 40.5, current_date, 'cash', 'ספק') $q$);
+select pg_temp.assert_raises('expense: its category is the module''s: finance cannot type into it',
+  $q$ insert into finance.entries (kind, category, amount) values ('expense', 'event_food', 5) $q$, 'נרשמת אוטומטית');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 20, 'rls by hand');
+insert into finance.entries (kind, category, amount, note) values ('income', 'bookings', 21, 'rls income');
+select pg_temp.assert_rows('expense: finance''s free expenses are offered; income and the module''s own are not',
+  $q$ select 1 from (select jsonb_array_elements(quotes.attachable_expenses('cccccccc-0000-0000-0000-0000000006c1')) as e) s
+      where e ->> 'note' in ('rls by hand', 'rls income') or e ->> 'note' like 'חומרי גלם%' $q$, 1);
+select pg_temp.assert_ok('expense: one from finance attached',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls by hand')) $q$);
+select pg_temp.assert_raises('expense: ...to one quote only',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c2', 'venue', (select id from finance.entries where note = 'rls by hand')) $q$, 'לא פנויה');
+select pg_temp.assert_raises('expense: income is not attached',
+  $q$ select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls income')) $q$, 'לא פנויה');
+select pg_temp.assert_raises('expense: an attached one is not deleted in finance',
+  $q$ delete from finance.entries where note = 'rls by hand' $q$, 'מצורפת להצעה');
+select pg_temp.assert_ok('expense: ...its amount is still finance''s to fix',
+  $q$ update finance.entries set amount = 25 where note = 'rls by hand' $q$);
+select pg_temp.assert_rows('profit: income before VAT and the expenses, per vertical, as the books hold them',
+  $q$ select 1 where quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'profit'
+      = '[{"vertical":"venue","income":100,"expense":25},{"vertical":"food","income":0,"expense":40.5},{"vertical":"content","income":0,"expense":0}]' $q$, 1);
+reset role;
+select pg_temp.assert_num('expense: the event''s books hold each once', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'expense'), 65.5);
+-- the answer was lost and the form sent again: one expense, one entry
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', 'dddddddd-0000-0000-0000-0000000007e1', 'food', 'rls twice', 3, current_date, 'cash') from generate_series(1, 2);
+reset role;
+select pg_temp.assert_rows('expense: the same form sent twice posts once',
+  $q$ select 1 from finance.entries where note like 'rls twice%' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('expense: ...sent again with another amount, it says the first was saved',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000006c1', 'dddddddd-0000-0000-0000-0000000007e1', 'food', 'rls twice', 4, current_date, 'cash') $q$, 'כבר נשמרה');
+select quotes.void_expense('dddddddd-0000-0000-0000-0000000007e1');
+reset role;
+
+-- finance moved an attached entry to another event: taking it back leaves that alone
+create temp table other_event as select id from events.events
+  where id is distinct from (select id from events.events where source_module = 'quotes' and source_id = 'cccccccc-0000-0000-0000-0000000006c1') limit 1;
+do $$ begin if not exists (select 1 from other_event) then raise exception 'FAIL: no second event to test with'; end if; end $$;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 7, 'rls moved');
+select quotes.attach_expense('cccccccc-0000-0000-0000-0000000006c1', 'venue', (select id from finance.entries where note = 'rls moved'));
+reset role;
+update finance.entries set event_id = (select id from other_event) where note = 'rls moved';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+create temp table moved_x as select e ->> 'id' as id from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'expenses') e where (e ->> 'amount')::numeric = 7;
+select pg_temp.assert_ok('expense: one finance has moved, taken back', $q$ select quotes.void_expense((select id::uuid from moved_x)) $q$);
+reset role;
+select pg_temp.assert_rows('expense: ...stays on the event finance chose',
+  $q$ select 1 from finance.entries where note = 'rls moved' and event_id = (select id from other_event) $q$, 1);
+
+create temp table exps as select id from quotes.expenses where quote_id = 'cccccccc-0000-0000-0000-0000000006c1' and voided_at is null;
+grant select on exps to authenticated;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('expense: both taken back', $q$ select quotes.void_expense(id) from exps $q$);
+select pg_temp.assert_raises('expense: ...once', $q$ select quotes.void_expense(id) from exps $q$, 'כבר בוטלה');
+reset role;
+select pg_temp.assert_num('expense: the event''s books net to nothing', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'expense'), 0);
+select pg_temp.assert_rows('expense: ...the attached one is finance''s again, whole, and free',
+  $q$ select 1 from finance.entries where note = 'rls by hand' and amount = 25 and event_id is null and source_module is null $q$, 1);
+select pg_temp.assert_rows('profit: a discount is spread so the verticals sum to the net, to the agora',
+  $q$ select 1 from (select quotes.profit(jsonb_populate_record(null::quotes.quotes, jsonb_build_object('id', gen_random_uuid(), 'content',
+        '{"layout":"verticals","discountPct":33.33,"items":[{"id":"a","vertical":"venue","qty":1,"price":0.01},{"id":"b","vertical":"food","qty":1,"price":33.33},{"id":"c","vertical":"content","qty":3,"price":7.77}]}'::jsonb))) as p) s
+      where (select sum((e ->> 'income')::numeric) from jsonb_array_elements(p) e)
+          = (quotes.compute_totals('{"layout":"verticals","discountPct":33.33,"items":[{"id":"a","vertical":"venue","qty":1,"price":0.01},{"id":"b","vertical":"food","qty":1,"price":33.33},{"id":"c","vertical":"content","qty":3,"price":7.77}]}') ->> 'net')::numeric $q$, 1);
+-- a quote that comes to 0 is paid once signed, and may leave that; one with money in the books is not deleted
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+  values ('cccccccc-0000-0000-0000-0000000006c9', 'RLS-TEST-FREE', 'rls free', current_date + 20,
+          '{"layout":"verticals","discountPct":100,"depositPct":30,"items":[{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":5}]}');
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000006c9', 'draft', '{"v":2}');
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000006c9');
+select pg_temp.assert_rows('paid: a signed quote that comes to 0 is paid at once',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000006c9' and status = 'paid' and final_price = 0 and paid_date is not null $q$, 1);
+select pg_temp.assert_rows('link: signed but never agreed, neither the contract nor a payment is shown',
+  $q$ select 1 where quotes.link_payment('cccccccc-0000-0000-0000-0000000006c9') is null and quotes.link_contract('cccccccc-0000-0000-0000-0000000006c9') is null $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('paid: ...and may still be declined',
+  $q$ update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000006c9' $q$);
+select pg_temp.assert_ok('delete: an approved quote for the next check', $q$ update quotes.quotes set status = 'approved' where quote_number = 'RLS-TEST-UN' $q$);
+select quotes.attach_expense((select id from quotes.quotes where quote_number = 'RLS-TEST-UN'), 'venue', (select id from finance.entries where note = 'rls by hand'));
+select pg_temp.assert_raises('delete: a quote holding an expense is archived instead',
+  $q$ delete from quotes.quotes where quote_number = 'RLS-TEST-UN' $q$, 'לארכיון');
+select quotes.void_expense((quotes.quote_money((select id from quotes.quotes where quote_number = 'RLS-TEST-UN')) -> 'expenses' -> 0 ->> 'id')::uuid);
+select pg_temp.assert_ok('delete: ...one that let go of it is deleted', $q$ delete from quotes.quotes where quote_number = 'RLS-TEST-UN' $q$);
+reset role;
+rollback to savepoint quotes_sign;
+
+-- =====================================================================
+--  QUOTES: THE BOARD AND THE DATE (63_quotes_spine.sql, 72_quotes_board.sql):
+--  one quote walked through its whole life, its stage and next step read at
+--  every stop; then the old quotes, and the date held in the events spine.
+-- =====================================================================
+savepoint quotes_board;
+do $$
+declare bad text;
+begin
+  select string_agg(r || ':' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r,
+       unnest(array['quotes.unseen(uuid)', 'quotes.rev(quotes.quotes)', 'quotes.next_step(quotes.quotes,boolean)', 'quotes.board(uuid)',
+                    'quotes.holds_date(quotes.quotes)', 'quotes.project_quote(quotes.quotes)', 'quotes.project_event()',
+                    'quotes.expected_let_go()', 'quotes.status_fits()', 'quotes.backfill_events()']) f
+  where has_function_privilege(r, f, 'execute') and not (r = 'authenticated' and f = 'quotes.board(uuid)');
+  if bad is not null then raise exception 'FAIL: a board or spine function is open to: %', bad; end if;
+  if not has_function_privilege('authenticated', 'quotes.board(uuid)', 'execute') then
+    raise exception 'FAIL: the board is closed to a signed-in user';
+  end if;
+  raise notice 'ok: the board is a signed-in user''s; its helpers are nobody''s';
+end $$;
+
+create function pg_temp.tdy() returns date language sql as $$ select (now() at time zone 'Asia/Jerusalem')::date $$;
+create function pg_temp.nx(qid uuid) returns text language sql as $$
+  select concat_ws(' ', s ->> 'stage', s ->> 'who', s ->> 'step', case when (s ->> 'late')::boolean then 'late' end)
+  from quotes.quotes q, quotes.next_step(q, true) s where q.id = qid
+$$;
+create function pg_temp.is_next(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+begin
+  if pg_temp.nx(qid) is distinct from expected then
+    raise exception 'FAIL: next step, %: expected [%], got [%]', label, expected, pg_temp.nx(qid);
+  end if;
+  raise notice 'ok: next step, %: %', label, expected;
+end $$;
+-- what the screens say: whether the customer has another version, and the one they opened
+create function pg_temp.is_seen(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+declare
+  got text := (select concat_ws(' ', coalesce(s ->> 'gap', 'same'), coalesce(s ->> 'seen', 'never'))
+               from quotes.quotes q, quotes.next_step(q, true) s where q.id = qid);
+begin
+  if got is distinct from expected then raise exception 'FAIL: what the customer sees, %: expected [%], got [%]', label, expected, got; end if;
+  raise notice 'ok: what the customer sees, %: %', label, expected;
+end $$;
+create function pg_temp.ev(qid uuid) returns text language sql as $$
+  select coalesce((select status || ' ' || (event_date - pg_temp.tdy()) from events.events where source_module = 'quotes' and source_id = qid), 'none')
+$$;
+create function pg_temp.is_ev(label text, expected text, qid uuid default 'cccccccc-0000-0000-0000-0000000007b1')
+returns void language plpgsql as $$
+begin
+  if pg_temp.ev(qid) is distinct from expected then
+    raise exception 'FAIL: the date, %: expected [%], got [%]', label, expected, pg_temp.ev(qid);
+  end if;
+  raise notice 'ok: the date, %: %', label, expected;
+end $$;
+create function pg_temp.owner() returns void language sql as $$ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002') $$;
+create function pg_temp.tok() returns text language sql as $$
+  delete from quotes.link_rate;
+  select token from quotes.share_links where quote_id = 'cccccccc-0000-0000-0000-0000000007b1'
+$$;
+create function pg_temp.lines() returns jsonb language sql as $$
+  select '{"layout":"verticals","vatRate":0.18,"discountPct":0,"depositPct":30,
+           "items":[{"id":"b1","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}]}'::jsonb
+$$;
+
+update quotes.settings set sharing_enabled = true, validity_days = 14;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b1', 'RLS-TEST-BD', 'rls-test board', pg_temp.tdy() + 20, pg_temp.lines() || '{"items":[]}');
+select pg_temp.is_next('a new quote', 'draft us build');
+select pg_temp.is_ev('a draft holds none', 'none');
+update quotes.quotes set content = pg_temp.lines() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('with lines', 'draft us publish');
+select pg_temp.is_seen('a draft: there is nothing to differ from', 'same never');
+savepoint nx;
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('a draft past its validity', 'draft us extend');
+rollback to savepoint nx;
+select pg_temp.owner();
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000007b1', 0, '');
+reset role;
+select pg_temp.is_next('published, no link yet', 'sent us link');
+select pg_temp.is_ev('a sent quote is a tentative event', 'tentative 20');
+select pg_temp.owner();
+select quotes.set_share_link('cccccccc-0000-0000-0000-0000000007b1', 'create');
+reset role;
+select pg_temp.is_next('the link never opened', 'sent us send');
+select pg_temp.is_seen('published, never opened', 'same never');
+select quotes.link_seen(pg_temp.tok(), gen_random_uuid()::text, 1);
+select pg_temp.is_next('opened: our approval is offered', 'sent us approve');
+select pg_temp.is_seen('opened', 'same 1');
+update quotes.settings set sharing_enabled = false;
+update quotes.share_links set seen_version = null, enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('sharing off for everyone: the link is no step', 'sent us approve');
+select pg_temp.is_seen('sharing off', 'same never');
+update quotes.settings set sharing_enabled = true;
+select pg_temp.is_next('the link switched off', 'sent us link');
+update quotes.share_links set seen_version = 1, enabled = true where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+-- the customer first, then taken back to test the other order
+savepoint nx;
+select quotes.link_approve(pg_temp.tok(), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.is_next('the customer approved first', 'sent us approve_last');
+rollback to savepoint nx;
+select pg_temp.owner();
+select quotes.approve_version('cccccccc-0000-0000-0000-0000000007b1', 1);
+reset role;
+select pg_temp.is_next('we approved, the customer has not', 'sent customer approve_customer');
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'line:b1', 'rls question', 'דנה');
+select quotes.link_request(pg_temp.tok(), gen_random_uuid()::text, 1, 'guests', '45', '');
+select pg_temp.is_next('the customer wrote', 'sent us answer');
+select pg_temp.assert_num('board: a message and a request are two new things', quotes.unseen('cccccccc-0000-0000-0000-0000000007b1'), 2);
+select pg_temp.owner();
+select quotes.post_reply('cccccccc-0000-0000-0000-0000000007b1', 'line:b1', 'rls answer');
+reset role;
+-- one transaction has one now(): the answer is moved on, as a later moment would be
+update quotes.comment_threads set handled_at = handled_at + interval '1 second' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('answered, the request still waits', 'sent us answer');
+update quotes.change_requests set status = 'declined', decided_at = now() where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('both dealt with', 'sent customer approve_customer');
+update quotes.quotes set guests = '46' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('changed since it was published', 'sent us publish_update');
+select pg_temp.is_seen('changed since it was published', 'changed 1');
+savepoint nx;
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'general', 'rls another', 'דנה');
+select pg_temp.is_next('changed, and the customer wrote: the answer comes first', 'sent us answer');
+select pg_temp.is_seen('...and it is still said that they differ', 'changed 1');
+rollback to savepoint nx;
+savepoint nx;
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('changed and archived: nobody reads it', 'same 1');
+rollback to savepoint nx;
+savepoint nx;
+update quotes.quotes set hours = '10:00–17:00' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.owner();
+select quotes.publish_version('cccccccc-0000-0000-0000-0000000007b1', 1, '');
+reset role;
+select pg_temp.is_seen('published again, the last one opened is the first', 'unseen 1');
+savepoint seen;
+update quotes.share_links set seen_version = null where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...or none was', 'unseen never');
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...with the link off nothing can tell', 'same never');
+rollback to savepoint seen;
+update quotes.settings set sharing_enabled = false;
+select pg_temp.is_seen('...nor with sharing off', 'same 1');
+rollback to savepoint seen;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_seen('...and a declined one waits for nobody', 'same 1');
+rollback to savepoint seen;
+select quotes.link_seen(pg_temp.tok(), gen_random_uuid()::text, 2);
+select pg_temp.is_seen('...opened', 'same 2');
+rollback to savepoint nx;
+update quotes.quotes set guests = '' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+-- time: the sweep has not run yet, and has; the event's day has gone
+savepoint nx;
+update quotes.quotes set valid_until = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the last day it holds', 'sent customer approve_customer');
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('past it, before the sweep', 'expired us extend');
+update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...and after it', 'expired us extend');
+select pg_temp.is_ev('an expired quote lets go of it', 'cancelled 20');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...with its event behind it', 'expired none date_passed');
+select pg_temp.is_seen('...changed, but nothing is published to them any more', 'same 1');
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('sent, its event behind it', 'sent us date_change');
+rollback to savepoint nx;
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('archived', 'sent none archived');
+select pg_temp.is_ev('archived unsigned, let go of', 'cancelled 20');
+rollback to savepoint nx;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('declined', 'declined none declined');
+select pg_temp.assert_raises('published: opened again as sent, never as a draft',
+  $q$ update quotes.quotes set status = 'draft' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'כבר פורסמה');
+rollback to savepoint nx;
+
+select quotes.link_approve(pg_temp.tok(), gen_random_uuid()::text, 1, 'דנה לוי');
+select pg_temp.is_next('both approved', 'agreed customer sign');
+select pg_temp.is_ev('an agreed quote holds its date', 'confirmed 20');
+savepoint nx;
+select quotes.link_comment(pg_temp.tok(), gen_random_uuid()::text, 1, 'general', 'rls again', 'דנה');
+select pg_temp.is_next('a message comes before the signature', 'agreed us answer');
+rollback to savepoint nx;
+update quotes.share_links set enabled = false where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, the link off', 'agreed us link');
+rollback to savepoint nx;
+update quotes.quotes set guests = '46' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed and changed', 'agreed us publish_update');
+update quotes.quotes set valid_until = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...past its validity: publishing would be refused', 'agreed us extend');
+rollback to savepoint nx;
+update quotes.contracts set content = jsonb_set(content, '{appendix}', '{}') where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+do $$ begin
+  if (select quotes.sign_blocker(c) from quotes.contracts c where quote_id = 'cccccccc-0000-0000-0000-0000000007b1') is null then
+    raise exception 'FAIL: the contract was meant to be blocked here';
+  end if;
+end $$;
+select pg_temp.is_next('agreed, a contract that cannot be signed', 'agreed us contract_fix');
+rollback to savepoint nx;
+delete from quotes.contracts where quote_id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, no contract', 'agreed us contract');
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, its date moved', 'agreed us publish_update');
+rollback to savepoint nx;
+update quotes.quotes set content = content || '{"items":null}' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('agreed, a body that cannot be read: answered, not raised', 'agreed us publish_update');
+rollback to savepoint nx;
+alter table quotes.approvals disable trigger user;
+delete from quotes.approvals where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' and side = 'customer';
+alter table quotes.approvals enable trigger user;
+select pg_temp.is_next('approved with an approval missing: answered, not raised', 'agreed us approve');
+rollback to savepoint nx;
+
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b1');
+select pg_temp.is_next('signed', 'signed us deposit');
+select pg_temp.assert_rows('board: ...the deposit''s amount and day are the plan''s',
+  $q$ select 1 from quotes.quotes q, quotes.next_step(q, true) s where q.id = 'cccccccc-0000-0000-0000-0000000007b1'
+      and (s ->> 'amount')::numeric = 35.40 and (s ->> 'day')::date = (select due_date from finance.expected where source_ref = q.id || ':deposit') $q$, 1);
+savepoint nx;
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set due_date = pg_temp.tdy() - 1 where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+select set_config('levyam.finance_posting', '', true);
+select pg_temp.is_next('the deposit is late', 'signed us deposit late');
+rollback to savepoint nx;
+select pg_temp.assert_raises('signed: not a draft again', $q$ update quotes.quotes set status = 'draft' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'שני הצדדים אישרו');
+-- declined after signing: the plan is let go of; approved again, it is back, and so is the date
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('declined after signing', 'cancelled 20');
+select pg_temp.assert_rows('spine: ...nothing is expected of it',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open' $q$, 0);
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('approved again', 'confirmed 20');
+select pg_temp.assert_rows('spine: ...and its plan is whole again',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open'
+      having count(*) = 2 and sum(amount) = 118 $q$, 1);
+select pg_temp.assert_rows('spine: ...and the books'' log has it: two let go of, two back',
+  $q$ select 1 from finance.audit_log l join finance.expected e on e.id = l.row_id
+      where e.source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' $q$, 4);
+-- what finance decided stands: a corrected amount, a row it cancelled before or after the decline
+savepoint nx;
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set amount = 20 where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+select set_config('levyam.finance_posting', '', true);
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:balance';
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: a corrected deposit comes back as corrected, a balance finance cancelled does not',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%'
+      having string_agg(reason || ' ' || status || ' ' || amount, ', ' order by reason desc) = 'deposit open 20.00, balance cancelled 82.60' $q$, 1);
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+savepoint again;
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...nor one finance cancelled over the quote''s own cancelling',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'cancelled' $q$, 1);
+rollback to savepoint again;
+update finance.expected set status = 'open' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set notes = 'rls' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: a row finance reopened stays open through an edit of the declined quote',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'open' $q$, 1);
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit';
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...nor one finance reopened and cancelled itself while it was declined',
+  $q$ select 1 from finance.expected where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:deposit' and status = 'cancelled' $q$, 1);
+rollback to savepoint nx;
+
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b1', 'deposit', 35.4, pg_temp.tdy(), 'bank');
+reset role;
+select pg_temp.is_next('the deposit came: nobody''s turn until the event', 'deposit later collect_later');
+savepoint nx;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.owner();
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b1') -> 'payments') p limit 1));
+reset role;
+select pg_temp.assert_rows('spine: the deposit of a declined quote given back: nothing is expected of it',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'cancelled' $q$, 2);
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...approved again, all of it is',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%' and status = 'open' having sum(amount) = 118 $q$, 1);
+rollback to savepoint nx;
+create function pg_temp.void_deposit(qid uuid) returns void language plpgsql as $$
+begin
+  perform pg_temp.owner();
+  perform quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(qid) -> 'payments') p limit 1));
+  perform set_config('role', 'postgres', true);
+end $$;
+savepoint nx;
+update finance.expected set status = 'cancelled' where source_ref = 'cccccccc-0000-0000-0000-0000000007b1:balance';
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b1');
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.assert_rows('spine: ...but a balance finance cancelled itself',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b1:%'
+      having string_agg(reason || ' ' || status, ', ' order by reason desc) = 'deposit open, balance cancelled' $q$, 1);
+rollback to savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the event''s day: the balance is ours', 'deposit us balance');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the day after', 'deposit us balance late');
+rollback to savepoint nx;
+update quotes.quotes set event_date = null where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('no date at all: collect now', 'deposit us balance');
+rollback to savepoint nx;
+-- who may read what
+select pg_temp.owner();
+select pg_temp.assert_rows('board: a manager reads every quote, and one',
+  $q$ select 1 where jsonb_array_length(quotes.board()) = (select count(*) from quotes.quotes)
+      and jsonb_array_length(quotes.board('cccccccc-0000-0000-0000-0000000007b1')) = 1
+      and (quotes.board('cccccccc-0000-0000-0000-0000000007b1') -> 0 ->> 'amount')::numeric = 82.60 $q$, 1);
+select pg_temp.assert_rows('board: a quote that is not there is an empty list', $q$ select 1 where quotes.board(gen_random_uuid()) = '[]' $q$, 1);
+reset role;
+-- the mark the screens watch: still while nothing happens, and moved by each thing they show
+create function pg_temp.moves(label text, act text) returns void language plpgsql as $$
+declare
+  was text := (select quotes.rev(q) from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b1');
+  now_ text;
+begin
+  execute act;
+  now_ := (select quotes.rev(q) from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b1');
+  if (was = now_) is distinct from (label like 'nothing%') then raise exception 'FAIL: the mark, %', label; end if;
+  raise notice 'ok: the mark, %', label;
+end $$;
+savepoint nx;
+select pg_temp.moves('nothing done: it stands', 'select 1');
+select pg_temp.moves('a detail of the quote', $q$ update quotes.quotes set notes = 'rls mark' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a message', $q$ insert into quotes.comments (quote_id, anchor, side, author_name, body, version) values ('cccccccc-0000-0000-0000-0000000007b1', 'general', 'customer', 'rls', 'rls', 1) $q$);
+select pg_temp.moves('a thread handled', $q$ update quotes.comment_threads set resolved = not resolved where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a request decided', $q$ update quotes.change_requests set status = 'pending', decided_at = null where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('the link opened', $q$ update quotes.share_links set seen_at = now() + interval '1 minute' where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('the link switched', $q$ update quotes.share_links set enabled = not enabled where quote_id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+select pg_temp.moves('a payment taken back', $q$ select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b1') $q$);
+rollback to savepoint nx;
+insert into core.roles (key, label_he, label_ar) values ('rls-board', 'בדיקה', 'اختبار');
+insert into core.role_permissions (role_id, permission_id)
+  select r.id, p.id from core.roles r, core.permissions p where r.key = 'rls-board' and p.key = 'quotes.view';
+delete from core.user_roles where user_id = 'aaaaaaaa-0000-0000-0000-000000000003';
+insert into core.user_roles (user_id, role_id) select 'aaaaaaaa-0000-0000-0000-000000000003', id from core.roles where key = 'rls-board';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_rows('board: quotes.view alone reads the step, not what was received',
+  $q$ select 1 where quotes.board('cccccccc-0000-0000-0000-0000000007b1') -> 0 @> '{"step":"collect_later","amount":null}' $q$, 1);
+reset role;
+delete from core.role_permissions where role_id = (select id from core.roles where key = 'rls-board');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('board: without quotes.view there is none', $q$ select quotes.board() $q$, '(quotes.view)');
+reset role;
+
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b1', 'balance', 82.6, pg_temp.tdy(), 'bank');
+reset role;
+select pg_temp.is_next('all paid before the event', 'paid later expenses_later');
+select pg_temp.is_ev('a paid quote holds its date', 'confirmed 20');
+update quotes.quotes set archived = true where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_ev('...archived too', 'confirmed 20');
+update quotes.quotes set archived = false, event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('the event''s day, all paid', 'paid us expenses');
+select pg_temp.owner();
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b1', gen_random_uuid(), 'venue', 'rls', 5, pg_temp.tdy(), 'cash');
+reset role;
+select pg_temp.is_next('its expenses in: Lev Yam closes it', 'paid us close');
+savepoint closing;
+update quotes.quotes set event_date = pg_temp.tdy() + 1 where id = 'cccccccc-0000-0000-0000-0000000007b1';
+select pg_temp.is_next('...not before the event', 'paid later close_later');
+select pg_temp.owner();
+select pg_temp.assert_raises('close: ...which the database says too', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$, 'אחרי שהאירוע התקיים');
+rollback to savepoint closing;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('close: needs quotes.manage', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$, '(quotes.manage)');
+select pg_temp.owner();
+select pg_temp.assert_rows('close: only through its function',
+  $q$ select 1 where not has_column_privilege('authenticated', 'quotes.quotes', 'closed_at', 'update') and not has_column_privilege('authenticated', 'quotes.quotes', 'closed_at', 'insert') $q$, 1);
+select pg_temp.assert_ok('close: Lev Yam closes it', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$);
+select pg_temp.assert_ok('close: ...twice is once', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', true) $q$);
+select pg_temp.assert_raises('closed: no payment is taken back',
+  $q$ select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b1') -> 'payments') p
+                               where p ->> 'kind' = 'balance' and p ->> 'voided_at' is null)) $q$, 'ההצעה סגורה');
+select pg_temp.assert_raises('closed: no expense is added',
+  $q$ select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b1', gen_random_uuid(), 'venue', 'rls', 5, pg_temp.tdy(), 'cash') $q$, 'ההצעה סגורה');
+select pg_temp.assert_ok('closed: notes and archive stay open', $q$ update quotes.quotes set notes = 'x', archived = false where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$);
+reset role;
+select pg_temp.assert_raises('closed: its status stands, whoever writes', $q$ update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b1' $q$, 'ההצעה סגורה');
+select pg_temp.assert_rows('closed: who and when', $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000007b1' and closed_at is not null and closed_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 1);
+select pg_temp.is_next('closed', 'paid done done');
+select pg_temp.owner();
+select pg_temp.assert_ok('close: opened again', $q$ select quotes.set_closed('cccccccc-0000-0000-0000-0000000007b1', false) $q$);
+reset role;
+select pg_temp.is_next('...and it is Lev Yam''s to close', 'paid us close');
+rollback to savepoint closing;
+
+-- a quote with no deposit goes straight to the balance; one signed with no date gets its event late
+insert into quotes.quotes (id, quote_number, customer_name, status, content)
+values ('cccccccc-0000-0000-0000-0000000007b2', 'RLS-TEST-BN', 'rls-test nodep', 'approved', pg_temp.lines() || '{"depositPct":0}'),
+       ('cccccccc-0000-0000-0000-0000000007b3', 'RLS-TEST-BL', 'rls-test late', 'approved', pg_temp.lines());
+insert into quotes.contracts (quote_id, status, content)
+  select id, 'draft', '{"v":2}' from quotes.quotes where id in ('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+-- the contract holds the quote as it stands (sign_blocker, 68)
+create function pg_temp.refresh(qid uuid) returns void language sql as $$
+  update quotes.contracts c set content = c.content || jsonb_build_object('appendix', quotes.contract_appendix(q))
+  from quotes.quotes q where q.id = c.quote_id and q.id = qid $$;
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
+select pg_temp.is_next('approved outside the link: the contract is offered to sign', 'agreed customer sign', 'cccccccc-0000-0000-0000-0000000007b2');
+savepoint nx;
+update quotes.quotes set event_date = pg_temp.tdy() where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('the date changed since the contract was built: refresh it', 'agreed us contract_fix', 'cccccccc-0000-0000-0000-0000000007b2');
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
+select pg_temp.is_next('the event''s day, still unsigned: ours', 'agreed us sign_now', 'cccccccc-0000-0000-0000-0000000007b2');
+update quotes.quotes set event_date = pg_temp.tdy() - 1 where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.refresh('cccccccc-0000-0000-0000-0000000007b2');
+select pg_temp.is_next('...and the day after', 'agreed us sign_now late', 'cccccccc-0000-0000-0000-0000000007b2');
+rollback to savepoint nx;
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b2', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.is_next('no deposit, no date', 'signed us balance', 'cccccccc-0000-0000-0000-0000000007b2');
+update quotes.quotes set event_date = pg_temp.tdy() + 9 where id = 'cccccccc-0000-0000-0000-0000000007b2';
+select pg_temp.is_next('no deposit, the event ahead', 'signed later collect_later', 'cccccccc-0000-0000-0000-0000000007b2');
+-- a deposit of the whole sum, received short: declined, given back, approved again
+insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b7', 'RLS-TEST-BW', 'rls-test whole', 'approved', pg_temp.tdy() + 9, pg_temp.lines() || '{"depositPct":100}');
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b7', 'draft', '{"v":2}');
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b7');
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b7', 'deposit', 50, pg_temp.tdy(), 'bank');
+reset role;
+update quotes.quotes set status = 'declined' where id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.void_deposit('cccccccc-0000-0000-0000-0000000007b7');
+update quotes.quotes set status = 'approved' where id = 'cccccccc-0000-0000-0000-0000000007b7';
+select pg_temp.assert_rows('spine: ...never more than the quote''s total is expected',
+  $q$ select 1 from finance.expected where source_ref like 'cccccccc-0000-0000-0000-0000000007b7:%' and status = 'open' having sum(amount) = 118 $q$, 1);
+select pg_temp.is_ev('no date, no event', 'none', 'cccccccc-0000-0000-0000-0000000007b3');
+select pg_temp.assert_raises('signed, never published: not sent by hand', $q$ update quotes.quotes set status = 'sent' where id = 'cccccccc-0000-0000-0000-0000000007b2' $q$, 'ההסכם של ההצעה נחתם');
+select pg_temp.assert_raises('...nor expired', $q$ update quotes.quotes set status = 'expired' where id = 'cccccccc-0000-0000-0000-0000000007b2' $q$, 'ההסכם של ההצעה נחתם');
+insert into finance.entries (kind, category, amount, note) values ('expense', 'suppliers', 7, 'rls spine');
+select pg_temp.owner();
+select quotes.record_payment('cccccccc-0000-0000-0000-0000000007b3', 'deposit', 35.4, pg_temp.tdy(), 'bank');
+select quotes.add_expense('cccccccc-0000-0000-0000-0000000007b3', gen_random_uuid(), 'food', 'rls', 5, pg_temp.tdy(), 'cash');
+select quotes.attach_expense('cccccccc-0000-0000-0000-0000000007b3', 'venue', (select id from finance.entries where note = 'rls spine'));
+reset role;
+update quotes.quotes set event_date = pg_temp.tdy() + 9 where id = 'cccccccc-0000-0000-0000-0000000007b3';
+select pg_temp.assert_rows('spine: the late event takes the money already written: the deposit, both expenses, the plan',
+  $q$ select 1 from events.events e where e.source_id = 'cccccccc-0000-0000-0000-0000000007b3' and e.status = 'confirmed'
+      and (select count(*) = 3 and sum(case kind when 'income' then amount else -amount end) = 23.40 from finance.entries where event_id = e.id)
+      and (select count(*) from finance.expected where event_id = e.id) = 2
+      and (select due_date from finance.expected where source_ref = e.source_id || ':balance') = e.event_date $q$, 1);
+select pg_temp.owner();
+select quotes.void_expense(x.id) from (select (e ->> 'id')::uuid as id from jsonb_array_elements(quotes.quote_money('cccccccc-0000-0000-0000-0000000007b3') -> 'expenses') e where (e ->> 'amount')::numeric = 7) x;
+reset role;
+select pg_temp.assert_rows('spine: ...and an attached expense taken back lets go of it',
+  $q$ select 1 from finance.entries where note = 'rls spine' and event_id is null $q$, 1);
+
+-- quotes built before the vertical editor
+insert into quotes.quotes (id, quote_number, customer_name, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b4', 'RLS-TEST-BO', 'rls-test old', pg_temp.tdy() + 9,
+        '{"items":[{"id":"m1","desc":"rls venue","qty":"1","price":"50"}],"vatRate":0.18,"depositPct":"30"}');
+create function pg_temp.old(st text, days integer) returns void language sql as $$
+  update quotes.quotes set status = st, event_date = pg_temp.tdy() + days where id = 'cccccccc-0000-0000-0000-0000000007b4'
+$$;
+select pg_temp.is_next('old draft', 'draft us old_draft', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('draft', -1);
+select pg_temp.is_next('old draft, its date gone', 'draft none date_passed', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('sent', 9);
+select pg_temp.is_next('old, sent', 'sent customer old_sent', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', 9);
+select pg_temp.assert_ok('old, unsigned: any status by hand', $q$ select pg_temp.old('draft', 9), pg_temp.old('approved', 9) $q$);
+select pg_temp.is_next('old, approved, the event ahead', 'agreed later collect_later', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.is_ev('approved by hand holds its date', 'confirmed 9', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', 0);
+select pg_temp.is_next('old, the event''s day', 'agreed us collect_old', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('approved', -1);
+select pg_temp.is_next('old, the day after', 'agreed us collect_old late', 'cccccccc-0000-0000-0000-0000000007b4');
+savepoint nx;
+select pg_temp.old('sent', 9);
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b4', 'draft', '{}');
+alter table quotes.contracts disable trigger user;
+update quotes.contracts set status = 'signed' where quote_id = 'cccccccc-0000-0000-0000-0000000007b4';
+alter table quotes.contracts enable trigger user;
+select pg_temp.is_next('old, signed while it still said sent', 'signed later collect_later', 'cccccccc-0000-0000-0000-0000000007b4');
+update quotes.quotes set sent_date = pg_temp.tdy() - 30 where id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.owner();
+select quotes.auto_expire();
+reset role;
+select pg_temp.assert_rows('spine: ...and the sweep leaves it alone',
+  $q$ select 1 from quotes.quotes where id = 'cccccccc-0000-0000-0000-0000000007b4' and status = 'sent' $q$, 1);
+rollback to savepoint nx;
+select pg_temp.old('expired', 9);
+select pg_temp.is_next('old, expired', 'expired none expired_old', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('paid', -1);
+select pg_temp.is_next('old, paid', 'paid us close', 'cccccccc-0000-0000-0000-0000000007b4');
+insert into quotes.quotes (id, quote_number, customer_name, status, event_date, content)
+values ('cccccccc-0000-0000-0000-0000000007b5', 'RLS-TEST-BE', 'rls-test totals', 'paid', pg_temp.tdy() - 9, '{}'),
+       ('cccccccc-0000-0000-0000-0000000007b6', 'RLS-TEST-BF', 'rls-test empty', 'draft', pg_temp.tdy() + 9, '{}');
+select pg_temp.is_next('old, paid, only its totals kept', 'paid us close', 'cccccccc-0000-0000-0000-0000000007b5');
+select pg_temp.is_next('an empty draft is a new quote', 'draft us build', 'cccccccc-0000-0000-0000-0000000007b6');
+-- a finished event is not brought back to life
+update events.events set status = 'done' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';
+update quotes.quotes set hours = '10:00–14:00' where id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.is_ev('a done event stays done', 'done -1', 'cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('declined', -1);
+select pg_temp.is_ev('...its quote declined too', 'done -1', 'cccccccc-0000-0000-0000-0000000007b4');
+-- an old signed quote, declined and then marked paid: the income is posted
+update events.events set status = 'confirmed' where source_id = 'cccccccc-0000-0000-0000-0000000007b4';
+select pg_temp.old('approved', 9);
+insert into quotes.contracts (quote_id, status, content) values ('cccccccc-0000-0000-0000-0000000007b4', 'draft', '{}');
+select pg_temp.sign_by_hand('cccccccc-0000-0000-0000-0000000007b4');
+select pg_temp.old('declined', 9);
+select pg_temp.old('paid', 9);
+select pg_temp.assert_rows('spine: ...declined and then paid by hand: every planned row is income',
+  $q$ select 1 from quotes.quotes q where q.id = 'cccccccc-0000-0000-0000-0000000007b4'
+      and q.final_price = (select sum(n.amount) from finance.entries n join finance.expected e on n.source_ref like 'expected:' || e.id || '%' where e.source_ref like q.id || ':%' and e.status = 'fulfilled') $q$, 1);
+rollback to savepoint quotes_board;
+
+-- =====================================================================
+--  QUOTES: THE LOCKDOWN (73_quotes_lockdown.sql) — what a client may still write
+--  by hand. Every rule is checked as the manager, who holds every quotes permission.
+-- =====================================================================
+savepoint quotes_lockdown;
+select pg_temp.seed_actor();
+do $$
+declare
+  helpers text[] := array['quotes.signed_has_record()', 'quotes.assert_vertical_body(jsonb)', 'quotes.client_write()'];
+  bad     text;
+begin
+  select string_agg(r || ':' || f, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(helpers) f
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then
+    raise exception 'FAIL: lockdown: a helper is open to a client role: %', bad;
+  end if;
+  if not has_function_privilege('authenticated', 'quotes.set_contract_status(uuid,text)', 'execute')
+     or has_function_privilege('anon', 'quotes.set_contract_status(uuid,text)', 'execute') then
+    raise exception 'FAIL: lockdown: set_contract_status is for signed-in users alone';
+  end if;
+  if has_any_column_privilege('authenticated', 'quotes.contracts', 'insert, update')
+     or has_table_privilege('authenticated', 'quotes.contracts', 'delete') then
+    raise exception 'FAIL: lockdown: a client can write quotes.contracts';
+  end if;
+  raise notice 'ok: lockdown: the helpers are closed, contracts take no direct write';
+end $$;
+select pg_temp.assert_rows('lockdown: contracts keep one policy, to read (30 alone brings the others back)',
+  $q$ select 1 from pg_policies where schemaname = 'quotes' and tablename = 'contracts' having string_agg(policyname, ',') = 'quotes_contracts_select' $q$, 1);
+select pg_temp.assert_rows('lockdown: exactly these quote columns are inserted by a client',
+  $q$ select 1 from pg_attribute where attrelid = 'quotes.quotes'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('authenticated', attrelid, attnum, 'insert')
+      having string_agg(attname, ',' order by attname) = 'contact_person,content,customer_name,email,event_date,event_type,guests,hours,lead_source_id,phone' $q$, 1);
+select pg_temp.assert_rows('lockdown: ...and exactly these updated',
+  $q$ select 1 from pg_attribute where attrelid = 'quotes.quotes'::regclass and attnum > 0 and not attisdropped
+        and has_column_privilege('authenticated', attrelid, attnum, 'update')
+      having string_agg(attname, ',' order by attname) = 'archived,contact_person,content,customer_name,email,event_date,event_type,guests,hours,lead_source_id,notes,phone,prep_checklist,status' $q$, 1);
+
+-- LD-S signed · LD-P paid by hand · LD-F an old flat quote · LD-T an old one, only its totals kept
+create function pg_temp.ld(n text) returns uuid language sql stable as $$
+  select id from quotes.quotes where quote_number = 'RLS-LD-' || n $$;
+create function pg_temp.body(patch jsonb default '{}', line jsonb default '{}') returns jsonb language sql immutable as $$
+  select '{"layout":"verticals","vatRate":0.18,"discountPct":0,"depositPct":30}'::jsonb
+    || jsonb_build_object('items', jsonb_build_array('{"id":"a","vertical":"venue","name":"x","desc":"","qty":1,"price":100}'::jsonb || line)) || patch $$;
+insert into quotes.quotes (quote_number, customer_name, status, content)
+values ('RLS-LD-S', 'rls ld', 'approved', pg_temp.body()), ('RLS-LD-F', 'rls ld', 'sent', '{"items":[{"qty":1,"price":10}]}'),
+       ('RLS-LD-P', 'rls ld', 'approved', '{"items":[{"qty":1,"price":10}]}'), ('RLS-LD-T', 'rls ld', 'sent', '{}');
+-- a total with no lines, as the import left it: the totals trigger would clear it
+alter table quotes.quotes disable trigger quotes_quotes_totals;
+update quotes.quotes set final_price = 5000 where quote_number = 'RLS-LD-T';
+alter table quotes.quotes enable trigger quotes_quotes_totals;
+update quotes.quotes set status = 'paid' where id = pg_temp.ld('P');
+insert into quotes.contracts (quote_id, status, content) values (pg_temp.ld('S'), 'draft', '{"v":2}'), (pg_temp.ld('F'), 'draft', '{}');
+
+-- a contract: sent, and a draft again
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('contract status: staff cannot',
+  $q$ select quotes.set_contract_status(gen_random_uuid(), 'sent') $q$, 'quotes.contracts');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('contract status: the manager marks it sent',
+  $q$ select quotes.set_contract_status(id, 'sent') from quotes.contracts where quote_id = pg_temp.ld('F') $q$);
+select pg_temp.assert_rows('contract status: ...with the day it was sent',
+  $q$ select 1 from quotes.contracts where quote_id = pg_temp.ld('F') and status = 'sent' and sent_date is not null $q$, 1);
+select pg_temp.assert_ok('contract status: ...and a draft again',
+  $q$ select quotes.set_contract_status(id, 'draft') from quotes.contracts where quote_id = pg_temp.ld('F') $q$);
+select pg_temp.assert_raises('contract status: signed is not a choice',
+  $q$ select quotes.set_contract_status(id, 'signed') from quotes.contracts where quote_id = pg_temp.ld('F') $q$, 'חתימה נרשמת');
+select pg_temp.assert_raises('contract status: ...nor is none',
+  $q$ select quotes.set_contract_status(id, null) from quotes.contracts where quote_id = pg_temp.ld('F') $q$, 'חתימה נרשמת');
+select pg_temp.assert_raises('contract status: an unknown contract',
+  $q$ select quotes.set_contract_status(gen_random_uuid(), 'sent') $q$, 'לא נמצא');
+select pg_temp.assert_denied('contracts: not made by hand',
+  $q$ insert into quotes.contracts (quote_id, status, content) values (pg_temp.ld('T'), 'draft', '{}') $q$);
+reset role;
+select pg_temp.assert_raises('signed: refused without its record, even for the table''s owner',
+  $q$ update quotes.contracts set status = 'signed' where quote_id = pg_temp.ld('S') $q$, 'רישום של החתימה');
+select pg_temp.sign_by_hand(pg_temp.ld('S'));
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('contract status: a signed one keeps its own',
+  $q$ select quotes.set_contract_status(id, 'draft') from quotes.contracts where quote_id = pg_temp.ld('S') $q$, 'כבר נחתם');
+
+-- a new quote, the way the screen saves it
+select pg_temp.assert_ok('quote: made with its details and its lines',
+  $q$ insert into quotes.quotes (customer_name, phone, event_date, content) values ('rls ld new', '050', current_date + 9, pg_temp.body()) $q$);
+select pg_temp.assert_rows('quote: ...numbered, totalled and signed by its author in the database',
+  $q$ select 1 from quotes.quotes where customer_name = 'rls ld new' and quote_number is not null and final_price = 118
+        and status = 'draft' and created_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 1);
+select pg_temp.assert_denied('quote: its number is not the client''s to choose',
+  $q$ insert into quotes.quotes (quote_number, customer_name) values ('RLS-LD-X', 'x') $q$);
+select pg_temp.assert_denied('quote: ...nor its first status',
+  $q$ insert into quotes.quotes (customer_name, status) values ('x', 'sent') $q$);
+do $$
+declare col text;
+begin
+  foreach col in array array['subtotal', 'discount_pct', 'final_price', 'vat_rate', 'deposit_pct', 'valid_until', 'event_confirmed',
+                             'sent_date', 'paid_date', 'quote_number', 'created_by', 'issue_date'] loop
+    perform pg_temp.assert_denied('quote: ' || col || ' is not written by a client',
+      format('update quotes.quotes set %1$I = %1$I where quote_number = ''RLS-LD-F''', col));
+  end loop;
+end $$;
+
+-- the body: only what the editor can open again
+create function pg_temp.assert_body(label text, body jsonb, fragment text) returns void language plpgsql as $$
+begin
+  perform pg_temp.assert_raises('body: ' || label, format('update quotes.quotes set content = %L where customer_name = ''rls ld new''', body), fragment);
+  perform pg_temp.assert_raises('body: ' || label || ' (a new quote)', format('insert into quotes.quotes (customer_name, content) values (''x'', %L)', body), fragment);
+end $$;
+select pg_temp.assert_body('a vertical nobody knows', pg_temp.body('{}', '{"vertical":"zoo"}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('a line with no id', pg_temp.body('{}', '{"id":null}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('a line that is not one', pg_temp.body('{"items":["x"]}'), 'שורה שאינה תקינה');
+select pg_temp.assert_body('no list of lines', pg_temp.body('{"items":{}}'), 'אינו תקין');
+select pg_temp.assert_body('a price below zero', pg_temp.body('{}', '{"price":-1}'), 'אינם מתחת לאפס');
+select pg_temp.assert_body('a quantity below zero', pg_temp.body('{}', '{"qty":-1}'), 'אינם מתחת לאפס');
+select pg_temp.assert_body('a discount above 100', pg_temp.body('{"discountPct":101}'), 'בין 0 ל־100');
+select pg_temp.assert_body('...below zero', pg_temp.body('{"discountPct":-1}'), 'בין 0 ל־100');
+select pg_temp.assert_body('a deposit above 100', pg_temp.body('{"depositPct":101}'), 'בין 0 ל־100');
+select pg_temp.assert_body('...with no lines yet too', pg_temp.body('{"items":[],"depositPct":150}'), 'בין 0 ל־100');
+select pg_temp.assert_body('a VAT rate above 1', pg_temp.body('{"vatRate":18}'), 'בין 0 ל־1');
+select pg_temp.assert_body('a price that is no number', pg_temp.body('{}', '{"price":"abc"}'), 'שאינם מספר');
+
+-- an old quote: read, its status and notes, never its body
+select pg_temp.assert_raises('old quote: no new one in the flat shape',
+  $q$ insert into quotes.quotes (customer_name, content) values ('x', '{"items":[{"qty":1,"price":10}]}') $q$, 'במבנה החדש');
+select pg_temp.assert_raises('old quote: its lines do not change',
+  $q$ update quotes.quotes set content = '{"items":[{"qty":1,"price":20}]}' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor are they emptied',
+  $q$ update quotes.quotes set content = '{}' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor does one that kept only its totals take a body',
+  $q$ update quotes.quotes set content = pg_temp.body() where id = pg_temp.ld('T') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor its details',
+  $q$ update quotes.quotes set customer_name = 'y' where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_raises('old quote: ...nor does it become an empty draft, to be built anew',
+  $q$ update quotes.quotes set status = 'draft' where id = pg_temp.ld('T') $q$, 'אינה חוזרת לטיוטה');
+select pg_temp.assert_ok('old quote: ...marked expired',
+  $q$ update quotes.quotes set status = 'expired' where id = pg_temp.ld('T') $q$);
+select pg_temp.assert_raises('old quote: ...nor does a longer validity make it one',
+  $q$ select quotes.extend_validity(pg_temp.ld('T'), current_date + 30) $q$, 'אינה חוזרת לטיוטה');
+insert into quotes.quotes (customer_name) values ('rls ld blank');
+select pg_temp.assert_ok('blank: a draft nothing was written in, marked sent by mistake',
+  $q$ update quotes.quotes set status = 'sent' where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('blank: ...is a draft again',
+  $q$ update quotes.quotes set status = 'draft' where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('blank: ...and is built',
+  $q$ update quotes.quotes set phone = '050', content = pg_temp.body() where customer_name = 'rls ld blank' $q$);
+select pg_temp.assert_ok('old quote: one with lines may be a draft again',
+  $q$ update quotes.quotes set status = 'draft' where id = pg_temp.ld('F') $q$);
+select pg_temp.assert_raises('old quote: ...its lines still closed',
+  $q$ update quotes.quotes set content = pg_temp.body() where id = pg_temp.ld('F') $q$, 'מהמבנה הקודם');
+select pg_temp.assert_ok('old quote: marked paid by hand, with a note',
+  $q$ update quotes.quotes set status = 'paid', notes = 'rls' where id = pg_temp.ld('F') $q$);
+
+-- after signing or payment: the offer is closed, the work around it is not
+do $$
+declare n text; chg text;
+begin
+  foreach n in array array['S', 'P'] loop
+    foreach chg in array array['customer_name = ''y''', 'contact_person = ''y''', 'phone = ''y''', 'email = ''y''', 'event_type = ''y''', 'event_date = current_date + 77',
+                               'guests = ''y''', 'hours = ''y''', 'lead_source_id = (select id from quotes.lead_sources limit 1)', 'content = pg_temp.body(''{"depositPct":10}'')'] loop
+      perform pg_temp.assert_raises('closed (' || n || '): ' || chg, format('update quotes.quotes set %s where id = pg_temp.ld(%L)', chg, n), 'הצעה שנחתמה או שולמה');
+    end loop;
+    perform pg_temp.assert_ok('closed (' || n || '): notes, preparations, archive stay open',
+      format('update quotes.quotes set notes = ''y'', prep_checklist = ''[]'', archived = true, customer_name = customer_name where id = pg_temp.ld(%L)', n));
+  end loop;
+end $$;
+select pg_temp.assert_raises('body: a content that is no object',
+  $q$ update quotes.quotes set content = '"x"' where customer_name = 'rls ld new' $q$, 'אינו תקין');
+select pg_temp.assert_raises('body: ...nor a preparations list that is no list',
+  $q$ update quotes.quotes set prep_checklist = '"x"' where customer_name = 'rls ld new' $q$, 'אינו תקין');
+select pg_temp.assert_raises('closed: ...nor in the same write that takes the paid status away',
+  $q$ update quotes.quotes set status = 'approved', customer_name = 'y' where id = pg_temp.ld('P') $q$, 'הצעה שנחתמה או שולמה');
+select pg_temp.assert_ok('closed: an old quote''s paid mark can be taken back',
+  $q$ update quotes.quotes set status = 'approved' where id = pg_temp.ld('P') $q$);
+select pg_temp.assert_raises('closed: ...and it stays closed',
+  $q$ update quotes.quotes set customer_name = 'y', event_date = current_date + 77 where id = pg_temp.ld('P') $q$, 'מהמבנה הקודם');
+-- a quote never published: a contract that no longer holds its quote is not signed
+select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'));
+select pg_temp.assert_rows('sign blocker: none for a contract just built',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+select pg_temp.assert_rows('stale: a contract just built is not',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) = false $q$, 1);
+update quotes.quotes set content = pg_temp.body('{}', '{"price":900}') where customer_name = 'rls ld new';
+select pg_temp.assert_rows('stale: ...it is once the quote changed',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) $q$, 1);
+select pg_temp.assert_rows('sign blocker: ...the price changed since: refresh it first',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) like '%השתנתה אחרי שההסכם נבנה%' $q$, 1);
+select quotes.generate_contract((select id from quotes.quotes where customer_name = 'rls ld new'), 'refresh');
+select pg_temp.assert_rows('stale: ...and refreshed, no more',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_stale(c.id) = false $q$, 1);
+select pg_temp.assert_rows('sign blocker: ...refreshed, it can be signed',
+  $q$ select 1 from quotes.contracts c join quotes.quotes q on q.id = c.quote_id where q.customer_name = 'rls ld new' and quotes.contract_sign_blocker(c.id) is null $q$, 1);
+reset role;
+rollback to savepoint quotes_lockdown;
+
+-- =====================================================================
+--  QUOTES: ACROSS THE STAGES — what the review of the whole shared quote found
+--  where one file meets another (62–73).
+-- =====================================================================
+savepoint quotes_seams;
+select pg_temp.seed_actor();
+create function pg_temp.sm(n text) returns uuid language sql stable as $$
+  select id from quotes.quotes where quote_number = 'RLS-SM-' || n $$;
+create function pg_temp.smtok(n text) returns text language sql stable as $$
+  select token from quotes.share_links where quote_id = pg_temp.sm(n) $$;
+create function pg_temp.smv(n text) returns jsonb language sql as $$
+  delete from quotes.link_rate;
+  select quotes.link_view(pg_temp.smtok(n), null) $$;
+create function pg_temp.smday(d integer) returns date language sql stable as $$ select quotes.local_today() + d $$;
+insert into quotes.quotes (created_by, quote_number, customer_name, event_date, guests, content)
+select 'aaaaaaaa-0000-0000-0000-000000000001', 'RLS-SM-' || n, 'rls seams', pg_temp.smday(d), g,
+       '{"layout":"verticals","items":[{"id":"s1","vertical":"venue","name":"rls","desc":"","qty":1,"price":100}],"vatRate":0.18,"discountPct":0,"depositPct":30}'
+from (values ('A', 2, '40'), ('B', 30, '20'), ('C', 5, '10')) v(n, d, g);
+update quotes.settings set sharing_enabled = true, validity_days = 14,
+  contract_template = jsonb_set(contract_template, '{facts}', '[{"key":"guestsCap","label":"cap","value":"30","note":""},{"key":"cleaningFee","label":"fee c","value":" ","note":""},{"key":"lateFee","label":"fee l","value":"5","note":""},{"key":"deposit","label":"d","value":"","note":""}]');
+update quotes.owner_secrets set owner_signature = '';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.publish_version(id, 0, ''), quotes.set_share_link(id, 'create') from quotes.quotes where quote_number like 'RLS-SM-%';
+
+-- what a contract will lack, said to whoever reads quotes
+select pg_temp.assert_rows('gaps: the fee with no amount, and no signature saved',
+  $q$ select 1 where quotes.contract_gaps() = '{"fees":["fee c"],"signature":true}' $q$, 1);
+reset role;
+update quotes.owner_secrets set owner_signature = 'data:image/png;base64,iVBORw0KGgo=';
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_rows('gaps: ...a saved signature is none',
+  $q$ select 1 where (quotes.contract_gaps() ->> 'signature')::boolean is false $q$, 1);
+reset role;
+select pg_temp.assert_rows('gaps: closed to anon and to the Edge Function',
+  $q$ select 1 where has_function_privilege('anon', 'quotes.contract_gaps()', 'execute') or has_function_privilege('service_role', 'quotes.contract_gaps()', 'execute') $q$, 0);
+
+-- a message sent again after a lost answer is one message; another one is another
+delete from quotes.link_rate;
+select quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'hello', 'dana'), quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', ' hello ', 'dana');
+select pg_temp.assert_rows('comment: sent twice is stored once', $q$ select 1 from quotes.comments where quote_id = pg_temp.sm('B') $q$, 1);
+select quotes.link_comment(pg_temp.smtok('B'), null, 1, 'line:s1', 'hello', 'dana'), quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'more', 'dana'),
+       quotes.link_comment(pg_temp.smtok('B'), null, 1, 'general', 'hello', 'dana');
+select pg_temp.assert_rows('comment: ...elsewhere, or after another, it is its own', $q$ select 1 from quotes.comments where quote_id = pg_temp.sm('B') $q$, 4);
+
+-- a request the new version makes is granted; one it does not make still waits
+delete from quotes.link_rate;
+select quotes.link_request(pg_temp.smtok('B'), null, 1, 'guests', '25', ''), quotes.link_request(pg_temp.smtok('B'), null, 1, 'hours', '10:00', '12:00'),
+       quotes.link_request(pg_temp.smtok('B'), null, 1, 'type', 'party', '');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+update quotes.quotes set guests = '25', hours = '10:00–12:00' where id = pg_temp.sm('B');
+select quotes.publish_version(pg_temp.sm('B'), 1, '');
+reset role;
+select pg_temp.assert_rows('request: what the version makes waits no more, by whoever published',
+  $q$ select 1 from quotes.change_requests where quote_id = pg_temp.sm('B') and status = 'accepted' and field in ('guests', 'hours')
+        and decided_by = 'aaaaaaaa-0000-0000-0000-000000000002' $q$, 2);
+select pg_temp.assert_rows('request: ...the other does, and the page promises no further change',
+  $q$ select 1 where pg_temp.smv('B') -> 'talk' -> 'requests' = '[{"a":"party","b":"","field":"type"}]' and not (pg_temp.smv('B') -> 'talk' ->> 'changed')::boolean $q$, 1);
+
+-- a version whose event's day has passed is approved by nobody; the working copy's day says nothing
+update quotes.quotes set event_date = pg_temp.smday(-1) where id = pg_temp.sm('C');
+select pg_temp.assert_rows('approve: a past day not published yet closes nothing on the link',
+  $q$ select 1 where (pg_temp.smv('C') -> 'agreement' ->> 'canApprove')::boolean $q$, 1);
+set local session_replication_role = replica;
+update quotes.quote_versions set doc = jsonb_set(doc, '{date}', to_jsonb(pg_temp.smday(-1))) where quote_id = pg_temp.sm('C');
+set local session_replication_role = origin;
+select pg_temp.assert_rows('approve: an event already past is not approved on the link',
+  $q$ select 1 where not (pg_temp.smv('C') -> 'agreement' ->> 'canApprove')::boolean and quotes.link_approve(pg_temp.smtok('C'), null, 1, 'dana') ->> 'error' = 'invalid' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('approve: ...nor by Lev Yam', $q$ select quotes.approve_version(pg_temp.sm('C'), 1) $q$, 'תאריך האירוע עבר');
+
+-- the guest limit beside the guests
+select quotes.approve_version(pg_temp.sm(n), v), quotes.approve_version(pg_temp.sm(n), v, 'phone') from (values ('A', 1), ('B', 2)) x(n, v);
+select pg_temp.assert_rows('contract: the guest limit is raised to the quote''s guests, never lowered',
+  $q$ select 1 where (select f ->> 'value' from quotes.contracts c, jsonb_array_elements(c.content -> 'facts') f where c.quote_id = pg_temp.sm('A') and f ->> 'key' = 'guestsCap' and f ->> 'src' = 'template') = '40'
+        and (select f ->> 'value' from quotes.contracts c, jsonb_array_elements(c.content -> 'facts') f where c.quote_id = pg_temp.sm('B') and f ->> 'key' = 'guestsCap') = '30' $q$, 1);
+select pg_temp.assert_rows('board: says both sides approved',
+  $q$ select 1 from jsonb_array_elements(quotes.board()) b where b ->> 'id' in (pg_temp.sm('A')::text, pg_temp.sm('B')::text) and (b ->> 'agreed')::boolean $q$, 2);
+reset role;
+select pg_temp.assert_rows('contract: a guest number that is no number, or a limit in words, changes nothing',
+  $q$ select 1 where quotes.contract_template_facts('[{"key":"guestsCap","value":"30"}]', '40-50') -> 0 ->> 'value' = '30'
+        and quotes.contract_template_facts('[{"key":"guestsCap","value":"עד 30"}]', '40') -> 0 ->> 'value' = 'עד 30'
+        and quotes.contract_template_facts('[{"key":"guestsCap","value":"30"}]', null) -> 0 ->> 'value' = '30'
+        and quotes.contract_template_facts('[]', '40') = '[]' $q$, 1);
+
+-- a quote that is off, or in the archive, is not signed on paper
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+insert into storage.objects (bucket_id, name) select 'quotes-docs', pg_temp.sm(n) || '/signed-1766400000000.pdf' from unnest(array['A', 'B']) n;
+update quotes.quotes set archived = true where id = pg_temp.sm('B');
+select pg_temp.assert_raises('paper: an archived quote is not signed',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, c.quote_id || '/signed-1766400000000.pdf', 'dana') from quotes.contracts c where c.quote_id = pg_temp.sm('B') $q$, 'אינה נחתמת');
+update quotes.quotes set archived = false, status = 'declined' where id = pg_temp.sm('B');
+select pg_temp.assert_rows('paper: ...nor a declined one, and the contract screen says so',
+  $q$ select 1 from quotes.contracts c where c.quote_id = pg_temp.sm('B') and quotes.contract_sign_blocker(c.id) like '%אינה נחתמת%' $q$, 1);
+
+-- an event sooner than the week the deposit is given
+select pg_temp.assert_ok('plan: a quote two days ahead is signed',
+  $q$ select quotes.mark_signed_paper(c.id, c.updated_at, c.quote_id || '/signed-1766400000000.pdf', 'dana') from quotes.contracts c where c.quote_id = pg_temp.sm('A') $q$);
+reset role;
+select pg_temp.assert_rows('plan: ...its deposit is due by the event''s day, with the balance',
+  $q$ select 1 from finance.expected where source_ref in (pg_temp.sm('A') || ':deposit', pg_temp.sm('A') || ':balance') and due_date = pg_temp.smday(2) $q$, 2);
+select set_config('levyam.finance_posting', 'on', true);
+update finance.expected set due_date = pg_temp.smday(5) where source_ref = pg_temp.sm('A') || ':deposit';
+select set_config('levyam.finance_posting', '', true);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set event_date = pg_temp.smday(-1) where id = pg_temp.sm('A');
+alter table quotes.quotes enable trigger user;
+select pg_temp.assert_rows('board: an unpaid deposit is late once the event is over, whatever day it was given',
+  $q$ select 1 from quotes.quotes q where q.id = pg_temp.sm('A') and quotes.next_step(q, true) @> '{"step":"deposit","late":true}' $q$, 1);
+
+-- the backfill plans no money for a quote that let go of its date
+select pg_temp.sign_by_hand(pg_temp.sm('B'));
+select set_config('levyam.finance_posting', 'on', true);
+delete from finance.expected where source_ref like pg_temp.sm('B') || ':%';
+select set_config('levyam.finance_posting', '', true);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set status = 'declined', event_confirmed = true where id = pg_temp.sm('B');
+alter table quotes.quotes enable trigger user;
+select quotes.backfill_events();
+select pg_temp.assert_rows('backfill: a declined quote with a signed contract gets no plan',
+  $q$ select 1 from finance.expected where source_ref like pg_temp.sm('B') || ':%' $q$, 0);
+alter table quotes.quotes disable trigger user;
+update quotes.quotes set status = 'approved' where id = pg_temp.sm('B');
+alter table quotes.quotes enable trigger user;
+select quotes.backfill_events();
+select pg_temp.assert_rows('backfill: ...one that holds its date does',
+  $q$ select 1 from finance.expected where source_ref like pg_temp.sm('B') || ':%' and status = 'open' $q$, 2);
+
+-- a correction goes where its entry goes
+insert into finance.entries (id, kind, category, amount, payment_method, entry_date, note)
+select 'dddddddd-0000-0000-0000-0000000000a1', 'expense', c.key, 100, 'cash', current_date, 'rls seams' from finance.categories c
+where c.kind = 'expense' and c.active and c.owned_by_module is null order by c.key limit 1;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001');
+select finance.post_correction('dddddddd-0000-0000-0000-0000000000a1', 60, 'rls');
+reset role;
+update finance.entries set event_id = quotes.event_of(pg_temp.sm('B')) where id = 'dddddddd-0000-0000-0000-0000000000a1';
+select pg_temp.assert_rows('books: a correction joins the event of the entry it corrects',
+  $q$ select 1 from finance.entries where source_ref like 'override:entry:dddddddd-0000-0000-0000-0000000000a1:c%' and amount = -40 and event_id = quotes.event_of(pg_temp.sm('B')) $q$, 1);
+rollback to savepoint quotes_seams;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)
@@ -1579,18 +5488,23 @@ delete from pos.day_pins where business_date = '2000-07-07';
 --  plan_money_for_quote() gates on quotes.contracts whenever auth.uid() is set.
 -- ---------------------------------------------------------------------
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000005');
+reset role;   -- a client makes no contract by hand (73); the claim stays the owner's
 do $$
 declare q uuid;
 begin
   -- created_by via auth.uid(), NOT a read of auth.users: `authenticated` has no
   -- select there, and such a join silently kills every later assertion
+  -- the total comes from the lines since 62 (quotes_quotes_totals): one line of
+  -- 10000, VAT off, 30% deposit
   insert into quotes.quotes
-    (quote_number, issue_date, customer_name, final_price, deposit_pct, event_date, status, created_by)
-  values ('LY-RLS-GUARD', current_date, 'rls-test', 10000, 30, current_date + 30, 'draft', auth.uid())
+    (quote_number, issue_date, customer_name, content, event_date, status, created_by)
+  values ('LY-RLS-GUARD', current_date, 'rls-test',
+          '{"items":[{"qty":"1","price":"10000"}],"depositPct":"30","tweaks":{"showVat":false}}',
+          current_date + 30, 'draft', auth.uid())
   returning id into q;
   insert into quotes.contracts (quote_id, contract_number, status)
   values (q, 'C-LY-RLS-GUARD', 'draft');
-  update quotes.contracts set status = 'signed' where quote_id = q;   -- fires the trigger
+  perform pg_temp.sign_by_hand(q);   -- fires the trigger
 end $$;
 select pg_temp.assert_rows('quotes seam: signing a contract still plans BOTH expectations',
   $q$ select 1 from finance.expected e, quotes.quotes q
