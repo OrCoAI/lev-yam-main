@@ -9,6 +9,7 @@ const LABEL: Record<View, DictKey> = {
   contract: 'sContract',
   signed: 'sSigned',
   deposit: 'sDeposit',
+  paid: 'sPaid',
   expired: 'sExpired',
 }
 

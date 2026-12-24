@@ -16,6 +16,7 @@ import {
 } from './api'
 import { parseAmount } from './content'
 import { ILS } from './format'
+import { homePlace } from './home-place'
 import { useQT } from './i18n'
 import { IMG } from './link/icons'
 import { VERTICALS } from './types'
@@ -236,7 +237,7 @@ export default function SavedLists() {
 
   return (
     <div className="qdash ql">
-      <Link to="/quotes" className="ql-back">
+      <Link to={`/quotes${homePlace.search}`} className="ql-back">
         → {qt.listsBack}
       </Link>
       <div>

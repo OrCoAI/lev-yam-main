@@ -4423,32 +4423,50 @@ end; $$;
 -- schema/50_storage.sql
 -- =====================================================================
 -- =====================================================================
---  Lev Yam platform — STORAGE posture (repo source of truth, H7 2026-07-15)
+--  Lev Yam platform — STORAGE posture (repo source of truth, H7 2026-07-15;
+--  the signed file, shared-quote stage 6, 2026-12-23)
 --  Idempotent; safe to re-run in the Supabase SQL editor.
 --
---  One private bucket: quotes-docs — the immutable PDF/HTML snapshots of
---  signed contracts imported from the legacy quotes app (legal records).
---
---  Verified on prod 2026-07-15: storage.objects has RLS enabled and ZERO
---  policies — deliberately. No client (anon or authenticated, any role)
---  can list, read, or write objects; only service_role (dashboard, Edge
---  Functions) reaches them. That is the strictest possible posture for
---  legal documents (ARCHITECTURE.md §2 "sensitive artifacts get the
---  strictest storage") and it is the INTENDED state — this file exists so
---  the posture is versioned here instead of implied by dashboard state.
---
---  If the quotes module ever needs in-app access to these files, add a
---  narrow select policy gated by (select core.has_permission('quotes.contracts'))
---  HERE (and extend supabase/tests/rls_matrix.sql) — never via the dashboard.
+--  One private bucket: quotes-docs — signed contracts as files: the PDF/HTML
+--  snapshots imported from the legacy quotes app, and the signed file Lev Yam
+--  uploads when a contract is signed on paper (68_quotes_signing.sql). Legal
+--  records, so (ARCHITECTURE.md §2 "sensitive artifacts get the strictest
+--  storage"):
+--    * read only by a holder of quotes.contracts AND quotes.view — the same
+--      pair that reads the signing record (a signed file is the whole quote);
+--    * written only as a new file, by the same pair, at
+--      '<quote id>/signed-<13-digit ms>.<pdf|jpg|png>', for a quote whose
+--      contract exists and is not signed yet; a PDF, JPEG or PNG of up to 10 MB;
+--    * never overwritten or deleted by a client: there is no update or delete
+--      policy (an upsert needs one, so it is refused too). Only service_role
+--      (dashboard, Edge Functions) reaches past these.
+--  Policies live HERE (and supabase/tests/rls_matrix.sql checks them) — never
+--  in the dashboard. Each is scoped to bucket_id = 'quotes-docs'; the public
+--  events-public bucket (58_events_public.sql) carries its own.
 -- =====================================================================
 
-insert into storage.buckets (id, name, public)
-values ('quotes-docs', 'quotes-docs', false)
-on conflict (id) do update set public = false;
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('quotes-docs', 'quotes-docs', false, 10485760, array['application/pdf', 'image/jpeg', 'image/png'])
+on conflict (id) do update
+  set public = false,
+      file_size_limit = excluded.file_size_limit,
+      allowed_mime_types = excluded.allowed_mime_types;
 
--- No storage.objects policies for quotes-docs — intentionally none (see header).
--- The public events-public bucket (58_events_public.sql) carries its own
--- policies, each scoped to bucket_id = 'events-public'; none reaches this bucket.
+drop policy if exists "quotes_docs_select" on storage.objects;
+create policy "quotes_docs_select" on storage.objects for select to authenticated
+  using (bucket_id = 'quotes-docs'
+         and (select core.has_permission('quotes.contracts'))
+         and (select core.has_permission('quotes.view')));
+
+drop policy if exists "quotes_docs_insert" on storage.objects;
+create policy "quotes_docs_insert" on storage.objects for insert to authenticated
+  with check (bucket_id = 'quotes-docs'
+              and (select core.has_permission('quotes.contracts'))
+              and (select core.has_permission('quotes.view'))
+              and name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/signed-[0-9]{13}\.(pdf|jpg|png)$'
+              -- compared as text: a name is never cast, whatever it holds
+              and exists (select 1 from quotes.contracts c
+                          where c.quote_id::text = split_part(objects.name, '/', 1) and c.status <> 'signed'));
 
 -- =====================================================================
 -- schema/51_pos_menu.sql
@@ -7362,10 +7380,293 @@ update quotes.settings
 set quote_defaults = jsonb_build_object(
       'depositPct', 30,
       'vatRate', 0.18,
-      'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
+      'terms', 'המחירים נקובים בשקלים ואינם כוללים מע"מ אלא אם צוין אחרת. ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות. אישור ההזמנה מותנה בתשלום מקדמה; יתרת התשלום תיגבה ביום האירוע. לא קיימת אפשרות לינה במתחם.',
       'cancellation', 'ביטול עד 14 יום לפני האירוע — החזר מלא של המקדמה. ביטול בין 7 ל-14 יום — חיוב 50% מהמקדמה. ביטול בפחות מ-7 ימים — חיוב מלא. שינוי מועד ללא עלות עד 10 ימים מראש, בכפוף לזמינות.'
     ) || quote_defaults
 where id;
+
+-- =====================================================================
+-- schema/63_quotes_spine.sql
+-- =====================================================================
+-- =====================================================================
+--  63_quotes_spine.sql — an agreed quote holds its date in the events spine
+--  (stage 8 of docs/plans/quotes-shared-document.md).
+--
+--  Redefines project_quote, project_event, plan_money_for_quote and backfill_events of 40 (which stays
+--  as it is: re-applying 40 brings back its forms, so 63 follows it again).
+--  Re-runnable. It calls helpers of 71 when a quote changes, so on a tier it is
+--  applied after 71.
+--
+--    * WHAT CHANGED. 40 confirmed an event only by quotes.event_confirmed, which
+--      signing in the app sets. A quote both sides agreed to, or one approved
+--      outside the app, lost its date: approving it cancelled the tentative
+--      event. Now 'approved' and 'paid' confirm, and 'declined' and 'expired'
+--      let the date go whatever flag was left on (the rule the old screen
+--      followed since 2026-07-13).
+--    * A quote declined after signing and then approved again gets back the
+--      planned rows that declining cancelled, as they were
+--      (finance.expected.let_go). What finance cancelled or corrected stays.
+--    * A signed quote is agreed, paid or declined and nothing else, and a published
+--      one is no draft again: every step after such a change would lead nowhere.
+--    * The deposit is due by the event's day at the latest, counted from the day in
+--      Israel. (40 gave it a week from signing: an event sooner than that had its
+--      deposit due after its balance.)
+--    * An event made late (the quote had no date) takes the money already
+--      written for the quote.
+--
+--  Quotes already stored follow at their next change, or all at once with
+--  `select quotes.backfill_events()` (40), from here on for the database's own
+--  administrator only: no screen calls it. Before running that on a tier, count
+--  what it would change:
+--    select q.status, e.status as event_now, count(*)
+--    from quotes.quotes q
+--    left join events.events e on e.source_module = 'quotes' and e.source_id = q.id
+--    group by 1, 2 order by 1, 2;
+--  and the signed quotes it would let go of (the old sweep could expire one):
+--    select count(*) from quotes.quotes q join quotes.contracts c on c.quote_id = q.id
+--    where c.status = 'signed' and q.status = 'expired';
+--  The backfill moves events, and plans the money of a signed quote whose event is
+--  still ahead and that has no plan yet — never of one that let go of its date.
+--  Money still expected of a quote declined long ago stays open in the books, for
+--  finance to cancel.
+-- =====================================================================
+
+-- A planned row cancelled because its quote let go of its date: the one kind that comes back by
+-- itself. Written here alone, from the flag project_event (and lay_out_plan, 71) holds up while it
+-- cancels; any other write
+-- of the row's status clears it, so a decision of finance's stands.
+alter table finance.expected add column if not exists let_go boolean not null default false;
+
+create or replace function quotes.expected_let_go()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  new.let_go := new.status = 'cancelled' and coalesce(current_setting('levyam.quote_lets_go', true), '') = 'on';
+  return new;
+end
+$$;
+drop trigger if exists finance_expected_let_go on finance.expected;
+create trigger finance_expected_let_go
+  before update of status on finance.expected
+  for each row execute function quotes.expected_let_go();
+
+-- The event is on: agreed or approved outside the app, or confirmed by a signature; a quote
+-- declined or expired lets go of its date whatever was left on it.
+create or replace function quotes.holds_date(q quotes.quotes)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select q.status in ('approved', 'paid') or (q.event_confirmed and q.status not in ('declined', 'expired'))
+$$;
+
+create or replace function quotes.project_quote(q quotes.quotes)
+returns void language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  v_status text;
+  v_starts time;
+  v_ends   time;
+  v_event  uuid;
+  v_new    boolean;
+begin
+  if auth.uid() is not null and not core.has_permission('quotes.view') then
+    raise exception 'permission denied';
+  end if;
+
+  if quotes.holds_date(q) then
+    v_status := 'confirmed';               -- archiving history never cancels a confirmed event
+    update finance.expected set status = 'open'
+    where source_module = 'quotes'
+      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance')
+      and status = 'cancelled' and let_go;
+  elsif q.status = 'sent' and not q.archived then
+    v_status := 'tentative';               -- decision 2026-07-09: pipeline visible, internal
+  end if;
+
+  -- No date, or nothing calendar-worthy: cancel the projection. A finished event stays as it is.
+  if q.event_date is null or v_status is null then
+    update events.events set status = 'cancelled'
+    where source_module = 'quotes' and source_id = q.id and status not in ('cancelled', 'done', 'settled');
+    return;
+  end if;
+
+  v_starts := quotes.try_time(substring(q.hours from '^\s*(\d{1,2}[:.]\d{2})'));
+  v_ends   := quotes.try_time(substring(q.hours from '(\d{1,2}[:.]\d{2})\s*$'));
+  if v_ends is not distinct from v_starts then v_ends := null; end if;
+
+  insert into events.events as ev
+    (title, event_date, starts_at, ends_at, status, visibility, event_type,
+     source_module, source_id, owner_id)
+  values
+    (trim(q.customer_name ||
+       case when q.event_type <> '' then ' — ' || q.event_type else '' end),
+     q.event_date, v_starts, v_ends, v_status, 'internal',
+     coalesce(nullif(q.event_type, ''), 'אירוע'), 'quotes', q.id, q.created_by)
+  on conflict (source_module, source_id) where source_module is not null
+  do update set
+    title      = excluded.title,
+    event_date = excluded.event_date,
+    starts_at  = excluded.starts_at,
+    ends_at    = excluded.ends_at,
+    event_type = excluded.event_type,
+    -- never resurrect past manual lifecycle moves (done/settled), and never
+    -- touch visibility/notes/owner — those belong to the calendar side
+    status = case when ev.status in ('done','settled') then ev.status
+                  else excluded.status end
+  returning ev.id, ev.xmax = 0 into v_event, v_new;
+
+  if v_new then
+    perform quotes.take_money(q.id, v_event);
+  end if;
+end; $$;
+
+create or replace function quotes.project_event()
+returns trigger language plpgsql security definer
+set search_path = quotes, events, finance, public
+as $$
+begin
+  if tg_op = 'DELETE' then
+    -- an unsigned quote can be deleted; its projection goes with it entirely
+    delete from events.events where source_module = 'quotes' and source_id = old.id;
+    update finance.expected set status = 'cancelled'
+    where source_module = 'quotes'
+      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance')
+      and status = 'open';
+    return old;
+  end if;
+  perform quotes.project_quote(new);
+  -- only at the moment it lets go of its date: a row finance opens again after that is finance's
+  if tg_op = 'UPDATE' and quotes.holds_date(old) and not quotes.holds_date(new) then
+    perform set_config('levyam.quote_lets_go', 'on', true);
+    update finance.expected set status = 'cancelled'
+    where source_module = 'quotes'
+      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance')
+      and status = 'open';
+    perform set_config('levyam.quote_lets_go', '', true);
+  end if;
+  return new;
+end; $$;
+
+-- 40's, with the deposit due by the event's day.
+create or replace function quotes.plan_money_for_quote(p_quote uuid)
+returns void language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  q         quotes.quotes%rowtype;
+  v_event   uuid;
+  v_deposit numeric(12,2);
+  v_days    int;
+  v_today   date := quotes.local_today();
+begin
+  if auth.uid() is not null and not core.has_permission('quotes.contracts') then
+    raise exception 'permission denied';
+  end if;
+
+  select * into q from quotes.quotes where id = p_quote;
+  if not found or q.final_price is null or q.final_price <= 0 then
+    return;                                          -- no price, no money plan
+  end if;
+
+  v_event   := quotes.event_of(q.id);
+  v_days    := coalesce((select (s.quote_defaults->>'deposit_due_days')::int
+                         from quotes.settings s where s.id), 7);
+  v_deposit := quotes.planned_deposit(q);
+
+  -- Declare this a posting function for the duration of the two inserts, the
+  -- same contract finance.record_payment() and pos.post_day() follow. Required
+  -- since 54's finance.expected_guard(): 'events' is a quotes-OWNED category,
+  -- so a write to it is only legitimate from here — and the guard must decide
+  -- that from the GUC, never from the row's own source_module, which any
+  -- finance.manage holder could set to 'quotes' themselves.
+  perform set_config('levyam.finance_posting', 'on', true);
+
+  if v_deposit > 0 then
+    insert into finance.expected
+      (direction, category, amount, due_date, reason, event_id, source_module, source_ref)
+    values ('in', 'events', v_deposit, greatest(v_today, least(v_today + v_days, q.event_date)), 'deposit',
+            v_event, 'quotes', q.id::text || ':deposit')
+    on conflict (source_module, source_ref) where source_module is not null do nothing;
+  end if;
+
+  if q.final_price - v_deposit > 0 then
+    insert into finance.expected
+      (direction, category, amount, due_date, reason, event_id, source_module, source_ref)
+    values ('in', 'events', q.final_price - v_deposit, q.event_date, 'balance',
+            v_event, 'quotes', q.id::text || ':balance')
+    on conflict (source_module, source_ref) where source_module is not null do nothing;
+  end if;
+
+  -- back off immediately: the GUC is transaction-local, and leaving it on would
+  -- hand the rest of this transaction a free pass through both money guards
+  perform set_config('levyam.finance_posting', '', true);
+end; $$;
+
+-- 40's, for the quotes that hold their date.
+create or replace function quotes.backfill_events()
+returns jsonb language plpgsql security definer
+set search_path = quotes, events, finance, core, public
+as $$
+declare
+  q           quotes.quotes%rowtype;
+  v_projected int := 0;
+  v_planned   int := 0;
+begin
+  if auth.uid() is not null and not core.has_permission('events.manage') then
+    raise exception 'permission denied';
+  end if;
+
+  for q in select * from quotes.quotes loop
+    perform quotes.project_quote(q);
+    v_projected := v_projected + 1;
+
+    if q.event_confirmed and quotes.holds_date(q) and q.status <> 'paid'
+       and q.event_date >= quotes.local_today() and quotes.is_signed(q.id) then
+      perform quotes.plan_money_for_quote(q.id);
+      v_planned := v_planned + 1;
+    end if;
+  end loop;
+
+  return jsonb_build_object('projected', v_projected, 'money_planned', v_planned);
+end; $$;
+
+-- A status set by hand that the quote's own history rules out.
+create or replace function quotes.status_fits()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if new.status is not distinct from old.status then
+    return new;
+  end if;
+  -- an old quote that kept only its totals would open as a new, empty one. (One with no total either
+  -- is a draft of the old page that nothing was written in: it may be a draft again, and be built.)
+  if old.final_price is not null and quotes.is_old_form(old.content, old.status) and not quotes.is_old_form(new.content, new.status) then
+    raise exception 'הצעה מהמבנה הקודם אינה חוזרת לטיוטה — שינוי הוא הצעה חדשה / عرض من الشكل السابق لا يعود مسودة — التغيير عرض جديد';
+  end if;
+  if new.status in ('draft', 'sent', 'expired') and quotes.is_signed(new.id) then
+    raise exception 'ההסכם של ההצעה נחתם — אפשר לסמן אותה כסוכמה או כנדחתה / وُقّعت اتفاقية العرض — يمكن تعليمه كمتفق عليه أو كمرفوض';
+  end if;
+  if new.status = 'draft' and quotes.latest_version(new.id) is not null then
+    raise exception 'ההצעה כבר פורסמה ללקוח ולא חוזרת לטיוטה — אפשר לסמן אותה כנשלחה / نُشر العرض للزبون ولا يعود مسودة — يمكن تعليمه كمُرسَل';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_quotes_status_fits on quotes.quotes;
+create trigger quotes_quotes_status_fits
+  before update of status on quotes.quotes
+  for each row execute function quotes.status_fits();
+
+revoke all on function quotes.status_fits() from public, anon, authenticated;
+revoke all on function quotes.expected_let_go() from public, anon, authenticated;
+revoke all on function quotes.plan_money_for_quote(uuid) from public, anon, authenticated;
+revoke all on function quotes.backfill_events() from public, anon, authenticated;
+revoke all on function quotes.holds_date(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.project_quote(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.project_event() from public, anon, authenticated;
 
 -- =====================================================================
 -- schema/64_quotes_contract_template.sql
@@ -7401,9 +7702,9 @@ where id;
 --      "facts":    [{ "key", "label", "value", "note", "src": "quote" | "template" }],
 --      "appendix": { the quote's document columns and its content } }
 --
---  Direct writes to quotes.contracts by a 'quotes.contracts' holder still
---  work (the status select, and a client that predates this file): the
---  lockdown (73) is where contracts become writable through functions only.
+--  This file leaves direct writes to quotes.contracts open to a
+--  'quotes.contracts' holder: the lockdown (73) closes them, so 73 is applied
+--  again after this file.
 --  No prices here: the fee lines are seeded empty and typed per tier.
 -- =====================================================================
 
@@ -7572,7 +7873,7 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('id', 'k15', 'title', 'צילום ותיעוד האירוע',
         'text', 'הלקוח מאשר כי לב ים ו/או מי מטעמה רשאית לצלם ולתעד במהלך האירוע (צילום סטילס ו/או וידאו), לרבות את המתחם, האווירה, והמשתתפים, והכול בהתאם לדין. הלקוח נותן ללב ים אישור בלתי חוזר לעשות שימוש בצילומים לצרכי פרסום, שיווק וקידום עסקי של לב ים, לרבות באתר אינטרנט, רשתות חברתיות, חומרי פרסום והצגת תיק עבודות, ללא תמורה ללקוח. ככל שהלקוח מבקש שלא ייעשה שימוש בצילומים הכוללים צילום תקריב של אורחים מזוהים, עליו להודיע ללב ים בכתב מראש, ולב ים תפעל במידת האפשר לכבד בקשה זו.'),
       jsonb_build_object('id', 'k16', 'title', 'ביטול ודחייה',
-        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה. במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
+        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳). במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
       jsonb_build_object('id', 'k17', 'title', 'הפסקת האירוע',
         'text', 'לב ים רשאית להפסיק את האירוע באופן מיידי במקרה של הפרה יסודית, לרבות (אך לא רק): אלכוהול, אלימות/ריב, פגיעה בדייגים/ברכוש, חריגה משמעותית ממספר המשתתפים, רעש חריג, אי-ציות להנחיות בטיחות. לב ים רשאית להתנות את המשך קיום האירוע בכך שהאירוע מתנהל באופן סביר, שקט ובטוח, ובהתאם להנחיותיה בזמן אמת. במקרה של הפסקת האירוע, הלקוח לא יהיה זכאי להחזר כספי, ולב ים תהיה רשאית לדרוש פינוי מיידי של המתחם.'),
       jsonb_build_object('id', 'k18', 'title', 'שונות',
@@ -7587,6 +7888,14 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('key', 'lateFee', 'label', 'דמי איחור בפינוי', 'value', '', 'note', 'לכל חצי שעה או חלק ממנה')
     ))
 where id and contract_template = '{}'::jsonb;
+
+-- One cancellation rule, the quote's (ADR 0096): a template seeded before that decision still states
+-- one of its own. Only that sentence, as it was seeded; a wording the owner changed stays.
+update quotes.settings
+set contract_template = replace(contract_template::text,
+      'ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.',
+      'דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳).')::jsonb
+where id and contract_template::text like '%ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.%';
 
 -- ---------------------------------------------------------------------
 --  3) What a contract takes from its quote
@@ -7638,6 +7947,32 @@ as $$
     'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct)
 $$;
 
+-- The template's lines as a contract takes them, from the template or from a contract that has them
+-- (there beside the quote's own, which are left out). The guest limit is never under the guests the
+-- quote is for (ADR 0096): the two stand side by side in what the customer signs.
+create or replace function quotes.contract_template_facts(p_facts jsonb, p_guests text)
+returns jsonb language sql immutable
+set search_path = pg_catalog
+as $$
+  select coalesce(jsonb_agg(f || '{"src": "template"}'::jsonb
+           || case when f ->> 'key' = 'guestsCap'
+                    and case when btrim(f ->> 'value') ~ '^[0-9]{1,6}$' and btrim(p_guests) ~ '^[0-9]{1,6}$'
+                             then btrim(p_guests)::integer > btrim(f ->> 'value')::integer else false end
+                   then jsonb_build_object('value', btrim(p_guests)) else '{}'::jsonb end
+           order by ord), '[]'::jsonb)
+  from jsonb_array_elements(p_facts) with ordinality as e(f, ord)
+  where coalesce(f ->> 'src', 'template') = 'template'
+$$;
+
+-- What a contract takes from its quote: the quote as it is stored. 67 redefines
+-- this — a published quote's contract takes the version both sides approved.
+create or replace function quotes.contract_basis(q quotes.quotes)
+returns quotes.quotes language sql stable
+set search_path = pg_catalog
+as $$
+  select q
+$$;
+
 -- ---------------------------------------------------------------------
 --  4) Generating, and the owner's edit of one contract. Both are definer
 --     functions that check the caller's permission themselves and take
@@ -7652,21 +7987,20 @@ $$;
 --               have edited them); refresh only what the quote fills — its
 --               lines and the appendix.
 -- A contract that was already sent returns to draft either way: what was sent
--- is no longer what it says. Building reads the whole quote, so it needs
--- quotes.view as well: the appendix is the quote's details and prices.
-drop function if exists quotes.generate_contract(uuid, boolean);
-create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
-returns quotes.contracts language plpgsql security definer
+-- is no longer what it says. The building itself checks no permission: the
+-- owner's door below does, and so does whatever else calls it (67: the moment
+-- both sides agreed).
+create or replace function quotes.build_contract(p_quote uuid, p_mode text)
+returns quotes.contracts language plpgsql
 set search_path = pg_catalog, quotes
 as $$
 declare
   q     quotes.quotes;
+  b     quotes.quotes;
   c     quotes.contracts;
   t     jsonb;
   made  jsonb;
 begin
-  perform core.require('quotes.contracts');
-  perform core.require('quotes.view');
   if p_mode is null or p_mode not in ('create', 'rebuild', 'refresh') then
     raise exception 'אופן בנייה לא מוכר / طريقة إنشاء غير معروفة: %', p_mode;
   end if;
@@ -7684,17 +8018,16 @@ begin
   if p_mode <> 'create' and c.id is null then
     raise exception 'להצעה הזו אין הסכם עדיין / لا توجد لهذا العرض اتفاقية بعد';
   end if;
+  b := quotes.contract_basis(q);
 
   if p_mode = 'refresh' then
     if c.content ->> 'v' is distinct from '2' then
       raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
     end if;
     made := c.content || jsonb_build_object(
-      'customer', q.customer_name,
-      'facts', quotes.contract_quote_facts(q) || coalesce(
-        (select jsonb_agg(f order by ord) from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)
-         where f ->> 'src' = 'template'), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'customer', b.customer_name,
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(c.content -> 'facts', b.guests),
+      'appendix', quotes.contract_appendix(b));
   else
     select s.contract_template into t from quotes.settings s where s.id;
     if t is null or t = '{}'::jsonb then
@@ -7702,13 +8035,11 @@ begin
     end if;
     made := jsonb_build_object(
       'v', 2,
-      'company', t -> 'company', 'customer', q.customer_name,
+      'company', t -> 'company', 'customer', b.customer_name,
       'signer', t -> 'signer', 'declaration', t -> 'declaration',
       'clauses', t -> 'clauses',
-      'facts', quotes.contract_quote_facts(q) || coalesce(
-        (select jsonb_agg(f || '{"src": "template"}'::jsonb order by ord)
-         from jsonb_array_elements(t -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(t -> 'facts', b.guests),
+      'appendix', quotes.contract_appendix(b));
   end if;
 
   if c.id is null then
@@ -7720,6 +8051,20 @@ begin
     returning * into c;
   end if;
   return c;
+end
+$$;
+
+-- The owner's door. Building reads the whole quote, so it needs quotes.view as
+-- well: the appendix is the quote's details and prices.
+drop function if exists quotes.generate_contract(uuid, boolean);
+create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  return quotes.build_contract(p_quote, p_mode);
 end
 $$;
 
@@ -7790,6 +8135,9 @@ revoke all on function quotes.assert_contract_template(jsonb) from public, anon,
 revoke all on function quotes.check_contract_template() from public, anon, authenticated;
 revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.contract_template_facts(jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 
 revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.generate_contract(uuid, text) to authenticated;
@@ -8066,6 +8414,13 @@ $$;
 --     permissions themselves; they take nothing from the client but ids,
 --     a date and a note.
 -- ---------------------------------------------------------------------
+-- The default terms named a validity of their own (a week), against the date the customer's page
+-- shows. Only that sentence, as 62 first seeded it, for the quotes made from now on.
+update quotes.settings
+set quote_defaults = jsonb_set(quote_defaults, '{terms}', to_jsonb(replace(quote_defaults ->> 'terms',
+      'ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות', 'ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות')))
+where id and quote_defaults ->> 'terms' like '%ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות%';
+
 -- Publishing: the database copies the quote as it is stored now into the
 -- next version. p_expect is the version the owner's screen last saw (0 when
 -- none): a screen that missed a newer one is refused, not overwritten.
@@ -8129,6 +8484,41 @@ begin
       status = 'sent'
   where id = p_quote;
   return v;
+end
+$$;
+
+-- What publishing now would change for the customer: the version they know and
+-- the quote as it is stored now, both as a version holds them. The version they
+-- know is the last one they opened on the link, or the latest published when
+-- they opened none: what they skipped is still new to them. Null before the
+-- first version, and when nothing changed since the latest. The screen writes
+-- the "what changed" note from it (what-changed.ts); it stores nothing.
+create or replace function quotes.version_changes(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q      quotes.quotes;
+  latest jsonb;
+  known  jsonb;
+  doc    jsonb;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select v.doc into latest from quotes.quote_versions v
+  where v.quote_id = p_quote order by v.version desc limit 1;
+  if not found then
+    return null;
+  end if;
+  select * into q from quotes.quotes where id = p_quote;
+  doc := quotes.version_doc(q);
+  if doc = latest then
+    return null;
+  end if;
+  select v.doc into known from quotes.quote_versions v
+  join quotes.share_links l on l.quote_id = v.quote_id and l.seen_version = v.version
+  where v.quote_id = p_quote;
+  return jsonb_build_object('before', coalesce(known, latest), 'now', doc);
 end
 $$;
 
@@ -8218,7 +8608,8 @@ $$;
 
 -- The lazy sweep (30_quotes.sql), now aware of validity: a published quote
 -- expires the day after its valid-until date; a quote never published keeps
--- the old rule (seven days after it was sent). Re-running 30_quotes.sql alone
+-- the old rule (seven days after it was sent). A signed quote never runs out,
+-- even an old one still marked 'sent'. Re-running 30_quotes.sql alone
 -- brings the old rule back; run this file after it, as the file order does.
 create or replace function quotes.auto_expire()
 returns integer language plpgsql security definer
@@ -8233,6 +8624,7 @@ begin
   update quotes.quotes q
   set status = 'expired'
   where q.status = 'sent'
+    and not exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed')
     and case when q.valid_until is not null then q.valid_until < quotes.local_today()
              else coalesce(q.sent_date, q.issue_date) <= current_date - 7 end;
   get diagnostics expired_count = row_count;
@@ -8381,6 +8773,8 @@ revoke all on function quotes.link_open(text, text, integer) from public, anon, 
 
 revoke all on function quotes.publish_version(uuid, integer, text) from public, anon, authenticated;
 grant execute on function quotes.publish_version(uuid, integer, text) to authenticated;
+revoke all on function quotes.version_changes(uuid) from public, anon, authenticated;
+grant execute on function quotes.version_changes(uuid) to authenticated;
 revoke all on function quotes.set_share_link(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.set_share_link(uuid, text) to authenticated;
 revoke all on function quotes.extend_validity(uuid, date) from public, anon, authenticated;
@@ -8394,6 +8788,1719 @@ revoke all on function quotes.link_view(text, text) from public, anon, authentic
 grant execute on function quotes.link_view(text, text) to service_role;
 revoke all on function quotes.link_seen(text, text, integer) from public, anon, authenticated;
 grant execute on function quotes.link_seen(text, text, integer) to service_role;
+
+-- =====================================================================
+-- schema/66_quotes_comments.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: the conversation on a shared quote
+--  (shared-quote plan, stage 4; ADR 0083, 0084). Run AFTER 65_quotes_share.sql.
+--  Idempotent; safe to re-run. One management-API call per tier.
+--
+--    * quotes.comments — a message on a line of the published quote, on a
+--      contract clause (from stage 5) or on the quote as a whole ('general'),
+--      from the customer (through the link) or from Lev Yam (a quotes.manage
+--      holder). A message is never edited or deleted.
+--    * quotes.comment_threads — per quote and anchor: whether Lev Yam marked
+--      the thread handled, and when Lev Yam last answered or handled it. A
+--      customer's message is "new" to Lev Yam until then; a new message from
+--      the customer reopens a handled thread.
+--    * quotes.change_requests — the customer asks to change one event detail
+--      (the customer, the contact, the type, the date, the hours, the number
+--      of participants). A request never writes to the quote: accepting it is
+--      Lev Yam's edit of the working copy (quotes.decide_request), and the
+--      customer sees the new value in the next published version. One request
+--      per detail waits at a time; asking again replaces it.
+--
+--  The customer's page reads the conversation with the quote (quotes.link_view,
+--  redefined here) and writes through quotes.link_comment / link_request — the
+--  quote-link Edge Function's calls, like the two of 65. A reply from Lev Yam is
+--  "new" to the customer when it came after the page last reported a version
+--  shown (share_links.seen_at). Writing needs an open quote and the version on
+--  the customer's screen; asking for a change, a quote still waiting for an
+--  answer (status 'sent'). On top of 65's limits, a link writes at most ten
+--  times a minute, and a quote holds at most 500 messages (the customer stops
+--  at 400 of theirs or 450 in all, so Lev Yam can always answer) and 200 requests.
+--
+--  Text is stored as typed and shown as text, never as markup (the page and the
+--  owner's screen render it through React). Control characters are refused,
+--  newlines and tabs excepted.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Tables
+-- ---------------------------------------------------------------------
+create table if not exists quotes.comments (
+  id          bigint generated always as identity primary key,
+  quote_id    uuid not null references quotes.quotes(id) on delete cascade,
+  -- 'general', 'line:<line id>' or 'clause:<clause id>'
+  anchor      text not null check (anchor = 'general' or anchor ~ '^(line|clause):[^[:space:]]{1,100}$'),
+  side        text not null check (side in ('customer', 'owner')),
+  -- the name the customer gave; Lev Yam's messages carry none (the page says "לב ים")
+  author_name text check (author_name is null or char_length(author_name) between 1 and 80),
+  author      uuid references auth.users(id),
+  body        text not null check (char_length(btrim(body)) between 1 and 2000),
+  -- the latest published version when the message was written
+  version     integer not null check (version >= 1),
+  created_at  timestamptz not null default now(),
+  check ((side = 'customer') = (author_name is not null))
+);
+create index if not exists quotes_comments_quote_idx on quotes.comments (quote_id, id);
+
+create table if not exists quotes.comment_threads (
+  quote_id    uuid not null references quotes.quotes(id) on delete cascade,
+  anchor      text not null,
+  resolved    boolean not null default false,
+  -- the last time Lev Yam answered or marked it handled: a customer's message after it is new
+  handled_at  timestamptz,
+  handled_by  uuid references auth.users(id),
+  primary key (quote_id, anchor)
+);
+
+create table if not exists quotes.change_requests (
+  id          bigint generated always as identity primary key,
+  quote_id    uuid not null references quotes.quotes(id) on delete cascade,
+  field       text not null check (field in ('customer', 'contact', 'type', 'date', 'hours', 'guests')),
+  -- the value asked for; for 'hours' a is the start and b the end
+  value_a     text not null check (char_length(value_a) between 1 and 80),
+  value_b     text not null default '' check (char_length(value_b) <= 5),
+  status      text not null default 'pending'
+              check (status in ('pending', 'accepted', 'declined', 'withdrawn', 'replaced')),
+  version     integer not null check (version >= 1),
+  created_at  timestamptz not null default now(),
+  decided_at  timestamptz,
+  decided_by  uuid references auth.users(id),
+  check ((status = 'pending') = (decided_at is null))
+);
+create unique index if not exists quotes_change_requests_pending_uq
+  on quotes.change_requests (quote_id, field) where status = 'pending';
+create index if not exists quotes_change_requests_quote_idx on quotes.change_requests (quote_id, id);
+
+-- A version is stamped when it is written under the quote's lock, not when its
+-- transaction began, so a request decided just before it is not read as after it
+-- (link_talk's "changed").
+alter table quotes.quote_versions alter column published_at set default clock_timestamp();
+
+-- ---------------------------------------------------------------------
+--  2) Helpers (no client may call them)
+-- ---------------------------------------------------------------------
+-- Typed text with its spaces, tabs and line breaks trimmed at both ends: how a
+-- message and a name are stored and measured.
+create or replace function quotes.talk_trim(v text)
+returns text language sql immutable
+set search_path = pg_catalog
+as $$
+  select btrim(v, E' \t\n\r')
+$$;
+
+-- Typed text a message may hold: trimmed, within its length, no control
+-- characters but newline and tab, and none that turn the direction of text
+-- around or hide (an override or isolate, a byte-order mark, a zero-width space,
+-- a Unicode line or paragraph separator, a tag character) — Lev Yam must read
+-- what is stored, and something in it must be visible. Right-to-left and
+-- left-to-right marks stay (Hebrew and Arabic keyboards type them), and so do the
+-- zero-width joiner and non-joiner (emoji, Persian). Returns the bilingual reason
+-- it may not, or null.
+create or replace function quotes.talk_text_problem(v text, max_len integer, one_line boolean)
+returns text language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select case
+    -- empty also when nothing in it can be seen: the spaces of every kind (listed, not left to the
+    -- database's locale), the marks, the fillers that draw nothing, an emoji's style selector alone
+    when v is null or v !~ '[^[:space:]\u00A0\u061C\u1680\u2000-\u200F\u202F\u205F\u3000\u115F\u1160\u3164\uFFA0\u2800\uFE0E\uFE0F]' then 'ההודעה ריקה / الرسالة فارغة'
+    when char_length(quotes.talk_trim(v)) > max_len then 'ההודעה ארוכה מדי / الرسالة طويلة جدًا'
+    -- also the invisible ones that only hide or carry hidden text: the soft hyphen, the combining
+    -- grapheme joiner, the zero-width space, the word joiner family and the deprecated format
+    -- characters, the Mongolian vowel separator, the variation selectors (an emoji's two kept),
+    -- the interlinear annotations, the tag characters
+    when v ~ '[\x01-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F\u00AD\u034F\u180E\u200B\u2028\u2029\u202A-\u202E\u2060-\u206F\uFE00-\uFE0D\uFEFF\uFFF9-\uFFFB\U000E0000-\U000E007F\U000E0100-\U000E01EF]'
+      or (one_line and v ~ '[\n\r\t]')
+      then 'ההודעה מכילה תווים שאי אפשר לשמור / الرسالة تحتوي على رموز لا يمكن حفظها'
+  end
+$$;
+
+-- An anchor the customer's page shows of a quote whose version is p_doc: the quote
+-- as a whole, or one of its lines. 67 redefines it to add the clauses of the
+-- contract the page shows once both sides agreed (it takes the quote for that).
+-- (stage 4's first draft took the version alone; a re-applied file drops it)
+drop function if exists quotes.anchor_shown(jsonb, text);
+create or replace function quotes.anchor_shown(p_quote uuid, p_doc jsonb, p_anchor text)
+returns boolean language sql stable
+set search_path = pg_catalog
+as $$
+  select p_anchor = 'general'
+      or (p_anchor like 'line:%' and exists (
+            select 1 from jsonb_array_elements(coalesce(p_doc -> 'lines', '[]')) l
+            where l ->> 'id' = substr(p_anchor, 6)))
+$$;
+
+-- (stage 4's first draft had quotes.doc_fact here; a re-applied file drops it)
+drop function if exists quotes.doc_fact(jsonb, text);
+
+-- A request's value as the quote writes it: hours are 'from–to' (the editor's joinHours).
+create or replace function quotes.request_value(p_field text, a text, b text)
+returns text language sql immutable
+set search_path = pg_catalog
+as $$
+  select case when p_field = 'hours' then a || '–' || b else a end
+$$;
+
+-- A change request's value, checked as the customer's form allows it. Returns
+-- the bilingual reason it may not be asked for, or null.
+create or replace function quotes.request_problem(p_field text, a text, b text)
+returns text language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  d date;
+begin
+  if p_field is null or p_field not in ('customer', 'contact', 'type', 'date', 'hours', 'guests') then
+    return 'פרט שאי אפשר לבקש לשנות / تفصيل لا يمكن طلب تغييره';
+  end if;
+  if p_field in ('customer', 'contact', 'type') then
+    return quotes.talk_text_problem(a, 80, true);
+  end if;
+  if p_field = 'guests' then
+    if a is null or a !~ '^[1-9][0-9]{0,2}$' then
+      return 'מספר המשתתפים אינו תקין / عدد المشاركين غير صالح';
+    end if;
+    return null;
+  end if;
+  if p_field = 'hours' then
+    if a is null or b is null or a !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' or b !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then
+      return 'השעות אינן תקינות / الساعات غير صالحة';
+    end if;
+    if b <= a then
+      return 'שעת הסיום צריכה להיות אחרי שעת ההתחלה / يجب أن يكون وقت الانتهاء بعد وقت البدء';
+    end if;
+    return null;
+  end if;
+  -- 'date': a real day, from today on
+  if a is null or a !~ '^\d{4}-\d{2}-\d{2}$' then
+    return 'התאריך אינו תקין / التاريخ غير صالح';
+  end if;
+  begin
+    d := a::date;
+  exception when others then
+    return 'התאריך אינו תקין / التاريخ غير صالح';
+  end;
+  if d < quotes.local_today() or d > quotes.local_today() + 1100 then
+    return 'התאריך אינו תקין / التاريخ غير صالح';
+  end if;
+  return null;
+end
+$$;
+
+-- What the customer's page shows of the conversation on the version it shows:
+-- the threads that version shows, the requests waiting, whether an accepted one
+-- awaits the next version, and whether the customer may still ask for a change —
+-- on an open link (p_open), a quote still waiting for an answer.
+-- (stage 4's first draft took the version's parts one by one; a re-applied file drops it)
+drop function if exists quotes.link_talk(uuid, jsonb, timestamptz, timestamptz, boolean);
+create or replace function quotes.link_talk(p_quote uuid, p_version integer, p_open boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  with v as (
+    select doc, published_at from quotes.quote_versions where quote_id = p_quote and version = p_version
+  ), seen as (
+    select coalesce((select seen_at from quotes.share_links where quote_id = p_quote), '-infinity') as at
+  )
+  select jsonb_build_object(
+    'threads', coalesce((
+      select jsonb_agg(jsonb_build_object('anchor', t.anchor, 'msgs', t.msgs) order by t.first_id)
+      from (
+        select c.anchor, min(c.id) as first_id,
+               jsonb_agg(jsonb_build_object(
+                 -- numbered within the quote: the table's own ids would tell how much is written elsewhere
+                 'seq',   c.n,
+                 'who',   case c.side when 'customer' then 'you' else 'us' end,
+                 'name',  c.author_name,
+                 'text',  c.body,
+                 'isNew', c.side = 'owner' and c.created_at > (select at from seen))
+                 order by c.id) as msgs
+        from (select *, row_number() over (order by id) as n from quotes.comments where quote_id = p_quote) c
+        group by c.anchor) t
+      -- once per thread, not per message
+      where quotes.anchor_shown(p_quote, (select doc from v), t.anchor)), '[]'::jsonb),
+    'requests', coalesce((
+      select jsonb_agg(jsonb_build_object('field', r.field, 'a', r.value_a, 'b', r.value_b) order by r.id)
+      from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'), '[]'::jsonb),
+    'changed', exists (
+      select 1 from quotes.change_requests r
+      where r.quote_id = p_quote and r.status = 'accepted' and r.decided_at >= (select published_at from v)),
+    'canRequest', p_open and exists (select 1 from quotes.quotes q where q.id = p_quote and q.status = 'sent'))
+$$;
+
+-- ---------------------------------------------------------------------
+--  3) Lev Yam's side: answer, mark handled, decide a request.
+--     Each needs quotes.manage and quotes.view.
+-- ---------------------------------------------------------------------
+create or replace function quotes.post_reply(p_quote uuid, p_anchor text, p_body text)
+returns quotes.comments language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q       quotes.quotes;
+  v       quotes.quote_versions;
+  c       quotes.comments;
+  problem text;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  if q.archived then
+    raise exception 'הצעה בארכיון אינה פתוחה לשיחה / عرض في الأرشيف غير مفتوح للمحادثة';
+  end if;
+  select * into v from quotes.quote_versions where quote_id = p_quote order by version desc limit 1;
+  if not found then
+    raise exception 'ההצעה עוד לא פורסמה ללקוח / لم يُنشر العرض للزبون بعد';
+  end if;
+  -- an anchor the customer can see, or a thread that already exists (its line may since have gone)
+  if p_anchor is null or not (quotes.anchor_shown(p_quote, v.doc, p_anchor)
+       or exists (select 1 from quotes.comment_threads t where t.quote_id = p_quote and t.anchor = p_anchor)) then
+    raise exception 'אין שיחה כזאת בהצעה / لا توجد محادثة كهذه في العرض';
+  end if;
+  problem := quotes.talk_text_problem(p_body, 2000, false);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+  -- 500 in all; the customer's side stops earlier (link_comment), so Lev Yam can always answer
+  if (select count(*) from quotes.comments where quote_id = p_quote) >= 500 then
+    raise exception 'השיחה בהצעה הזאת מלאה / المحادثة في هذا العرض ممتلئة';
+  end if;
+  -- the clock under the quote's lock, not the transaction's start: a customer's message
+  -- written meanwhile is stamped after it, or before and seen here (writes on a quote take turns)
+  insert into quotes.comments (quote_id, anchor, side, author, body, version, created_at)
+  values (p_quote, p_anchor, 'owner', auth.uid(), quotes.talk_trim(p_body), v.version, clock_timestamp())
+  returning * into c;
+  insert into quotes.comment_threads (quote_id, anchor, resolved, handled_at, handled_by)
+  values (p_quote, p_anchor, false, c.created_at, auth.uid())
+  on conflict (quote_id, anchor) do update set handled_at = c.created_at, handled_by = auth.uid();
+  return c;
+end
+$$;
+
+create or replace function quotes.set_thread_resolved(p_quote uuid, p_anchor text, p_resolved boolean)
+returns quotes.comment_threads language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  t quotes.comment_threads;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_resolved is null then
+    raise exception 'חסר: טופל או לא / ناقص: تمت المعالجة أم لا';
+  end if;
+  -- takes its turn with the customer's writes, stamped by the clock (see post_reply)
+  perform 1 from quotes.quotes where id = p_quote for update;
+  update quotes.comment_threads
+  set resolved = p_resolved, handled_at = clock_timestamp(), handled_by = auth.uid()
+  where quote_id = p_quote and anchor = p_anchor
+  returning * into t;
+  if not found then
+    raise exception 'אין שיחה כזאת בהצעה / لا توجد محادثة كهذه في العرض';
+  end if;
+  return t;
+end
+$$;
+
+-- Accepting writes the detail into the working copy, in the same statement as
+-- the decision; declining changes nothing on the quote. Returns the quote as it
+-- now stands. A quote that is closed or signed takes no change.
+create or replace function quotes.decide_request(p_request bigint, p_accept boolean)
+returns quotes.quotes language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  r quotes.change_requests;
+  q quotes.quotes;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_accept is null then
+    raise exception 'חסר: אישור או דחייה / ناقص: قبول أو رفض';
+  end if;
+  -- the quote first, then the request: the order link_request takes them in
+  select * into q from quotes.quotes
+  where id = (select quote_id from quotes.change_requests where id = p_request) for update;
+  select * into r from quotes.change_requests where id = p_request for update;
+  if not found then
+    raise exception 'הבקשה לא נמצאה / لم يُعثر على الطلب';
+  end if;
+  if r.status <> 'pending' then
+    raise exception 'כבר הוחלט על הבקשה הזאת / سبق البت في هذا الطلب';
+  end if;
+  if p_accept then
+    case quotes.share_closed(q)
+      when 'closed' then
+        raise exception 'הצעה שנדחתה, שולמה או הועברה לארכיון אינה משתנה / لا يتغير عرض مرفوض أو مدفوع أو مؤرشف';
+      when 'signed' then
+        raise exception 'ההסכם נחתם — שינוי הוא הצעה חדשה / الاتفاقية موقّعة — التغيير عرض جديد';
+      else null;
+    end case;
+    update quotes.quotes set
+      customer_name  = case when r.field = 'customer' then r.value_a else customer_name end,
+      contact_person = case when r.field = 'contact'  then r.value_a else contact_person end,
+      event_type     = case when r.field = 'type'     then r.value_a else event_type end,
+      event_date     = case when r.field = 'date'     then r.value_a::date else event_date end,
+      hours          = case when r.field = 'hours'    then quotes.request_value(r.field, r.value_a, r.value_b) else hours end,
+      guests         = case when r.field = 'guests'   then r.value_a else guests end
+    where id = q.id
+    returning * into q;
+  end if;
+  update quotes.change_requests
+  -- the clock under the quote's lock, like a version's publishing below: "changed" compares the two
+  set status = case when p_accept then 'accepted' else 'declined' end, decided_at = clock_timestamp(), decided_by = auth.uid()
+  where id = r.id;
+  return q;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  4) The customer's side: called by the quote-link Edge Function alone.
+--     link_view now carries the conversation; link_comment and link_request
+--     write, and answer with the conversation as it then stands, or an error:
+--     those of link_open (65), and
+--       stale    — the version on the customer's screen is no longer the latest
+--       closed   — the quote no longer takes messages (or, for a request, changes)
+--       invalid  — what was sent cannot be stored (with the bilingual reason)
+-- ---------------------------------------------------------------------
+create or replace function quotes.link_view(p_token text, p_ip text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  r jsonb := quotes.link_open(p_token, p_ip, null);
+begin
+  if r ? 'error' then
+    return r;
+  end if;
+  return r || jsonb_build_object('talk', quotes.link_talk(
+    (select quote_id from quotes.share_links where token = p_token), (r ->> 'version')::integer, r ->> 'state' = 'open'));
+end
+$$;
+
+-- The gate both writes share: 65's checks and counts (link_open), the version on
+-- screen, an open quote, and the link's write limit. Returns the error to answer, or null.
+-- (stage 4's first draft took a fourth argument; a re-applied file drops it)
+drop function if exists quotes.link_write_gate(text, text, integer, boolean);
+create or replace function quotes.link_write_gate(p_token text, p_ip text, p_version integer)
+returns jsonb language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  r jsonb := quotes.link_open(p_token, p_ip, null);
+begin
+  if r ? 'error' then
+    return r;
+  end if;
+  if p_version is distinct from (r ->> 'version')::integer then
+    return '{"error":"stale"}';
+  end if;
+  if r ->> 'state' <> 'open' then
+    return '{"error":"closed"}';
+  end if;
+  if not quotes.link_take('w:' || encode(sha256(convert_to(p_token, 'UTF8')), 'hex'), 10) then
+    return '{"error":"rate_limited"}';
+  end if;
+  return null;
+end
+$$;
+
+-- A write's turn on its quote, taken after the gate: the row locked against the
+-- other writers (not against rows that only refer to it), then what may have
+-- changed while it waited — the link switched off or replaced, sharing switched
+-- off (answered as the gate does, like an unknown link), a newer version, or the
+-- quote closed (archived, declined, paid, signed). Returns the error to answer, or null.
+-- (stage 4's first draft took two arguments; a re-applied file drops it)
+drop function if exists quotes.link_turn(uuid, integer);
+create or replace function quotes.link_turn(p_quote uuid, p_token text, p_version integer)
+returns jsonb language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q quotes.quotes;
+begin
+  select * into q from quotes.quotes where id = p_quote for no key update;
+  if not found
+     or not exists (select 1 from quotes.share_links where token = p_token and quote_id = p_quote and enabled)
+     or not coalesce((select sharing_enabled from quotes.settings where id), false) then
+    return '{"error":"not_found"}';
+  end if;
+  if quotes.share_closed(q) is not null then
+    return '{"error":"closed"}';
+  end if;
+  if p_version is distinct from (select max(version) from quotes.quote_versions where quote_id = p_quote) then
+    return '{"error":"stale"}';
+  end if;
+  return null;
+end
+$$;
+
+-- A name the customer typed on the link that cannot be stored: the error the
+-- page shows; null for a good one. (Their comments here, their approval in 67.)
+create or replace function quotes.link_name_problem(p_name text)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case when quotes.talk_text_problem(p_name, 80, true) is not null then
+    jsonb_build_object('error', 'invalid', 'why',
+      'השם חסר, ארוך מדי או מכיל תווים שאי אפשר לשמור / الاسم ناقص أو طويل جدًا أو فيه رموز لا يمكن حفظها')
+  end
+$$;
+
+create or replace function quotes.link_comment(p_token text, p_ip text, p_version integer,
+                                               p_anchor text, p_body text, p_name text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  qid     uuid := (select quote_id from quotes.share_links where token = p_token);
+  err     jsonb;
+  problem text;
+begin
+  -- the gate first (it counts, and refuses cheaply without touching the quote), then the
+  -- quote's turn — one writer at a time, so the caps count what is really there — and then
+  -- what may have changed while this waited for it
+  err := quotes.link_write_gate(p_token, p_ip, p_version);
+  if err is not null then
+    return err;
+  end if;
+  err := quotes.link_turn(qid, p_token, p_version);
+  if err is not null then
+    return err;
+  end if;
+  if p_anchor is null or not quotes.anchor_shown(qid,
+       (select doc from quotes.quote_versions where quote_id = qid and version = p_version), p_anchor) then
+    return jsonb_build_object('error', 'invalid', 'why', 'אין שיחה כזאת בהצעה / لا توجد محادثة كهذه في العرض');
+  end if;
+  err := quotes.link_name_problem(p_name);
+  if err is not null then
+    return err;
+  end if;
+  problem := quotes.talk_text_problem(p_body, 2000, false);
+  if problem is not null then
+    return jsonb_build_object('error', 'invalid', 'why', problem);
+  end if;
+  -- the customer stops at 400 of theirs or 450 in all, Lev Yam at 500: there is always room to answer
+  if (select count(*) filter (where side = 'customer') >= 400 or count(*) >= 450
+      from quotes.comments where quote_id = qid) then
+    return jsonb_build_object('error', 'invalid', 'why', 'השיחה בהצעה הזאת מלאה / المحادثة في هذا العرض ممتلئة');
+  end if;
+  -- the same message again, as the last word of its thread: sent twice because the first answer was
+  -- lost on the way. It is answered as it stands
+  if exists (select 1 from (select * from quotes.comments where quote_id = qid and anchor = p_anchor order by id desc limit 1) c
+             where c.side = 'customer' and c.version = p_version and c.body = quotes.talk_trim(p_body)
+               and c.author_name = quotes.talk_trim(p_name) and c.created_at > clock_timestamp() - interval '10 minutes') then
+    return jsonb_build_object('talk', quotes.link_talk(qid, p_version, true));
+  end if;
+  insert into quotes.comments (quote_id, anchor, side, author_name, body, version, created_at)
+  values (qid, p_anchor, 'customer', quotes.talk_trim(p_name), quotes.talk_trim(p_body), p_version, clock_timestamp());
+  -- a new question reopens a thread Lev Yam marked handled
+  insert into quotes.comment_threads (quote_id, anchor) values (qid, p_anchor)
+  on conflict (quote_id, anchor) do update set resolved = false;
+  return jsonb_build_object('talk', quotes.link_talk(qid, p_version, true));
+end
+$$;
+
+-- p_a null = withdraw the request waiting for that detail. Asking for the value
+-- the version already shows withdraws it too; asking again for the value already
+-- waiting changes nothing.
+create or replace function quotes.link_request(p_token text, p_ip text, p_version integer,
+                                               p_field text, p_a text, p_b text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  qid     uuid := (select quote_id from quotes.share_links where token = p_token);
+  err     jsonb;
+  shown   jsonb;
+  a       text := btrim(coalesce(p_a, ''));
+  b       text := case when p_field = 'hours' then btrim(coalesce(p_b, '')) else '' end;
+  problem text;
+  wanted  boolean;
+begin
+  -- the gate, then the quote's turn (see link_comment): a decision cannot cross the request
+  err := quotes.link_write_gate(p_token, p_ip, p_version);
+  if err is not null then
+    return err;
+  end if;
+  err := quotes.link_turn(qid, p_token, p_version);
+  if err is not null then
+    return err;
+  end if;
+  -- a change is asked only of a quote still waiting for an answer
+  if not exists (select 1 from quotes.quotes where id = qid and status = 'sent') then
+    return '{"error":"closed"}';
+  end if;
+  shown := (select doc from quotes.quote_versions where quote_id = qid and version = p_version);
+  if p_field is null or p_field not in ('customer', 'contact', 'type', 'date', 'hours', 'guests') then
+    return jsonb_build_object('error', 'invalid', 'why', 'פרט שאי אפשר לבקש לשנות / تفصيل لا يمكن طلب تغييره');
+  end if;
+  if p_a is not null then
+    problem := quotes.request_problem(p_field, a, b);
+    if problem is not null then
+      return jsonb_build_object('error', 'invalid', 'why', problem);
+    end if;
+  end if;
+  wanted := p_a is not null
+    -- the value the version shows
+    and quotes.request_value(p_field, a, b) is distinct from btrim(coalesce(shown ->> p_field, ''));
+  if not (wanted and exists (select 1 from quotes.change_requests
+                             where quote_id = qid and field = p_field and status = 'pending'
+                               and value_a = a and value_b = b)) then
+    if wanted and (select count(*) from quotes.change_requests where quote_id = qid) >= 200 then
+      return jsonb_build_object('error', 'invalid', 'why', 'יותר מדי בקשות שינוי בהצעה הזאת / طلبات تغيير كثيرة جدًا في هذا العرض');
+    end if;
+    update quotes.change_requests
+    set status = case when wanted then 'replaced' else 'withdrawn' end, decided_at = clock_timestamp()
+    where quote_id = qid and field = p_field and status = 'pending';
+    if wanted then
+      insert into quotes.change_requests (quote_id, field, value_a, value_b, version)
+      values (qid, p_field, a, b, p_version);
+    end if;
+  end if;
+  return jsonb_build_object('talk', quotes.link_talk(qid, p_version, true));
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  5) Row-Level Security and grants. Read at quotes.view; no client writes.
+-- ---------------------------------------------------------------------
+alter table quotes.comments        enable row level security;
+alter table quotes.comment_threads enable row level security;
+alter table quotes.change_requests enable row level security;
+
+drop policy if exists "quotes_comments_select" on quotes.comments;
+create policy "quotes_comments_select" on quotes.comments for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+drop policy if exists "quotes_threads_select" on quotes.comment_threads;
+create policy "quotes_threads_select" on quotes.comment_threads for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+drop policy if exists "quotes_requests_select" on quotes.change_requests;
+create policy "quotes_requests_select" on quotes.change_requests for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+
+revoke all on quotes.comments        from public, anon, authenticated;
+revoke all on quotes.comment_threads from public, anon, authenticated;
+revoke all on quotes.change_requests from public, anon, authenticated;
+grant select on quotes.comments        to authenticated;
+grant select on quotes.comment_threads to authenticated;
+grant select on quotes.change_requests to authenticated;
+
+revoke all on function quotes.talk_trim(text) from public, anon, authenticated;
+revoke all on function quotes.request_value(text, text, text) from public, anon, authenticated;
+revoke all on function quotes.talk_text_problem(text, integer, boolean) from public, anon, authenticated;
+revoke all on function quotes.link_name_problem(text) from public, anon, authenticated;
+revoke all on function quotes.anchor_shown(uuid, jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.request_problem(text, text, text) from public, anon, authenticated;
+revoke all on function quotes.link_talk(uuid, integer, boolean) from public, anon, authenticated;
+revoke all on function quotes.link_write_gate(text, text, integer) from public, anon, authenticated;
+revoke all on function quotes.link_turn(uuid, text, integer) from public, anon, authenticated;
+
+revoke all on function quotes.post_reply(uuid, text, text) from public, anon, authenticated;
+grant execute on function quotes.post_reply(uuid, text, text) to authenticated;
+revoke all on function quotes.set_thread_resolved(uuid, text, boolean) from public, anon, authenticated;
+grant execute on function quotes.set_thread_resolved(uuid, text, boolean) to authenticated;
+revoke all on function quotes.decide_request(bigint, boolean) from public, anon, authenticated;
+grant execute on function quotes.decide_request(bigint, boolean) to authenticated;
+
+-- the Edge Function's calls: 65's two (link_view redefined above keeps its grant) and these two
+revoke all on function quotes.link_view(text, text) from public, anon, authenticated;
+grant execute on function quotes.link_view(text, text) to service_role;
+revoke all on function quotes.link_comment(text, text, integer, text, text, text) from public, anon, authenticated;
+grant execute on function quotes.link_comment(text, text, integer, text, text, text) to service_role;
+revoke all on function quotes.link_request(text, text, integer, text, text, text) from public, anon, authenticated;
+grant execute on function quotes.link_request(text, text, integer, text, text, text) to service_role;
+
+-- =====================================================================
+-- schema/67_quotes_agreement.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: both sides agree on a published version
+--  (shared-quote plan, stage 5; ADR 0084 decisions 1, 4 and 8).
+--  Run AFTER 66_quotes_comments.sql. Idempotent; safe to re-run. One
+--  management-API call per tier.
+--
+--    * quotes.approvals — one side's approval of one published version: Lev
+--      Yam's ('owner', by a quotes.manage holder) or the customer's — on the
+--      link ('link', with the name they typed) or given outside it and recorded
+--      by Lev Yam ('owner_manual', with a note saying how). Never changed. An
+--      approval counts only while its version is the latest, so publishing a
+--      new version voids every approval of the one before.
+--    * The two come in either order. When both sides approved the latest
+--      version the quote is agreed: in the same statement it becomes
+--      'approved' and its contract is built from the template and from the
+--      quote as it stood when that version was published — the version is the
+--      contract's appendix (נספח א׳), never the working copy edited since.
+--    * quotes.quote_versions.appendix — that copy, kept by the database when a
+--      version is published (the phone and the e-mail included, for the paper;
+--      the link never reads it). Publishing also deletes a contract that was
+--      not signed: it no longer says what is offered (the owner's approved mock).
+--    * A published quote becomes 'approved' only by both approvals, and an
+--      agreed one goes back to a draft, 'sent' or 'expired' only through a new
+--      version (a trigger). A quote never published keeps the status select.
+--    * The customer's page reads who approved the version it shows and, once
+--      agreed, the contract (quotes.link_view, redefined here), and approves
+--      through quotes.link_approve — the quote-link Edge Function's call.
+--
+--  Redefines quotes.contract_basis (64), quotes.anchor_shown and
+--  quotes.link_view (66): re-applying 64 or 66 alone brings back their earlier
+--  forms, so apply this file after them again (as with 30 and 65).
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Tables
+-- ---------------------------------------------------------------------
+alter table quotes.quote_versions add column if not exists appendix jsonb;
+
+create table if not exists quotes.approvals (
+  id          bigint generated always as identity primary key,
+  quote_id    uuid not null,
+  version     integer not null,
+  side        text not null check (side in ('owner', 'customer')),
+  method      text not null check (method in ('link', 'owner', 'owner_manual')),
+  -- the name the customer typed on the link
+  name        text check (name is null or char_length(name) between 1 and 80),
+  -- how the customer approved, as Lev Yam recorded it
+  note        text check (note is null or char_length(note) between 1 and 140),
+  -- the quotes.manage holder who approved or recorded it; none for the link
+  by_user     uuid references auth.users(id),
+  created_at  timestamptz not null default clock_timestamp(),
+  foreign key (quote_id, version) references quotes.quote_versions (quote_id, version) on delete cascade,
+  unique (quote_id, version, side),
+  check ((side = 'owner') = (method = 'owner')),
+  check ((method = 'link') = (name is not null)),
+  check ((method = 'owner_manual') = (note is not null)),
+  check (method <> 'link' or by_user is null)
+);
+
+-- An approval given is never changed. (Deleting the quote takes it with the version.)
+create or replace function quotes.approval_immutable()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'אישור שניתן אינו משתנה / الموافقة المعطاة لا تتغير';
+end
+$$;
+drop trigger if exists quotes_approvals_immutable on quotes.approvals;
+create trigger quotes_approvals_immutable
+  before update on quotes.approvals
+  for each row execute function quotes.approval_immutable();
+
+-- Publishing keeps the copy a contract would take, and drops a contract not
+-- yet signed. A change the customer asked for, and this version makes, is granted:
+-- it waits no more. publish_version (65) is the only writer and holds the quote's lock.
+-- SECURITY DEFINER: the copy and the contract are written whoever publishes.
+create or replace function quotes.version_published()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  new.appendix := (select quotes.contract_appendix(q) from quotes.quotes q where q.id = new.quote_id);
+  delete from quotes.contracts where quote_id = new.quote_id and status <> 'signed';
+  update quotes.change_requests r
+  set status = 'accepted', decided_at = clock_timestamp(), decided_by = auth.uid()
+  where r.quote_id = new.quote_id and r.status = 'pending'
+    and quotes.request_value(r.field, r.value_a, r.value_b) = btrim(coalesce(new.doc ->> r.field, ''));
+  -- published after what it grants: link_talk's "changed" is for what the next version will show
+  new.published_at := clock_timestamp();
+  return new;
+end
+$$;
+drop trigger if exists quotes_versions_published on quotes.quote_versions;
+create trigger quotes_versions_published
+  before insert on quotes.quote_versions
+  for each row execute function quotes.version_published();
+
+-- ---------------------------------------------------------------------
+--  2) The rule, in one place
+-- ---------------------------------------------------------------------
+-- The version the customer sees: the latest published; null before the first.
+create or replace function quotes.latest_version(p_quote uuid)
+returns integer language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select max(v.version) from quotes.quote_versions v where v.quote_id = p_quote
+$$;
+
+-- Both sides approved the latest published version.
+create or replace function quotes.is_agreed(p_quote uuid)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select count(distinct a.side) = 2
+  from quotes.approvals a
+  where a.quote_id = p_quote and a.version = quotes.latest_version(p_quote)
+$$;
+
+-- A published quote's contract takes the version both sides approved: the copy
+-- kept when it was published, over the quote's own columns (64 builds from what
+-- this returns). Before both approved there is no contract to build.
+create or replace function quotes.contract_basis(q quotes.quotes)
+returns quotes.quotes language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  copy jsonb;
+begin
+  if not exists (select 1 from quotes.quote_versions v where v.quote_id = q.id) then
+    return q;
+  end if;
+  if not quotes.is_agreed(q.id) then
+    raise exception 'להצעה שפורסמה נוצר הסכם כששני הצדדים אישרו את הגרסה האחרונה — בלשונית שיתוף / يُنشأ اتفاق لعرض منشور عندما يوافق الطرفان على النسخة الأخيرة — في تبويب المشاركة';
+  end if;
+  select v.appendix into copy from quotes.quote_versions v where v.quote_id = q.id and v.version = quotes.latest_version(q.id);
+  if copy is null then
+    raise exception 'הגרסה הזאת פורסמה לפני שנשמר ממנה עותק להסכם — פרסמו גרסה חדשה / نُشرت هذه النسخة قبل حفظ نسخة للاتفاقية — انشروا نسخة جديدة';
+  end if;
+  return jsonb_populate_record(q, copy);
+end
+$$;
+
+-- Why the latest version cannot be approved now, in Lev Yam's words, or null:
+-- the version on screen is not the latest, the quote is not waiting for an
+-- answer (sent, within its validity), its event's day has passed, or the contract it would make cannot be
+-- made (an empty template; a version published before this file kept no copy).
+-- The caller has checked that the quote is open (quotes.share_closed).
+create or replace function quotes.approve_problem(q quotes.quotes, p_version integer)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case
+    when p_version is distinct from quotes.latest_version(q.id)
+      then 'גרסה חדשה יותר כבר פורסמה — טענו את ההצעה מחדש / نُشرت نسخة أحدث — أعيدوا تحميل العرض'
+    when q.status <> 'sent' or q.valid_until < quotes.local_today()
+      then 'אפשר לאשר רק הצעה שממתינה לתשובה ועוד בתוקף / يمكن الموافقة فقط على عرض ينتظر ردًّا وما زال ساريًا'
+    -- the day the version says: the working copy may hold another, not published yet
+    when (select (v.doc ->> 'date')::date from quotes.quote_versions v where v.quote_id = q.id and v.version = p_version) < quotes.local_today()
+      then 'תאריך האירוע עבר — עדכנו אותו ופרסמו גרסה חדשה לפני האישור / مرّ تاريخ المناسبة — حدّثوه وانشروا نسخة جديدة قبل الموافقة'
+    when coalesce((select s.contract_template from quotes.settings s where s.id), '{}'::jsonb) = '{}'::jsonb
+      then 'תבנית ההסכם ריקה — מלאו אותה בהגדרות לפני האישור / قالب الاتفاقية فارغ — املؤوه في الإعدادات قبل الموافقة'
+    when (select v.appendix from quotes.quote_versions v where v.quote_id = q.id and v.version = p_version) is null
+      then 'הגרסה הזאת פורסמה לפני שנשמר ממנה עותק להסכם — פרסמו גרסה חדשה / نُشرت هذه النسخة قبل حفظ نسخة للاتفاقية — انشروا نسخة جديدة'
+  end
+$$;
+
+-- Once both sides approved the latest version: 'approved', and the contract
+-- built from it — made, or built again in place of an unsigned one. Called by
+-- an approval, under the quote's lock. Returns whether the quote is agreed.
+create or replace function quotes.agree_if_both(p_quote uuid)
+returns boolean language plpgsql
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if not quotes.is_agreed(p_quote) then
+    return false;
+  end if;
+  update quotes.quotes set status = 'approved' where id = p_quote and status <> 'approved';
+  perform quotes.build_contract(p_quote,
+    case when exists (select 1 from quotes.contracts c where c.quote_id = p_quote) then 'rebuild' else 'create' end);
+  return true;
+end
+$$;
+
+-- The status of a published quote follows the agreement: 'approved' only when
+-- both sides approved the latest version (or its contract was signed — the
+-- signing trigger of 30 sets it), and an agreed quote never waits for an answer
+-- again (draft, sent, expired), from whatever status; that is a new version, which publishing makes
+-- (its first act sets the version, so the agreement is gone by the time it
+-- sends the quote). SECURITY DEFINER: it reads the approvals whoever writes.
+create or replace function quotes.check_agreed_status()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if new.status is not distinct from old.status
+     or not exists (select 1 from quotes.quote_versions v where v.quote_id = new.id) then
+    return new;
+  end if;
+  if new.status = 'approved' and not quotes.is_agreed(new.id)
+     and not exists (select 1 from quotes.contracts c where c.quote_id = new.id and c.status = 'signed') then
+    raise exception 'הצעה שפורסמה מאושרת כששני הצדדים אישרו את הגרסה שהלקוח רואה — בלשונית שיתוף / العرض المنشور يُعتمد عندما يوافق الطرفان على النسخة التي يراها الزبون — في تبويب المشاركة';
+  end if;
+  -- from any status: declined and back to sent would otherwise wait again with the contract on the link
+  if new.status in ('draft', 'sent', 'expired') and quotes.is_agreed(new.id) then
+    raise exception 'שני הצדדים אישרו את ההצעה — שינוי הוא גרסה חדשה, בלשונית שיתוף / وافق الطرفان على العرض — التغيير نسخة جديدة، في تبويب المشاركة';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_quotes_agreed_status on quotes.quotes;
+create trigger quotes_quotes_agreed_status
+  before update of status on quotes.quotes
+  for each row execute function quotes.check_agreed_status();
+
+-- ---------------------------------------------------------------------
+--  3) Lev Yam's side: approving needs quotes.manage, quotes.view and — as it
+--     commits Lev Yam to the contract, and lets its saved signature onto it —
+--     quotes.contracts. Recording the customer's approval needs the first two;
+--     what stands in the way is read with quotes.view.
+-- ---------------------------------------------------------------------
+-- Why Lev Yam cannot approve a version now — or record the customer's approval
+-- of it — in their words; null when they can. The quote is closed or signed, the
+-- version cannot be approved (approve_problem), or the working copy holds a change
+-- the customer does not see yet: what the next publish would show differs from it.
+create or replace function quotes.approve_refusal(q quotes.quotes, p_version integer)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case quotes.share_closed(q)
+    when 'closed' then 'הצעה שנדחתה, שולמה או הועברה לארכיון אינה מאושרת / لا يُعتمد عرض مرفوض أو مدفوع أو مؤرشف'
+    when 'signed' then 'ההסכם כבר נחתם / الاتفاقية موقّعة'
+    else coalesce(quotes.approve_problem(q, p_version),
+      case when quotes.version_doc(q) is distinct from
+                (select v.doc from quotes.quote_versions v where v.quote_id = q.id and v.version = p_version)
+        then 'בהצעה יש שינויים שהלקוח עוד לא רואה — פרסמו אותם, ואשרו את הגרסה החדשה / في العرض تغييرات لا يراها الزبون بعد — انشروها ووافقوا على النسخة الجديدة'
+      end)
+  end
+$$;
+
+-- For the share tab: why the version the customer sees cannot be approved now,
+-- or null (also before the first version, when there is nothing to approve).
+create or replace function quotes.approve_blocker(p_quote uuid)
+returns text language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.view');
+  return (select quotes.approve_refusal(q, quotes.latest_version(q.id))
+          from quotes.quotes q where q.id = p_quote and quotes.latest_version(q.id) is not null);
+end
+$$;
+
+-- p_note null: Lev Yam approves the version. A note: the customer approved it
+-- outside the link (by phone, in person) and Lev Yam records it, saying how.
+-- Either way only the version the customer sees, with nothing unpublished on the
+-- quote; the same approval twice is one. Returns the quote as it now stands.
+create or replace function quotes.approve_version(p_quote uuid, p_version integer, p_note text default null)
+returns quotes.quotes language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q       quotes.quotes;
+  v_side  text := case when p_note is null then 'owner' else 'customer' end;
+  problem text;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_note is null then
+    perform core.require('quotes.contracts');
+  end if;
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  if exists (select 1 from quotes.approvals a where a.quote_id = p_quote and a.version = p_version and a.side = v_side) then
+    return q;
+  end if;
+  problem := quotes.approve_refusal(q, p_version);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+  if p_note is not null and quotes.talk_text_problem(p_note, 140, true) is not null then
+    raise exception 'כתבו בשורה אחת, עד 140 תווים, איך הלקוח אישר / اكتبوا بسطر واحد، حتى 140 حرفًا، كيف وافق الزبون';
+  end if;
+  insert into quotes.approvals (quote_id, version, side, method, note, by_user)
+  values (p_quote, p_version, v_side, case when p_note is null then 'owner' else 'owner_manual' end,
+          quotes.talk_trim(p_note), auth.uid());
+  perform quotes.agree_if_both(p_quote);
+  select * into q from quotes.quotes where id = p_quote;
+  return q;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  4) The customer's side: called by the quote-link Edge Function alone.
+-- ---------------------------------------------------------------------
+-- The contract as the customer's page shows it, once both sides agreed on the
+-- latest version: its clauses, and the lines of "עיקרי ההסכם" that hold a value —
+-- without the phone and the e-mail (the contract keeps them for the paper; the
+-- link needs neither). Null before.
+create or replace function quotes.link_contract(p_quote uuid)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select jsonb_build_object(
+    'clauses', coalesce((select jsonb_agg(jsonb_build_object('id', k ->> 'id', 'title', k ->> 'title', 'text', k ->> 'text') order by o)
+                         from jsonb_array_elements(c.content -> 'clauses') with ordinality e(k, o)), '[]'::jsonb),
+    'facts',   coalesce((select jsonb_agg(jsonb_build_object('label', f ->> 'label', 'value', f ->> 'value', 'note', coalesce(f ->> 'note', '')) order by o)
+                         from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, o)
+                         where f ->> 'key' not in ('phone', 'email') and btrim(coalesce(f ->> 'value', '')) <> ''), '[]'::jsonb))
+  from quotes.contracts c
+  where c.quote_id = p_quote and c.content ->> 'v' = '2' and quotes.is_agreed(p_quote)
+$$;
+
+-- 66's rule, with the clauses of the contract the page shows.
+create or replace function quotes.anchor_shown(p_quote uuid, p_doc jsonb, p_anchor text)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select p_anchor = 'general'
+      or (p_anchor like 'line:%' and exists (
+            select 1 from jsonb_array_elements(coalesce(p_doc -> 'lines', '[]')) l
+            where l ->> 'id' = substr(p_anchor, 6)))
+      or (p_anchor like 'clause:%' and exists (
+            select 1 from quotes.contracts c, jsonb_array_elements(coalesce(c.content -> 'clauses', '[]')) k
+            where c.quote_id = p_quote and c.content ->> 'v' = '2' and k ->> 'id' = substr(p_anchor, 8))
+          and quotes.is_agreed(p_quote))
+$$;
+
+-- Who approved the version on screen, and whether the customer may approve it
+-- now: on an open link, a quote waiting for an answer they have not given.
+create or replace function quotes.link_agreement(p_quote uuid, p_version integer, p_open boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  with a as (
+    select coalesce(bool_or(side = 'owner'), false) as us, coalesce(bool_or(side = 'customer'), false) as you
+    from quotes.approvals where quote_id = p_quote and version = p_version
+  )
+  select jsonb_build_object(
+    'us', a.us,
+    'you', a.you,
+    'canApprove', p_open and not a.you and exists (
+      select 1 from quotes.quotes q where q.id = p_quote and quotes.approve_problem(q, p_version) is null))
+  from a
+$$;
+
+-- What the page shows beside the version: the conversation, the agreement, the contract.
+create or replace function quotes.link_more(p_quote uuid, p_version integer, p_open boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select jsonb_build_object(
+    'talk',      quotes.link_talk(p_quote, p_version, p_open),
+    'agreement', quotes.link_agreement(p_quote, p_version, p_open),
+    'contract',  quotes.link_contract(p_quote))
+$$;
+
+create or replace function quotes.link_view(p_token text, p_ip text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  r jsonb := quotes.link_open(p_token, p_ip, null);
+begin
+  if r ? 'error' then
+    return r;
+  end if;
+  return r || quotes.link_more((select quote_id from quotes.share_links where token = p_token),
+                               (r ->> 'version')::integer, r ->> 'state' = 'open');
+end
+$$;
+
+-- The customer approves the version on their screen, with their name. The link's
+-- checks and limits first, then the quote's turn (66's link_write_gate and
+-- link_turn); an approval already given — on the link or recorded by Lev Yam — is
+-- answered as it stands. Answers with the conversation, the agreement and, once
+-- agreed, the contract; or an error: those of the gate, and
+--   closed  — the quote no longer waits for an answer
+--   invalid — a name that cannot be stored, or a contract that cannot be made now
+create or replace function quotes.link_approve(p_token text, p_ip text, p_version integer, p_name text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  qid uuid := (select quote_id from quotes.share_links where token = p_token);
+  err jsonb;
+  q   quotes.quotes;
+begin
+  err := quotes.link_write_gate(p_token, p_ip, p_version);
+  if err is not null then
+    return err;
+  end if;
+  err := quotes.link_turn(qid, p_token, p_version);
+  if err is not null then
+    return err;
+  end if;
+  if not exists (select 1 from quotes.approvals a where a.quote_id = qid and a.version = p_version and a.side = 'customer') then
+    select * into q from quotes.quotes where id = qid;
+    if q.status <> 'sent' then
+      return '{"error":"closed"}';
+    end if;
+    if quotes.approve_problem(q, p_version) is not null then
+      return jsonb_build_object('error', 'invalid', 'why', 'אי אפשר לאשר את ההצעה כרגע — כתבו לנו בוואטסאפ / لا يمكن الموافقة على العرض حاليًا — اكتبوا لنا على واتساب');
+    end if;
+    err := quotes.link_name_problem(p_name);
+    if err is not null then
+      return err;
+    end if;
+    insert into quotes.approvals (quote_id, version, side, method, name)
+    values (qid, p_version, 'customer', 'link', quotes.talk_trim(p_name));
+    perform quotes.agree_if_both(qid);
+  end if;
+  return quotes.link_more(qid, p_version, true);
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  5) Row-Level Security and grants. Read at quotes.view; no client writes.
+-- ---------------------------------------------------------------------
+alter table quotes.approvals enable row level security;
+drop policy if exists "quotes_approvals_select" on quotes.approvals;
+create policy "quotes_approvals_select" on quotes.approvals for select to authenticated
+  using ((select core.has_permission('quotes.view')));
+revoke all on quotes.approvals from public, anon, authenticated;
+grant select on quotes.approvals to authenticated;
+
+revoke all on function quotes.approval_immutable() from public, anon, authenticated;
+revoke all on function quotes.version_published() from public, anon, authenticated;
+revoke all on function quotes.latest_version(uuid) from public, anon, authenticated;
+revoke all on function quotes.is_agreed(uuid) from public, anon, authenticated;
+revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.approve_problem(quotes.quotes, integer) from public, anon, authenticated;
+revoke all on function quotes.approve_refusal(quotes.quotes, integer) from public, anon, authenticated;
+revoke all on function quotes.agree_if_both(uuid) from public, anon, authenticated;
+revoke all on function quotes.check_agreed_status() from public, anon, authenticated;
+revoke all on function quotes.link_contract(uuid) from public, anon, authenticated;
+revoke all on function quotes.anchor_shown(uuid, jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.link_agreement(uuid, integer, boolean) from public, anon, authenticated;
+revoke all on function quotes.link_more(uuid, integer, boolean) from public, anon, authenticated;
+
+revoke all on function quotes.approve_blocker(uuid) from public, anon, authenticated;
+grant execute on function quotes.approve_blocker(uuid) to authenticated;
+revoke all on function quotes.approve_version(uuid, integer, text) from public, anon, authenticated;
+grant execute on function quotes.approve_version(uuid, integer, text) to authenticated;
+
+-- the Edge Function's calls: link_view (redefined above keeps its grant) and this one
+revoke all on function quotes.link_view(text, text) from public, anon, authenticated;
+grant execute on function quotes.link_view(text, text) to service_role;
+revoke all on function quotes.link_approve(text, text, integer, text) from public, anon, authenticated;
+grant execute on function quotes.link_approve(text, text, integer, text) to service_role;
+
+-- =====================================================================
+-- schema/68_quotes_signing.sql
+-- =====================================================================
+-- =====================================================================
+--  Lev Yam platform — QUOTES: the contract is signed
+--  (shared-quote plan, stage 6; ADR 0084 decisions 5–8).
+--  Run AFTER 67_quotes_agreement.sql (and 50_storage.sql, which holds the
+--  quotes-docs policies of the signed file). Idempotent; safe to re-run. One
+--  management-API call per tier.
+--
+--    * quotes.contract_signatures — the record of a signing, never changed:
+--      on the link ('link') the name, the ID or company number, the drawn
+--      signature as strokes, the time, the address and the device, the hash of
+--      the contract signed and Lev Yam's signature as it stood at that moment;
+--      on paper ('paper', the owner's fallback) the name, the signed file in
+--      quotes-docs and the user who recorded it; closed by Lev Yam alone
+--      ('owner', the customer did not sign) Lev Yam's signature and the user
+--      who closed it. The signer's name then says so wherever it is shown.
+--    * The terms of a contract (quotes.contract_terms) are exactly what the link
+--      shows: the parties, Lev Yam's signer, the key facts, the clauses and the
+--      customer's declaration. The link carries their hash; signing sends it
+--      back, and terms changed since are refused, so nobody signs what they did
+--      not see. The record keeps the hash.
+--    * Signing is one call: the record, then 'signed' and the signer fields
+--      (the triggers of 30 and 40 then confirm the event and plan the money).
+--      It takes the quote's lock first, then the contract's — the order
+--      every writer of both keeps (publishing deletes an unsigned contract under
+--      the quote's lock) — and a second signature is refused.
+--    * quotes.link_sign — the quote-link Edge Function's call; quotes.mark_signed_paper
+--      — Lev Yam's, with the signed file; quotes.sign_without_customer — Lev Yam's
+--      alone, for holders of quotes.sign_alone (the owner role). The link's contract now carries its hash and,
+--      once signed, the signature (quotes.link_contract, redefined here).
+--    * The money of a quote: no total below zero, no deposit past 100%, and a
+--      signed or paid quote's lines and totals never change (checked on every
+--      write from now on, after the totals are worked out; rows already stored
+--      are not re-checked).
+--
+--  Redefines quotes.link_contract (67): re-applying 67 alone brings back its
+--  earlier form, so apply this file after it again (as with 30 and 65).
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Tables
+-- ---------------------------------------------------------------------
+-- Lev Yam's signature as the settings hold it, fit to add to a signed contract:
+-- a PNG data URL of up to 400 KB. The record's check and link_sign's copy both ask this.
+create or replace function quotes.owner_signature_ok(p text)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select p ~ '^data:image/png;base64,[A-Za-z0-9+/]+={0,2}$' and octet_length(p) <= 400000
+$$;
+
+create table if not exists quotes.contract_signatures (
+  id              bigint generated always as identity primary key,
+  contract_id     uuid not null unique references quotes.contracts(id) on delete cascade,
+  quote_id        uuid not null references quotes.quotes(id) on delete cascade,
+  -- the published version the customer signed on the link; null on paper
+  version         integer,
+  method          text not null,
+  signer_name     text not null check (char_length(signer_name) between 1 and 80),
+  -- an Israeli ID or company number, nine digits, its check digit right (quotes.id_number)
+  id_number       text check (id_number ~ '^[0-9]{9}$'),
+  -- the drawn signature: [{ aspect, pts: [x, y, …] }], rebuilt by quotes.sig_strokes
+  strokes         jsonb,
+  -- Lev Yam's signature at the moment the customer signed (owner_secrets), or none saved then
+  owner_signature text check (quotes.owner_signature_ok(owner_signature)),
+  ip              inet,
+  user_agent      text check (char_length(user_agent) between 1 and 300),
+  -- the signed file in quotes-docs, '<quote id>/signed-<ms>.<ext>'
+  document_path   text,
+  -- who recorded a paper signature
+  by_user         uuid references auth.users(id),
+  -- the hash of what was signed: the terms (quotes.contract_terms); an old page's contract, all of it
+  content_hash    text not null check (content_hash ~ '^[0-9a-f]{64}$'),
+  signed_at       timestamptz not null default clock_timestamp(),
+  check (method <> 'link' or (version is not null and id_number is not null and strokes is not null
+                              and document_path is null and by_user is null)),
+  check (method <> 'paper' or (document_path is not null and by_user is not null and id_number is null
+                               and strokes is null and owner_signature is null and ip is null and user_agent is null))
+);
+-- apart from the table, so a table made before a kind was added takes it too
+alter table quotes.contract_signatures
+  drop constraint if exists contract_signatures_method_check,
+  drop constraint if exists contract_signatures_owner_check,
+  add constraint contract_signatures_method_check check (method in ('link', 'paper', 'owner')),
+  add constraint contract_signatures_owner_check
+    check (method <> 'owner' or (owner_signature is not null and by_user is not null and version is not null and id_number is null
+                                 and strokes is null and document_path is null and ip is null and user_agent is null));
+-- how the contract was signed, on the contract itself: the record is read only with
+-- quotes.contracts, and whoever sees the contract must see that the customer did not sign it
+alter table quotes.contracts add column if not exists signed_method text;
+create index if not exists contract_signatures_quote_idx on quotes.contract_signatures (quote_id);
+
+-- A signing is a legal record: never changed, never removed (the signed
+-- contract it belongs to cannot be deleted either — 30's guard).
+create or replace function quotes.signature_immutable()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'רישום חתימה אינו משתנה ואינו נמחק / سجل التوقيع لا يتغير ولا يُحذف';
+end
+$$;
+drop trigger if exists quotes_signatures_immutable on quotes.contract_signatures;
+create trigger quotes_signatures_immutable
+  before update or delete on quotes.contract_signatures
+  for each row execute function quotes.signature_immutable();
+
+-- ---------------------------------------------------------------------
+--  2) What a signature is
+-- ---------------------------------------------------------------------
+create or replace function quotes.contract_hash(p_content jsonb)
+returns text language sql immutable
+set search_path = pg_catalog
+as $$
+  select encode(sha256(convert_to(p_content::text, 'UTF8')), 'hex')
+$$;
+
+-- What the customer reads and signs of a contract built by 64 ("v": 2): the
+-- parties, Lev Yam's signer, the key facts (not the customer's own phone and
+-- e-mail, which the link never carries, nor an empty line), the clauses and the
+-- declaration. The link shows this and nothing else of the contract, so this is
+-- what its hash covers.
+create or replace function quotes.contract_terms(c quotes.contracts)
+returns jsonb language sql immutable
+set search_path = pg_catalog
+as $$
+  select jsonb_build_object(
+    'company',     coalesce(c.content ->> 'company', ''),
+    'customer',    coalesce(c.content ->> 'customer', ''),
+    'signer',      coalesce(c.content ->> 'signer', ''),
+    'declaration', coalesce(c.content ->> 'declaration', ''),
+    'clauses', coalesce((select jsonb_agg(jsonb_build_object('id', k ->> 'id', 'title', k ->> 'title', 'text', k ->> 'text') order by o)
+                         from jsonb_array_elements(c.content -> 'clauses') with ordinality e(k, o)), '[]'::jsonb),
+    'facts',   coalesce((select jsonb_agg(jsonb_build_object('label', f ->> 'label', 'value', f ->> 'value', 'note', coalesce(f ->> 'note', '')) order by o)
+                         from jsonb_array_elements(c.content -> 'facts') with ordinality e(f, o)
+                         where f ->> 'key' not in ('phone', 'email') and btrim(coalesce(f ->> 'value', '')) <> ''), '[]'::jsonb))
+$$;
+
+-- The hash a signing keeps: of the terms; of an old page's contract (not "v": 2,
+-- never on a link, signed on paper only), of all of it.
+create or replace function quotes.signed_hash(c quotes.contracts)
+returns text language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.contract_hash(case when c.content ->> 'v' = '2' then quotes.contract_terms(c) else c.content end)
+$$;
+
+-- An Israeli ID number or company number (ח.פ., ע.מ.) as nine digits, or null
+-- when it is not one: 5 to 9 digits — Arabic-Indic and Persian digits read as
+-- the digits they are, spaces, dashes and dots dropped — padded
+-- with zeros, whose check digit is right (the Population Authority's rule, which
+-- company numbers keep too).
+create or replace function quotes.id_number(p text)
+returns text language plpgsql immutable
+set search_path = pg_catalog
+as $$
+declare
+  d text := translate(regexp_replace(coalesce(p, ''), '[[:space:].-]', '', 'g'),
+                      '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789');
+  s integer := 0;
+  k integer;
+begin
+  if d !~ '^[0-9]{5,9}$' then
+    return null;
+  end if;
+  d := lpad(d, 9, '0');
+  if d = '000000000' then
+    return null;
+  end if;
+  for i in 1 .. 9 loop
+    k := substr(d, i, 1)::integer * (2 - i % 2);
+    s := s + case when k > 9 then k - 9 else k end;
+  end loop;
+  return case when s % 10 = 0 then d end;
+end
+$$;
+
+-- A drawn signature as the page's pad keeps it — 1 to 80 strokes, each the pad's
+-- width ÷ height (0.2–10) and its points as fractions of it (0–1), 3 to 2,000
+-- points in all — rebuilt from its numbers alone (rounded to three places, any
+-- other key dropped), or null for anything else. What is stored is only ever
+-- this: nothing the page sent passes through as it came.
+create or replace function quotes.sig_strokes(p jsonb)
+returns jsonb language plpgsql immutable
+set search_path = pg_catalog
+as $$
+begin
+  -- one check per statement, so each cast below runs only on what the one before let through
+  if p is null or jsonb_typeof(p) <> 'array' or jsonb_array_length(p) not between 1 and 80
+     or octet_length(p::text) > 60000 then
+    return null;
+  end if;
+  if exists (select 1 from jsonb_array_elements(p) s
+             where jsonb_typeof(s) <> 'object' or jsonb_typeof(s -> 'aspect') is distinct from 'number'
+                or jsonb_typeof(s -> 'pts') is distinct from 'array') then
+    return null;
+  end if;
+  if exists (select 1 from jsonb_array_elements(p) s
+             where (s ->> 'aspect')::numeric not between 0.2 and 10
+                or jsonb_array_length(s -> 'pts') = 0 or jsonb_array_length(s -> 'pts') % 2 <> 0)
+     or (select sum(jsonb_array_length(s -> 'pts')) from jsonb_array_elements(p) s) not between 6 and 4000 then
+    return null;
+  end if;
+  if exists (select 1 from jsonb_array_elements(p) s, jsonb_array_elements(s -> 'pts') x
+             where jsonb_typeof(x) <> 'number') then
+    return null;
+  end if;
+  if exists (select 1 from jsonb_array_elements(p) s, jsonb_array_elements(s -> 'pts') x
+             where (x #>> '{}')::numeric not between 0 and 1) then
+    return null;
+  end if;
+  return (
+    select jsonb_agg(jsonb_build_object(
+             'aspect', round((s ->> 'aspect')::numeric, 3),
+             'pts', (select jsonb_agg(round((x #>> '{}')::numeric, 3) order by xo)
+                     from jsonb_array_elements(s -> 'pts') with ordinality e(x, xo)))
+           order by so)
+    from jsonb_array_elements(p) with ordinality u(s, so));
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  3) The money of a signed or paid quote stays as it was agreed
+-- ---------------------------------------------------------------------
+-- NOT VALID: every write from now on is checked; the rows already stored are
+-- not (none is known to break it — staging and production are counted before
+-- this file is applied there). The trigger below says why in both languages;
+-- the checks hold whatever writes past it.
+alter table quotes.quotes drop constraint if exists quotes_quotes_deposit_range;
+alter table quotes.quotes add constraint quotes_quotes_deposit_range
+  check (deposit_pct between 0 and 100) not valid;
+alter table quotes.quotes drop constraint if exists quotes_quotes_total_nonneg;
+alter table quotes.quotes add constraint quotes_quotes_total_nonneg
+  check (final_price >= 0) not valid;
+
+-- Judges the totals as 62's quotes_quotes_totals worked them out: its name sorts
+-- after that trigger's, and Postgres fires a table's triggers in name order.
+-- SECURITY DEFINER: a writer who cannot read contracts is held by it too.
+create or replace function quotes.money_rules()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if tg_op = 'UPDATE'
+     and (new.content, new.subtotal, new.discount_pct, new.final_price, new.vat_rate, new.deposit_pct)
+         is not distinct from
+         (old.content, old.subtotal, old.discount_pct, old.final_price, old.vat_rate, old.deposit_pct) then
+    return new;
+  end if;
+  if new.final_price < 0 then
+    raise exception 'סה״כ ההצעה אינו יכול להיות מתחת לאפס / لا يمكن أن يكون مجموع العرض أقل من صفر';
+  end if;
+  if new.deposit_pct not between 0 and 100 then
+    raise exception 'המקדמה היא בין 0 ל־100 אחוז / العربون بين 0 و100 بالمئة';
+  end if;
+  if tg_op = 'UPDATE'
+     and (old.status = 'paid'
+          or exists (select 1 from quotes.contracts c where c.quote_id = old.id and c.status = 'signed')) then
+    raise exception 'הצעה שנחתמה או שולמה אינה משתנה — שינוי הוא הצעה חדשה / العرض الموقّع أو المدفوع لا يتغير — التغيير عرض جديد';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_quotes_totals_rules on quotes.quotes;
+create trigger quotes_quotes_totals_rules
+  before insert or update of content, subtotal, discount_pct, final_price, vat_rate, deposit_pct on quotes.quotes
+  for each row execute function quotes.money_rules();
+
+-- ---------------------------------------------------------------------
+--  4) Signing. Both writers lock the quote, then the contract.
+-- ---------------------------------------------------------------------
+-- The quote now differs from its latest published version: signing would plan
+-- the money from (and then freeze) lines the customer never agreed to. False
+-- before the first version.
+create or replace function quotes.unpublished_changes(p_quote uuid)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select exists (select 1 from quotes.quotes q
+                 join quotes.quote_versions v on v.quote_id = q.id and v.version = quotes.latest_version(q.id)
+                 where q.id = p_quote and v.doc is distinct from quotes.version_doc(q))
+$$;
+
+-- Why a contract cannot be signed now, in Lev
+-- Yam's words, or null: the quote is off or already paid (signing would bring
+-- it, its event and its money back), it holds changes not published (an edit, a
+-- change request accepted), or the contract's appendix (נספח א׳) is not the
+-- version both sides agreed to — the money signing plans, and the appendix
+-- the signed copy prints, are the agreed ones or nothing is signed. A quote
+-- never published has no version: its contract must hold the quote as it stands.
+-- The caller has checked that both sides agreed to a published one.
+create or replace function quotes.sign_blocker(c quotes.contracts)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select case
+    when exists (select 1 from quotes.quotes q where q.id = c.quote_id and (q.archived or q.status in ('declined', 'paid'))) then
+      'הצעה שנדחתה, שולמה או הועברה לארכיון אינה נחתמת — שנו קודם את מצב ההצעה / لا يُوقَّع عرض مرفوض أو مدفوع أو مؤرشف — غيّروا حالة العرض أولًا'
+    when quotes.unpublished_changes(c.quote_id) then
+      'בהצעה יש שינויים שלא פורסמו — פרסמו ואשרו אותם, או בטלו אותם, לפני החתימה / في العرض تغييرات غير منشورة — انشروها ووافقوا عليها، أو ألغوها، قبل التوقيع'
+    when c.content ->> 'v' = '2'
+         and c.content -> 'appendix' is distinct from
+             (select quotes.contract_appendix(quotes.contract_basis(q)) from quotes.quotes q where q.id = c.quote_id) then
+      case when exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id) then
+        'נספח ההסכם אינו הגרסה שאושרה — רעננו את ההסכם מההצעה / ملحق الاتفاقية ليس النسخة المعتمدة — حدّثوا الاتفاقية من العرض'
+      else
+        'ההצעה השתנתה אחרי שההסכם נבנה — רעננו את ההסכם מההצעה / تغيّر العرض بعد إنشاء الاتفاقية — حدّثوا الاتفاقية من العرض'
+      end
+  end
+$$;
+
+-- For the contract screen: why the customer cannot sign this contract now, or
+-- null — signed, or not yet agreed (the screen says those itself).
+create or replace function quotes.contract_sign_blocker(p_contract uuid)
+returns text language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.view');
+  select * into c from quotes.contracts where id = p_contract;
+  if not found or c.status = 'signed'
+     or (exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id) and not quotes.is_agreed(c.quote_id)) then
+    return null;
+  end if;
+  return quotes.sign_blocker(c);
+end
+$$;
+
+-- What the contracts made from now on will lack, for the screens to say before Lev Yam approves
+-- (it stops nothing — ADR 0096): the template's fees its clauses charge "as set in the key facts"
+-- and that hold no amount, and Lev Yam's own signature, which signing on the link adds.
+create or replace function quotes.contract_gaps()
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.view');
+  return (select jsonb_build_object(
+    'fees', coalesce((select jsonb_agg(f ->> 'label' order by o)
+                      from jsonb_array_elements(coalesce(s.contract_template -> 'facts', '[]')) with ordinality e(f, o)
+                      where f ->> 'key' in ('cleaningFee', 'lateFee') and btrim(coalesce(f ->> 'value', '')) = ''), '[]'::jsonb),
+    'signature', not exists (select 1 from quotes.owner_secrets o where o.id and quotes.owner_signature_ok(o.owner_signature)))
+    from quotes.settings s where s.id);
+end
+$$;
+
+-- The contract signed: its record (with the hash of what was signed), then the
+-- contract — whose own signer columns keep no address and no device: the record
+-- holds those, read only with quotes.contracts and quotes.view. The caller holds the quote's lock and the contract's, and has
+-- checked everything. Returns the contract as it now stands.
+create or replace function quotes.sign_contract(c quotes.contracts, p_method text, p_name text,
+                                                p_version integer default null, p_id text default null,
+                                                p_ink jsonb default null, p_us text default null,
+                                                p_addr inet default null, p_agent text default null,
+                                                p_path text default null, p_by uuid default null)
+returns quotes.contracts language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  v_at timestamptz;
+  k    quotes.contracts;
+begin
+  insert into quotes.contract_signatures (contract_id, quote_id, version, method, signer_name, id_number,
+                                          strokes, owner_signature, ip, user_agent, document_path, by_user,
+                                          content_hash)
+  values (c.id, c.quote_id, p_version, p_method, p_name, p_id, p_ink, p_us, p_addr, p_agent, p_path, p_by,
+          quotes.signed_hash(c))
+  returning signed_at into v_at;
+  update quotes.contracts
+  set status = 'signed',
+      signed_name = p_name,
+      signed_method = p_method,
+      signed_at = v_at,
+      signed_date = (v_at at time zone 'Asia/Jerusalem')::date,
+      document_path = p_path
+  where id = c.id
+  returning * into k;
+  return k;
+end
+$$;
+
+-- The contract the link shows: its terms (quotes.contract_terms) and their
+-- hash, and — once signed — the signature: the name, the day and the time in
+-- Israel, how it was signed, the strokes drawn on the link and Lev Yam's
+-- signature added then (ADR 0084 decision 7: shown only once the customer
+-- signed). Never the ID number, the address or the device. Null before both
+-- sides agreed.
+create or replace function quotes.link_contract(p_quote uuid)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select t.terms || jsonb_build_object(
+    'hash',    quotes.contract_hash(t.terms),
+    'signed',  case when c.status = 'signed' then jsonb_build_object(
+                 'name',    coalesce(nullif(btrim(c.signed_name), ''), s.signer_name, ''),
+                 'd',       to_char(coalesce((c.signed_at at time zone 'Asia/Jerusalem')::date, c.signed_date), 'DD.MM.YYYY'),
+                 't',       coalesce(to_char(c.signed_at at time zone 'Asia/Jerusalem', 'HH24:MI'), ''),
+                 'method',  coalesce(s.method, 'paper'),
+                 'strokes', s.strokes,
+                 'us',      s.owner_signature) end)
+  from quotes.contracts c
+  cross join lateral (select quotes.contract_terms(c) as terms) t
+  left join quotes.contract_signatures s on s.contract_id = c.id
+  where c.quote_id = p_quote and c.content ->> 'v' = '2' and quotes.is_agreed(p_quote)
+$$;
+
+-- The customer signs the contract on their screen: the version and the hash of
+-- the contract it shows, the name, the ID or company number and the drawn
+-- signature; the function adds the caller's address and device. The link's
+-- checks and limits first, then the quote's turn (66's link_write_gate and
+-- link_turn, which lock the quote), then the contract's. A contract signed
+-- already is answered as it stands — nothing is stored a second time. Answers
+-- with the conversation, the agreement and the contract (signed); or an error:
+-- those of the gate, and
+--   stale   — the contract on the screen is not the one there now (changed,
+--             rebuilt, or none: a new version took it)
+--   invalid — a name, a number or a signature that cannot be stored
+create or replace function quotes.link_sign(p_token text, p_ip text, p_version integer, p_hash text,
+                                            p_name text, p_id text, p_strokes jsonb, p_addr text, p_agent text)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  qid     uuid := (select quote_id from quotes.share_links where token = p_token);
+  err     jsonb;
+  c       quotes.contracts;
+  v_id    text;
+  v_ink   jsonb;
+  v_addr  inet;
+  v_us    text;
+begin
+  err := quotes.link_write_gate(p_token, p_ip, p_version);
+  if err is not null then
+    return err;
+  end if;
+  err := quotes.link_turn(qid, p_token, p_version);
+  if err is not null then
+    if err ->> 'error' = 'closed'
+       and exists (select 1 from quotes.contracts k where k.quote_id = qid and k.status = 'signed') then
+      return quotes.link_more(qid, p_version, true);
+    end if;
+    return err;
+  end if;
+  if not quotes.is_agreed(qid) then
+    return '{"error":"stale"}';
+  end if;
+  select * into c from quotes.contracts where quote_id = qid and content ->> 'v' = '2' for update;
+  if not found or p_hash is distinct from quotes.contract_hash(quotes.contract_terms(c)) then
+    return '{"error":"stale"}';
+  end if;
+  -- not what was agreed (Lev Yam sees why on the contract screen): waiting does not change it
+  if quotes.sign_blocker(c) is not null then
+    return jsonb_build_object('error', 'invalid', 'why',
+      'בהצעה או בהסכם יש שינויים שלב ים עוד לא סיימו — כתבו לנו כאן ונעדכן / في العرض أو الاتفاقية تغييرات ما خلّصها ليف يام بعد — اكتبوا لنا هون ومنحدّثكم');
+  end if;
+  err := quotes.link_name_problem(p_name);
+  if err is not null then
+    return err;
+  end if;
+  v_id := quotes.id_number(p_id);
+  if v_id is null then
+    return jsonb_build_object('error', 'invalid', 'why',
+      'מספר הזהות או מספר החברה אינו תקין — 5 עד 9 ספרות / رقم الهوية أو رقم الشركة غير صحيح — من 5 إلى 9 أرقام');
+  end if;
+  v_ink := quotes.sig_strokes(p_strokes);
+  if v_ink is null then
+    return jsonb_build_object('error', 'invalid', 'why',
+      'החתימה ריקה או גדולה מדי — נקו וחתמו שוב / التوقيع فارغ أو كبير جدًا — امسحوا ووقّعوا مجددًا');
+  end if;
+  begin
+    v_addr := nullif(btrim(p_addr), '')::inet;
+  exception when others then
+    v_addr := null;
+  end;
+  select o.owner_signature into v_us from quotes.owner_secrets o
+  where o.id and quotes.owner_signature_ok(o.owner_signature);
+  perform quotes.sign_contract(c, 'link', quotes.talk_trim(p_name),
+    p_version => p_version, p_id => v_id, p_ink => v_ink, p_us => v_us, p_addr => v_addr,
+    p_agent => nullif(left(regexp_replace(coalesce(p_agent, ''), '[[:cntrl:]]', '', 'g'), 300), ''));
+  return quotes.link_more(qid, p_version, true);
+end
+$$;
+
+-- The contract Lev Yam is about to record as signed: its quote and then itself
+-- locked, and refused when it is signed already, changed since the screen read
+-- it (p_seen), not what both sides approved, or held by quotes.sign_blocker.
+-- The caller has checked the permissions.
+create or replace function quotes.contract_to_sign(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  qid uuid;
+  c   quotes.contracts;
+begin
+  select quote_id into qid from quotes.contracts where id = p_contract;
+  -- the quote first, as every writer of both
+  perform 1 from quotes.quotes where id = qid for update;
+  select * into c from quotes.contracts where id = p_contract for update;
+  if not found then
+    raise exception 'ההסכם לא נמצא / لم يُعثر على الاتفاقية';
+  end if;
+  if c.status = 'signed' then
+    raise exception 'ההסכם כבר נחתם / الاتفاقية موقّعة';
+  end if;
+  if c.updated_at is distinct from p_seen then
+    raise exception 'ההסכם השתנה מאז שנפתח — טענו את הדף מחדש / تغيّرت الاتفاقية منذ فتحها — أعيدوا تحميل الصفحة';
+  end if;
+  if exists (select 1 from quotes.quote_versions v where v.quote_id = qid) and not quotes.is_agreed(qid) then
+    raise exception 'להצעה שפורסמה נחתם הסכם כששני הצדדים אישרו את הגרסה האחרונה / يُوقَّع اتفاق العرض المنشور عندما يوافق الطرفان على النسخة الأخيرة';
+  end if;
+  if quotes.sign_blocker(c) is not null then
+    raise exception '%', quotes.sign_blocker(c);
+  end if;
+  return c;
+end
+$$;
+
+-- Lev Yam records a contract signed on paper, with the signed file already
+-- uploaded to quotes-docs under the quote's folder (50_storage.sql), the name
+-- of who signed it, and the moment the screen last read the contract. Needs
+-- quotes.contracts and quotes.view, as building one does. Returns the contract
+-- as it now stands.
+create or replace function quotes.mark_signed_paper(p_contract uuid, p_seen timestamptz, p_path text, p_name text)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  c := quotes.contract_to_sign(p_contract, p_seen);
+  if quotes.talk_text_problem(p_name, 80, true) is not null then
+    raise exception 'כתבו בשורה אחת, עד 80 תווים, את שם החותם / اكتبوا بسطر واحد، حتى 80 حرفًا، اسم الموقّع';
+  end if;
+  if p_path is null or p_path !~ ('^' || c.quote_id::text || '/signed-[0-9]{13}\.(pdf|jpg|png)$')
+     or not exists (select 1 from storage.objects o where o.bucket_id = 'quotes-docs' and o.name = p_path) then
+    raise exception 'הקובץ החתום לא נמצא — העלו אותו שוב / لم يُعثر على الملف الموقّع — ارفعوه مجددًا';
+  end if;
+  return quotes.sign_contract(c, 'paper', quotes.talk_trim(p_name), p_path => p_path, p_by => auth.uid());
+end
+$$;
+
+insert into core.permissions (key, module, action, label) values
+  ('quotes.sign_alone', 'quotes', 'sign_alone', 'סגירת הסכם בחתימת לב ים, בלי חתימת הלקוח')
+on conflict (key) do nothing;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.sign_alone'
+where r.key = 'owner'
+on conflict do nothing;
+
+-- Lev Yam closes a contract the customer will not sign: with Lev Yam's own
+-- signature, as the settings hold it now, and never as if the customer had
+-- signed. The customer's approval of the version it is built from is what
+-- stands behind it, so a quote never published and approved is refused. Needs
+-- quotes.sign_alone, the owner role's alone, beside what building one needs.
+create or replace function quotes.sign_without_customer(p_contract uuid, p_seen timestamptz)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c    quotes.contracts;
+  v_us text;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  perform core.require('quotes.sign_alone');
+  c := quotes.contract_to_sign(p_contract, p_seen);
+  if not quotes.is_agreed(c.quote_id) then
+    raise exception 'בלי חתימת הלקוח סוגרים רק הסכם להצעה שפורסמה ושהלקוח אישר / بدون توقيع الزبون تُغلق فقط اتفاقية لعرض منشور وافق عليه الزبون';
+  end if;
+  select o.owner_signature into v_us from quotes.owner_secrets o
+  where o.id and quotes.owner_signature_ok(o.owner_signature);
+  if v_us is null then
+    raise exception 'אין חתימה שמורה של לב ים — שמרו אותה בהגדרות / لا يوجد توقيع محفوظ لليف يام — احفظوه في الإعدادات';
+  end if;
+  return quotes.sign_contract(c, 'owner',
+    left(coalesce(nullif(btrim(c.content ->> 'signer'), ''), 'לב ים'), 45) || ' (לב ים, ללא חתימת הלקוח)',
+    p_version => quotes.latest_version(c.quote_id), p_us => v_us, p_by => auth.uid());
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  5) Row-Level Security and grants. The record holds an ID number: it is
+--     read with quotes.contracts and quotes.view together (the contract's
+--     builders, who also see the whole quote); nobody writes it directly.
+-- ---------------------------------------------------------------------
+alter table quotes.contract_signatures enable row level security;
+drop policy if exists "quotes_signatures_select" on quotes.contract_signatures;
+create policy "quotes_signatures_select" on quotes.contract_signatures for select to authenticated
+  using ((select core.has_permission('quotes.contracts')) and (select core.has_permission('quotes.view')));
+revoke all on quotes.contract_signatures from public, anon, authenticated;
+grant select on quotes.contract_signatures to authenticated;
+
+revoke all on function quotes.signature_immutable() from public, anon, authenticated;
+revoke all on function quotes.contract_hash(jsonb) from public, anon, authenticated;
+revoke all on function quotes.contract_terms(quotes.contracts) from public, anon, authenticated;
+revoke all on function quotes.signed_hash(quotes.contracts) from public, anon, authenticated;
+revoke all on function quotes.id_number(text) from public, anon, authenticated;
+revoke all on function quotes.sig_strokes(jsonb) from public, anon, authenticated;
+revoke all on function quotes.owner_signature_ok(text) from public, anon, authenticated;
+revoke all on function quotes.money_rules() from public, anon, authenticated;
+revoke all on function quotes.unpublished_changes(uuid) from public, anon, authenticated;
+revoke all on function quotes.sign_blocker(quotes.contracts) from public, anon, authenticated;
+revoke all on function quotes.contract_gaps() from public, anon, authenticated;
+grant execute on function quotes.contract_gaps() to authenticated;
+revoke all on function quotes.contract_sign_blocker(uuid) from public, anon, authenticated;
+grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
+revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;
+revoke all on function quotes.link_contract(uuid) from public, anon, authenticated;
+
+revoke all on function quotes.contract_to_sign(uuid, timestamptz) from public, anon, authenticated;
+revoke all on function quotes.sign_without_customer(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function quotes.sign_without_customer(uuid, timestamptz) to authenticated;
+revoke all on function quotes.mark_signed_paper(uuid, timestamptz, text, text) from public, anon, authenticated;
+grant execute on function quotes.mark_signed_paper(uuid, timestamptz, text, text) to authenticated;
+
+-- the Edge Function's call
+revoke all on function quotes.link_sign(text, text, integer, text, text, text, jsonb, text, text) from public, anon, authenticated;
+grant execute on function quotes.link_sign(text, text, integer, text, text, text, jsonb, text, text) to service_role;
 
 -- =====================================================================
 -- schema/70_function_execute_hardening.sql
@@ -8454,6 +10561,1334 @@ grant execute on function events.publishable(text, text, text, text, text, text,
 
 revoke all on function events.valid_image_paths(uuid, text[]) from public, anon, authenticated;
 grant execute on function events.valid_image_paths(uuid, text[]) to authenticated;
+
+-- =====================================================================
+-- schema/71_quotes_money.sql
+-- =====================================================================
+-- =====================================================================
+--  71_quotes_money.sql — the money of a shared quote: two recorded payments,
+--  the expenses of the event, and the profit (stage 7 of
+--  docs/plans/quotes-shared-document.md; ADR 0091).
+--
+--  Run AFTER 68 (and 54–57 of finance). Re-runnable. It redefines link_more
+--  (67): re-applying 67 alone brings back its form, so 71 follows it again.
+--
+--  It speaks of quotes on the vertical layout. An old flat quote keeps its
+--  manual 'paid' step and 40's settle_on_paid.
+--
+--    * PAYMENTS. A signed quote is paid by its deposit, then its balance. Each
+--      is recorded once, with what was received; the balance only in full. A
+--      deposit other than the planned one moves the difference to the balance.
+--    * THE PLAN FOLLOWS THE PAYMENTS. Signing planned both in finance.expected
+--      (40); quotes.lay_out_plan writes those rows from the quote's total and
+--      its live payments, so the plan, the books and the quote agree.
+--      A payment recorded from the finance screen would leave the quote unpaid:
+--      a trigger refuses any paid amount that is not the quote's own payments'.
+--    * 'PAID' IS A FACT, NOT A CHOICE: the status is 'paid' exactly when the
+--      recorded payments cover the total.
+--    * EXPENSES. Their amounts live in finance.entries alone. An expense is
+--      posted there once, or an expense typed there is attached.
+--    * A VOID IS A REVERSAL in the period of what it reverses, never an edit;
+--      it takes back what the books hold, an owner's correction (56) included.
+--
+--  No client role reads or writes the two tables: everything goes through the
+--  functions below, which check the permissions themselves.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) The three expense categories the quotes module writes
+-- ---------------------------------------------------------------------
+insert into finance.categories (kind, key, label_he, label_ar, owned_by_module, active, sort) values
+  ('expense', 'event_venue',   'אירועים — מקום', 'مناسبات — المكان',  'quotes', true, 220),
+  ('expense', 'event_food',    'אירועים — אוכל', 'مناسبات — الطعام',  'quotes', true, 230),
+  ('expense', 'event_content', 'אירועים — תוכן', 'مناسبات — المحتوى', 'quotes', true, 240)
+on conflict (kind, key) do nothing;
+
+-- ---------------------------------------------------------------------
+--  2) Tables
+-- ---------------------------------------------------------------------
+create table if not exists quotes.payments (
+  id           uuid primary key default gen_random_uuid(),
+  quote_id     uuid not null references quotes.quotes(id),
+  kind         text not null check (kind in ('deposit', 'balance')),
+  amount       numeric(12,2) not null check (amount > 0),
+  received_on  date not null,
+  method       text not null,
+  reference    text not null default '',
+  entry_id     uuid not null unique references finance.entries(id),
+  created_by   uuid default auth.uid() references auth.users(id),
+  created_at   timestamptz not null default now(),
+  voided_at    timestamptz,
+  voided_by    uuid references auth.users(id)
+);
+-- a second deposit, or a second balance, is refused whoever writes
+create unique index if not exists quotes_payments_live_uniq
+  on quotes.payments (quote_id, kind) where voided_at is null;
+create index if not exists quotes_payments_quote_idx on quotes.payments (quote_id);
+
+create table if not exists quotes.expenses (
+  id           uuid primary key default gen_random_uuid(),
+  quote_id     uuid not null references quotes.quotes(id),
+  vertical     text not null check (vertical in ('venue', 'food', 'content')),
+  -- posted here: what it was for and from whom. Null = attached: the entry says
+  what         text,
+  supplier     text not null default '',
+  entry_id     uuid not null references finance.entries(id),
+  -- attaching gave the entry its event, so detaching takes it back
+  gave_event   boolean not null default false,
+  created_by   uuid default auth.uid() references auth.users(id),
+  created_at   timestamptz not null default now(),
+  voided_at    timestamptz,
+  voided_by    uuid references auth.users(id)
+);
+-- one entry is one expense of one quote
+create unique index if not exists quotes_expenses_entry_live_uniq
+  on quotes.expenses (entry_id) where voided_at is null;
+-- the entry's own lookups: deleting one in finance asks who holds or held it
+create index if not exists quotes_expenses_entry_idx on quotes.expenses (entry_id);
+create index if not exists quotes_expenses_quote_idx on quotes.expenses (quote_id);
+
+alter table quotes.payments enable row level security;
+alter table quotes.expenses enable row level security;
+revoke all on quotes.payments from public, anon, authenticated;
+revoke all on quotes.expenses from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+--  3) What the rest reads
+-- ---------------------------------------------------------------------
+create or replace function quotes.is_vertical(content jsonb)
+returns boolean language sql immutable
+set search_path = pg_catalog
+as $$
+  select content ->> 'layout' is not distinct from 'verticals'
+$$;
+
+-- Built before the vertical editor: read, never shared, published or changed. Some old quotes carry
+-- only their totals, with no lines; an empty draft is a new quote.
+create or replace function quotes.is_old_form(content jsonb, status text)
+returns boolean language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select not quotes.is_vertical(content)
+     and (status <> 'draft' or coalesce(jsonb_typeof(content -> 'items') = 'array' and content -> 'items' <> '[]', false))
+$$;
+
+create or replace function quotes.is_signed(p_quote uuid)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select exists (select 1 from quotes.contracts c where c.quote_id = p_quote and c.status = 'signed')
+$$;
+
+-- What was received: of one kind, or in all.
+create or replace function quotes.received(p_quote uuid, p_kind text default null)
+returns numeric language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select coalesce(sum(p.amount), 0) from quotes.payments p
+  where p.quote_id = p_quote and p.voided_at is null and (p_kind is null or p.kind = p_kind)
+$$;
+
+-- The quote's row in the events spine; null before it has one.
+create or replace function quotes.event_of(p_quote uuid)
+returns uuid language sql stable
+set search_path = pg_catalog, events
+as $$
+  select e.id from events.events e where e.source_module = 'quotes' and e.source_id = p_quote
+$$;
+
+-- The day the deposit is due, as signing planned it.
+create or replace function quotes.deposit_due(p_quote uuid)
+returns date language sql stable
+set search_path = pg_catalog, finance
+as $$
+  select x.due_date from finance.expected x where x.source_module = 'quotes' and x.source_ref = p_quote || ':deposit'
+$$;
+
+-- A quote's event was made after money was written for the quote (it had no date): the event takes
+-- the plan, what was posted for it, and the expenses attached from finance — those are let go of
+-- again when they are taken back (void_expense).
+create or replace function quotes.take_money(p_quote uuid, p_event uuid)
+returns void language plpgsql
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  flag text := coalesce(current_setting('levyam.finance_posting', true), '');
+  plan uuid[] := array(select x.id from finance.expected x
+                       where x.source_module = 'quotes' and x.source_ref in (p_quote || ':deposit', p_quote || ':balance'));
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  -- a balance is due on the event's day, which the plan of a quote with no date could not say
+  update finance.expected x
+  set event_id = p_event,
+      due_date = coalesce(x.due_date, case when x.source_ref = p_quote || ':balance' then (select e.event_date from events.events e where e.id = p_event) end)
+  where x.id = any (plan) and x.event_id is null;
+  update finance.entries n set event_id = p_event
+  where n.source_module = 'quotes' and n.event_id is null
+    and (n.source_ref like p_quote || ':expense:%'
+         or exists (select 1 from unnest(plan) e where n.source_ref like 'expected:' || e || '%'));
+  with held as (
+    update finance.entries n set event_id = p_event
+    from quotes.expenses x
+    where x.quote_id = p_quote and x.what is null and x.voided_at is null and n.id = x.entry_id and n.event_id is null
+    returning n.id)
+  update quotes.expenses x set gave_event = true
+  from held where x.entry_id = held.id and x.voided_at is null;
+  perform set_config('levyam.finance_posting', flag, true);
+end
+$$;
+
+-- The deposit as signing plans it (63, plan_money_for_quote).
+create or replace function quotes.planned_deposit(q quotes.quotes)
+returns numeric language sql stable
+set search_path = pg_catalog
+as $$
+  select round(coalesce(q.final_price, 0) * coalesce(q.deposit_pct, 0) / 100, 2)
+$$;
+
+-- What the books hold for an entry: itself and the owner's corrections of it
+-- (56: 'override:entry:<id>:c<n>').
+create or replace function quotes.book_amount(p_entry uuid)
+returns numeric language sql stable
+set search_path = pg_catalog, finance
+as $$
+  select e.amount + coalesce((
+    select sum(o.amount) from finance.entries o
+    where o.source_module = 'override' and o.source_ref like 'override:entry:' || e.id || ':c%'), 0)
+  from finance.entries e where e.id = p_entry
+$$;
+
+-- The money of a quote is read with quotes.view and finance.view; it is
+-- written with quotes.manage and finance.manage on top.
+create or replace function quotes.require_money(p_write boolean)
+returns void language plpgsql stable
+set search_path = pg_catalog, core
+as $$
+begin
+  perform core.require('quotes.view');
+  perform core.require('finance.view');
+  if p_write then
+    perform core.require('quotes.manage');
+    perform core.require('finance.manage');
+  end if;
+end
+$$;
+
+-- An amount, a day and a method as typed. An amount finer than an agora is
+-- refused, never rounded.
+create or replace function quotes.check_money(p_amount numeric, p_day date, p_method text)
+returns void language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if p_amount is null or p_amount <= 0 or p_amount > 9999999 or p_amount <> round(p_amount, 2) then
+    raise exception 'הסכום הוא מספר גדול מאפס, עד שתי ספרות אחרי הנקודה / المبلغ رقم أكبر من صفر، حتى منزلتين بعد الفاصلة';
+  end if;
+  if p_day is null or p_day > quotes.local_today() or p_day < quotes.local_today() - 730 then
+    raise exception 'התאריך הוא היום או לפניו, עד שנתיים אחורה / التاريخ هو اليوم أو قبله، حتى سنتين إلى الوراء';
+  end if;
+  if p_method is null or p_method not in ('cash', 'private', 'grow', 'bank') then
+    raise exception 'בחרו אמצעי תשלום / اختاروا وسيلة دفع';
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  4) The plan in finance.expected, from the total and the live payments.
+--     The caller holds the quote's lock and the posting switch (21).
+-- ---------------------------------------------------------------------
+create or replace function quotes.lay_out_plan(p_quote uuid)
+returns void language plpgsql volatile
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  q     quotes.quotes;
+  dep   quotes.payments;
+  bal   quotes.payments;
+  due   numeric;
+  -- a payment taken back on a quote that was declined: nothing more is expected of it, unless it is
+  -- approved again (63)
+  held  boolean;
+  r     record;
+begin
+  select * into q from quotes.quotes where id = p_quote;
+  held := quotes.holds_date(q);
+  select * into dep from quotes.payments where quote_id = q.id and kind = 'deposit' and voided_at is null;
+  select * into bal from quotes.payments where quote_id = q.id and kind = 'balance' and voided_at is null;
+  due := coalesce(dep.amount, quotes.planned_deposit(q));
+
+  for r in
+    select k.kind, k.amount, k.day, k.paid, k.entry
+    -- signing planned the deposit, with its day; only a balance can be missing here
+    -- (a deposit of the whole amount, received short)
+    from (values ('deposit', due, null::date, dep.amount, dep.entry_id),
+                 ('balance', q.final_price - due, q.event_date, bal.amount, bal.entry_id)) as k(kind, amount, day, paid, entry)
+  loop
+    if r.amount > 0 then
+      perform set_config('levyam.quote_lets_go', case when held then '' else 'on' end, true);
+      insert into finance.expected as x
+        (direction, category, amount, paid_amount, status, fulfilled_by, due_date, reason, event_id, source_module, source_ref)
+      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is not null then 'fulfilled' when held then 'open' else 'cancelled' end, r.entry,
+              r.day, r.kind, quotes.event_of(q.id), 'quotes', q.id || ':' || r.kind)
+      on conflict (source_module, source_ref) where source_module is not null do update
+      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by
+      -- of a declined quote, a row finance cancelled itself stays its own
+      where held or x.status <> 'cancelled' or x.let_go;
+      perform set_config('levyam.quote_lets_go', '', true);
+    else
+      -- nothing left to expect: the deposit took it all. A row let go of is settled too, or it would come back
+      update finance.expected set status = 'cancelled'
+      where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and (status = 'open' or let_go);
+    end if;
+  end loop;
+end
+$$;
+
+-- The plan of a shared quote says paid only what its payments say.
+create or replace function quotes.expected_paid_guard()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  moved boolean := (new.source_module, new.source_ref) is distinct from (old.source_module, old.source_ref);
+begin
+  if not moved and new.paid_amount is not distinct from old.paid_amount then
+    return new;
+  end if;
+  -- both names: a row renamed away and back would dodge the rule
+  if exists (
+    select 1
+    from (values (old.source_module, old.source_ref), (new.source_module, new.source_ref)) e(module, ref)
+    join quotes.quotes q on e.module = 'quotes' and e.ref in (q.id || ':deposit', q.id || ':balance')
+    where quotes.is_vertical(q.content)
+      and (moved or new.paid_amount is distinct from quotes.received(q.id, split_part(e.ref, ':', 2)))
+  ) then
+    raise exception 'תשלום של הצעה נרשם במסך ההצעה, בלשונית שיתוף / دفعة العرض تُسجَّل في شاشة العرض، في تبويب المشاركة';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists finance_expected_quote_paid on finance.expected;
+create trigger finance_expected_quote_paid
+  before update of paid_amount, source_module, source_ref on finance.expected
+  for each row execute function quotes.expected_paid_guard();
+
+-- 'paid' exactly when a signed quote's payments cover its total.
+create or replace function quotes.paid_status()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  was_paid boolean := tg_op = 'UPDATE' and old.status = 'paid';
+  covered  boolean;
+begin
+  if (new.status = 'paid') = was_paid
+     or not quotes.is_vertical(new.content) then
+    return new;
+  end if;
+  covered := quotes.is_signed(new.id) and coalesce(quotes.received(new.id) >= new.final_price, false);
+  if new.status = 'paid' and not covered then
+    raise exception 'הצעה מסומנת כשולמה כשכל הסכום נרשם — בלשונית שיתוף, תשלומים / يُعلَّم العرض مدفوعًا عندما يُسجَّل كامل المبلغ — في تبويب المشاركة، الدفعات';
+  end if;
+  -- a quote that comes to 0 has no payment to take back
+  if was_paid and covered and new.final_price > 0 then
+    raise exception 'כל התשלום התקבל — כדי לשנות, בטלו את רישום התשלום / استُلم كامل المبلغ — للتغيير، ألغوا تسجيل الدفعة';
+  end if;
+  return new;
+end
+$$;
+-- Named to run after quotes_quotes_totals (62) — triggers fire in name order —
+-- so it reads the total the database computed, never the one a client sent.
+drop trigger if exists quotes_quotes_totals_status on quotes.quotes;
+create trigger quotes_quotes_totals_status
+  before insert or update of status on quotes.quotes
+  for each row execute function quotes.paid_status();
+
+-- A quote on the vertical layout stays on it: an old flat body keeps its manual
+-- 'paid', and dropping the layout first would borrow that.
+create or replace function quotes.layout_stays()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if quotes.is_vertical(old.content) and not quotes.is_vertical(new.content) then
+    raise exception 'מבנה ההצעה לא משתנה / بنية العرض لا تتغيّر';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_quotes_layout_stays on quotes.quotes;
+create trigger quotes_quotes_layout_stays
+  before update of content on quotes.quotes
+  for each row execute function quotes.layout_stays();
+
+-- A signed quote that comes to 0 has nothing to wait for. Named to run after
+-- quotes_contracts_confirm (30), which approves the quote on signing.
+create or replace function quotes.paid_when_free()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if new.status = 'signed' and old.status is distinct from 'signed' then
+    update quotes.quotes q set status = 'paid', paid_date = quotes.local_today()
+    where q.id = new.quote_id and q.final_price = 0 and quotes.is_vertical(q.content);
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists quotes_contracts_paid_when_free on quotes.contracts;
+create trigger quotes_contracts_paid_when_free
+  after update on quotes.contracts
+  for each row execute function quotes.paid_when_free();
+
+-- A quote whose money is in the books is archived, not deleted. One that only
+-- held entries of finance, and let them go, takes that record with it.
+create or replace function quotes.money_keeps_quote()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if exists (select 1 from quotes.payments p where p.quote_id = old.id)
+     or exists (select 1 from quotes.expenses x where x.quote_id = old.id and (x.what is not null or x.voided_at is null)) then
+    raise exception 'להצעה הזאת יש תשלומים או הוצאות בכספים — העבירו אותה לארכיון במקום למחוק / لهذا العرض دفعات أو مصاريف في المالية — انقلوه إلى الأرشيف بدل حذفه';
+  end if;
+  delete from quotes.expenses x where x.quote_id = old.id;
+  return old;
+end
+$$;
+drop trigger if exists quotes_quotes_money_keeps on quotes.quotes;
+create trigger quotes_quotes_money_keeps
+  before delete on quotes.quotes
+  for each row execute function quotes.money_keeps_quote();
+
+-- ---------------------------------------------------------------------
+--  5) Payments
+-- ---------------------------------------------------------------------
+-- A new row in the books, or the reversal of one: `p_from` is what it reverses,
+-- by what the books hold for it now, in the same category and period.
+create or replace function quotes.reverse_entry(p_from uuid, p_ref text, p_note text)
+returns void language plpgsql volatile
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  held numeric;
+begin
+  -- the entry's lock first: a correction being posted is counted, or refused after
+  perform 1 from finance.entries where id = p_from for update;
+  held := quotes.book_amount(p_from);
+  if held = 0 then
+    return;                       -- an owner's correction already took it all back
+  end if;
+  insert into finance.entries (kind, category, amount, payment_method, entry_date, note, source_module, source_ref, event_id)
+  select e.kind, e.category, -held, e.payment_method, e.entry_date, p_note, 'quotes', p_ref, e.event_id
+  from finance.entries e where e.id = p_from;
+end
+$$;
+
+-- What was taken back is settled: a correction (56) of it, or of the reversal,
+-- would count money the books no longer hold. And a payment is corrected on its
+-- quote alone — taken back there and recorded again — or the quote, the plan and
+-- the customer's page would go on saying the old amount.
+create or replace function quotes.voided_correction_guard()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  e finance.entries;
+begin
+  select * into e from finance.entries where id = split_part(new.source_ref, ':', 3)::uuid for update;
+  if e.source_module = 'quotes'
+     and (e.amount < 0
+          or exists (select 1 from quotes.payments p where p.entry_id = e.id and p.voided_at is not null)
+          or exists (select 1 from quotes.expenses x where x.entry_id = e.id and x.voided_at is not null)) then
+    raise exception 'הרישום הזה בוטל בהצעה — אין מה לתקן / أُلغي هذا التسجيل في العرض — لا شيء لتصحيحه';
+  end if;
+  if exists (select 1 from quotes.payments p where p.entry_id = e.id) then
+    raise exception 'תשלום של הצעה מתקנים במסך ההצעה, בלשונית שיתוף: מבטלים את הרישום ורושמים אותו מחדש / تُصحَّح دفعة العرض في شاشة العرض، في تبويب المشاركة: يُلغى التسجيل ويُسجَّل من جديد';
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists finance_entries_voided_correction on finance.entries;
+create trigger finance_entries_voided_correction
+  before insert on finance.entries
+  for each row when (new.source_module = 'override' and new.source_ref like 'override:entry:%')
+  execute function quotes.voided_correction_guard();
+
+-- The corrections of an entry (56) belong to the event it belongs to: a quote's
+-- event is made late (take_money), and an attached expense takes and leaves one.
+create or replace function quotes.corrections_follow()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, finance
+as $$
+declare
+  flag text := coalesce(current_setting('levyam.finance_posting', true), '');
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  update finance.entries o set event_id = new.event_id
+  where o.source_module = 'override' and o.source_ref like 'override:entry:' || new.id || ':c%';
+  perform set_config('levyam.finance_posting', flag, true);
+  return null;
+end
+$$;
+drop trigger if exists finance_entries_corrections_follow on finance.entries;
+create trigger finance_entries_corrections_follow
+  after update of event_id on finance.entries
+  for each row when (new.event_id is distinct from old.event_id and new.source_module is distinct from 'override')
+  execute function quotes.corrections_follow();
+
+-- The next reference of a payment on this expectation (21's grammar).
+create or replace function quotes.payment_ref(p_expected uuid)
+returns text language sql stable
+set search_path = pg_catalog, finance
+as $$
+  select 'expected:' || p_expected || ':p' || (count(*) + 1)
+  from finance.entries where source_module = 'quotes' and source_ref like 'expected:' || p_expected || '%'
+$$;
+
+-- Lev Yam records that a payment arrived. Needs all four permissions.
+create or replace function quotes.record_payment(p_quote uuid, p_kind text, p_amount numeric, p_day date,
+                                                 p_method text, p_reference text default '')
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  q     quotes.quotes;
+  x     finance.expected;
+  owed  numeric;
+  entry uuid;
+  ref   text := quotes.talk_trim(coalesce(p_reference, ''));
+begin
+  perform quotes.require_money(true);
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found or not quotes.is_vertical(q.content) or q.status not in ('approved', 'paid') or not quotes.is_signed(q.id) then
+    raise exception 'תשלום נרשם להצעה שמסומנת ״סוכמה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «متفق عليه» ووُقّعت اتفاقيته';
+  end if;
+  perform quotes.check_money(p_amount, p_day, p_method);
+  if ref <> '' and quotes.talk_text_problem(ref, 40, true) is not null then
+    raise exception 'האסמכתה היא שורה אחת, עד 40 תווים / المرجع سطر واحد، حتى 40 حرفًا';
+  end if;
+  if p_kind is null or p_kind not in ('deposit', 'balance') then
+    raise exception 'payment kind';
+  end if;
+  if quotes.received(q.id, p_kind) > 0 then
+    raise exception 'התשלום הזה כבר נרשם / هذه الدفعة مسجّلة';
+  end if;
+  owed := q.final_price - quotes.received(q.id);
+  if p_kind = 'deposit' and quotes.planned_deposit(q) = 0 then
+    raise exception 'בהצעה הזאת אין מקדמה / لا عربون في هذا العرض';
+  end if;
+  if p_kind = 'balance' and quotes.planned_deposit(q) > 0 and quotes.received(q.id, 'deposit') = 0 then
+    raise exception 'היתרה נרשמת אחרי המקדמה / يُسجَّل الباقي بعد العربون';
+  end if;
+  if p_amount > owed then
+    raise exception 'הסכום גבוה ממה שנותר לגבייה (₪%) / المبلغ أعلى مما بقي للتحصيل (₪%)', owed, owed;
+  end if;
+  if p_kind = 'balance' and p_amount <> owed then
+    raise exception 'היתרה היא ₪% ונרשמת רק כשהתקבלה במלואה / الباقي ₪% ويُسجَّل فقط عند استلامه كاملًا', owed, owed;
+  end if;
+
+  -- signing planned it (40); without the row there is nothing to record against
+  select * into x from finance.expected where source_module = 'quotes' and source_ref = q.id || ':' || p_kind for update;
+  if not found then
+    raise exception 'התשלום הזה חסר בצפי של הכספים / هذه الدفعة غير موجودة في توقعات المالية';
+  end if;
+  perform set_config('levyam.finance_posting', 'on', true);
+  insert into finance.entries (kind, category, amount, payment_method, entry_date, note, source_module, source_ref, event_id)
+  values ('income', 'events', p_amount, p_method, p_day,
+          concat_ws(' · ', case p_kind when 'deposit' then 'מקדמה' else 'יתרה' end || ' — ' || q.customer_name || ' (' || q.quote_number || ')',
+                    nullif(ref, '')),
+          'quotes', quotes.payment_ref(x.id), x.event_id)
+  returning id into entry;
+  insert into quotes.payments (quote_id, kind, amount, received_on, method, reference, entry_id)
+  values (q.id, p_kind, p_amount, p_day, p_method, ref, entry);
+  perform quotes.lay_out_plan(q.id);
+  perform set_config('levyam.finance_posting', '', true);
+
+  if quotes.received(q.id) >= q.final_price then
+    update quotes.quotes set status = 'paid', paid_date = p_day where id = q.id;
+  end if;
+  return quotes.money(q.id);
+end
+$$;
+
+-- A payment recorded by mistake, taken back: the books get its reversal, the
+-- plan expects it again, and a paid quote is waiting for payment again. The
+-- balance goes first, as it was recorded last.
+create or replace function quotes.void_payment(p_payment uuid)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  p quotes.payments;
+  q quotes.quotes;
+begin
+  perform quotes.require_money(true);
+  select * into q from quotes.quotes where id = (select quote_id from quotes.payments where id = p_payment) for update;
+  select * into p from quotes.payments where id = p_payment;
+  if not found or p.voided_at is not null then
+    raise exception 'רישום התשלום לא נמצא או כבר בוטל / تسجيل الدفعة غير موجود أو أُلغي';
+  end if;
+  if p.kind = 'deposit' and quotes.received(q.id, 'balance') > 0 then
+    raise exception 'בטלו קודם את רישום היתרה / ألغوا أولًا تسجيل الباقي';
+  end if;
+  update quotes.payments set voided_at = clock_timestamp(), voided_by = auth.uid() where id = p.id;
+  perform set_config('levyam.finance_posting', 'on', true);
+  perform quotes.reverse_entry(p.entry_id,
+    (select quotes.payment_ref(x.id) from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':' || p.kind),
+    'ביטול רישום תשלום — ' || q.customer_name || ' (' || q.quote_number || ')');
+  perform quotes.lay_out_plan(q.id);
+  perform set_config('levyam.finance_posting', '', true);
+  if q.status = 'paid' then
+    update quotes.quotes set status = 'approved', paid_date = null where id = q.id;
+  end if;
+  return quotes.money(q.id);
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  6) Expenses
+-- ---------------------------------------------------------------------
+-- The quote, locked, if an expense may be put on it: agreed, or paid.
+create or replace function quotes.expense_turn(p_quote uuid, p_vertical text)
+returns quotes.quotes language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q quotes.quotes;
+begin
+  perform quotes.require_money(true);
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found or not quotes.is_vertical(q.content) or q.status not in ('approved', 'paid') then
+    raise exception 'הוצאות נרשמות להצעה ששני הצדדים אישרו / تُسجَّل المصاريف لعرض وافق عليه الطرفان';
+  end if;
+  if p_vertical is null or p_vertical not in ('venue', 'food', 'content') then
+    raise exception 'expense vertical';
+  end if;
+  return q;
+end
+$$;
+
+-- `p_id` is the form's own: sent again when the answer was lost, it posts nothing twice.
+create or replace function quotes.add_expense(p_quote uuid, p_id uuid, p_vertical text, p_what text, p_amount numeric, p_day date,
+                                              p_method text, p_supplier text default '')
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance, events
+as $$
+declare
+  q     quotes.quotes := quotes.expense_turn(p_quote, p_vertical);
+  entry uuid;
+  item  text := quotes.talk_trim(coalesce(p_what, ''));
+  supp  text := quotes.talk_trim(coalesce(p_supplier, ''));
+begin
+  if p_id is null then
+    raise exception 'expense id';
+  end if;
+  if exists (select 1 from quotes.expenses x where x.id = p_id) then
+    -- the same form again is answered as it stands; a changed one is not dropped in silence
+    if exists (select 1 from quotes.expenses x join finance.entries e on e.id = x.entry_id
+               where x.id = p_id and x.quote_id = q.id and x.voided_at is null
+                 and (x.vertical, x.what, x.supplier, e.amount, e.entry_date, e.payment_method)
+                     is not distinct from (p_vertical, item, supp, p_amount, p_day, p_method)) then
+      return quotes.money(q.id);
+    end if;
+    raise exception 'ההוצאה כבר נשמרה — סגרו את הטופס; כדי לשנות, בטלו אותה ורשמו מחדש / المصروف محفوظ — أغلقوا النموذج؛ للتغيير، ألغوه وسجّلوه من جديد';
+  end if;
+  perform quotes.check_money(p_amount, p_day, p_method);
+  if quotes.talk_text_problem(item, 80, true) is not null
+     or (supp <> '' and quotes.talk_text_problem(supp, 60, true) is not null) then
+    raise exception 'כתבו על מה ההוצאה, בשורה אחת עד 80 תווים; ספק עד 60 / اكتبوا لأجل ماذا المصروف، سطر واحد حتى 80 حرفًا؛ المورّد حتى 60';
+  end if;
+  perform set_config('levyam.finance_posting', 'on', true);
+  insert into finance.entries (kind, category, amount, payment_method, entry_date, note, source_module, source_ref, event_id)
+  values ('expense', 'event_' || p_vertical, p_amount, p_method, p_day,
+          concat_ws(' · ', item, nullif(supp, ''), q.customer_name || ' (' || q.quote_number || ')'),
+          'quotes', q.id || ':expense:' || p_id,
+          quotes.event_of(q.id))
+  returning id into entry;
+  perform set_config('levyam.finance_posting', '', true);
+  insert into quotes.expenses (id, quote_id, vertical, what, supplier, entry_id)
+  values (p_id, q.id, p_vertical, item, supp, entry);
+  return quotes.money(q.id);
+end
+$$;
+
+-- The expenses typed in finance that may be attached: no module wrote them, no
+-- quote holds them, and they are of no other event. The newest first.
+create or replace function quotes.attachable_expenses(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes, finance, events
+as $$
+begin
+  perform quotes.require_money(true);
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', e.id, 'amount', e.amount, 'date', e.entry_date, 'note', coalesce(e.note, ''),
+                                        'he', c.label_he, 'ar', c.label_ar)
+                     order by e.entry_date desc, e.id)
+    from (
+      select * from finance.entries n
+      where n.kind = 'expense' and n.source_module is null
+        and (n.event_id is null
+             or n.event_id = quotes.event_of(p_quote))
+        and not exists (select 1 from quotes.expenses x where x.entry_id = n.id and x.voided_at is null)
+      order by n.entry_date desc, n.id limit 60) e
+    left join finance.categories c on c.kind = e.kind and c.key = e.category), '[]');
+end
+$$;
+
+create or replace function quotes.attach_expense(p_quote uuid, p_vertical text, p_entry uuid)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance, events
+as $$
+declare
+  q  quotes.quotes := quotes.expense_turn(p_quote, p_vertical);
+  e  finance.entries;
+  ev uuid := quotes.event_of(p_quote);
+begin
+  select * into e from finance.entries where id = p_entry for update;
+  if not found or e.kind <> 'expense' or e.source_module is not null
+     or (e.event_id is not null and e.event_id is distinct from ev)
+     or exists (select 1 from quotes.expenses x where x.entry_id = p_entry and x.voided_at is null) then
+    raise exception 'ההוצאה הזאת לא פנויה לצירוף / هذا المصروف غير متاح للإرفاق';
+  end if;
+  insert into quotes.expenses (quote_id, vertical, entry_id, gave_event)
+  values (q.id, p_vertical, e.id, e.event_id is null and ev is not null);
+  if e.event_id is null and ev is not null then
+    update finance.entries set event_id = ev where id = e.id;
+  end if;
+  return quotes.money(q.id);
+end
+$$;
+
+-- An expense posted here gets its reversal in the books; an attached one stays
+-- in finance and is only let go. Whatever became of the quote since.
+create or replace function quotes.void_expense(p_expense uuid)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  x quotes.expenses;
+  q quotes.quotes;
+begin
+  perform quotes.require_money(true);
+  select * into q from quotes.quotes where id = (select quote_id from quotes.expenses where id = p_expense) for update;
+  select * into x from quotes.expenses where id = p_expense;
+  if not found or x.voided_at is not null then
+    raise exception 'ההוצאה לא נמצאה או כבר בוטלה / المصروف غير موجود أو أُلغي';
+  end if;
+  update quotes.expenses set voided_at = clock_timestamp(), voided_by = auth.uid() where id = x.id;
+  if x.what is null then
+    if x.gave_event then
+      -- unless finance has since moved it to another event
+      update finance.entries set event_id = null where id = x.entry_id and event_id = quotes.event_of(q.id);
+    end if;
+  else
+    perform set_config('levyam.finance_posting', 'on', true);
+    perform quotes.reverse_entry(x.entry_id, q.id || ':expense:' || x.id || ':void',
+      'ביטול הוצאה — ' || x.what || ' · ' || q.customer_name || ' (' || q.quote_number || ')');
+    perform set_config('levyam.finance_posting', '', true);
+  end if;
+  return quotes.money(q.id);
+end
+$$;
+
+-- An expense a quote holds is not deleted in finance, nor turned into income:
+-- let go of it on the quote first. Its amount and its note stay finance's.
+create or replace function quotes.attached_entry_guard()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  num text;
+begin
+  if tg_op = 'DELETE' or new.kind is distinct from old.kind then
+    select q.quote_number into num from quotes.expenses x join quotes.quotes q on q.id = x.quote_id where x.entry_id = old.id and x.voided_at is null;
+    if found then
+      raise exception 'ההוצאה מצורפת להצעה (%) — בטלו את הצירוף שם קודם / المصروف مرفق بعرض (%) — ألغوا الإرفاق هناك أولًا', num, num;
+    end if;
+  end if;
+  -- let go of: the record of having held it goes with the entry
+  if tg_op = 'DELETE' then
+    delete from quotes.expenses x where x.entry_id = old.id and x.what is null;
+    return old;
+  end if;
+  return new;
+end
+$$;
+drop trigger if exists finance_entries_attached on finance.entries;
+create trigger finance_entries_attached
+  before delete or update of kind on finance.entries
+  for each row execute function quotes.attached_entry_guard();
+
+-- ---------------------------------------------------------------------
+--  7) The money of a quote, as the screen shows it
+-- ---------------------------------------------------------------------
+-- Income and expense per vertical. Income is before VAT, the discount spread
+-- over the verticals in agorot so that they sum to the quote's own net.
+create or replace function quotes.profit(q quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  with t as (select quotes.compute_totals(q.content) as j),
+  v as (
+    select k, o, coalesce((t.j -> 'byVertical' ->> k)::numeric, 0) as gross
+    from t, unnest(array['venue', 'food', 'content']) with ordinality u(k, o)
+  ),
+  c as (
+    select k, o, gross, sum(gross) over (order by o) as upto, (select (j ->> 'discountPct')::numeric from t) as pct from v
+  )
+  select jsonb_agg(jsonb_build_object(
+    'vertical', k,
+    'income', gross - (quotes.round_half_up(upto * pct * 0.01, 2) - quotes.round_half_up((upto - gross) * pct * 0.01, 2)),
+    'expense', coalesce((select sum(quotes.book_amount(x.entry_id)) from quotes.expenses x
+                         where x.quote_id = q.id and x.vertical = k and x.voided_at is null), 0)) order by o)
+  from c
+$$;
+
+-- What the caller may see was checked by whoever calls this.
+create or replace function quotes.money(p_quote uuid)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes, finance
+as $$
+  select jsonb_build_object(
+    'open',    q.status in ('approved', 'paid'),
+    'total',   coalesce(q.final_price, 0),
+    'got',     quotes.received(q.id),
+    'left',    coalesce(q.final_price, 0) - quotes.received(q.id),
+    'deposit', quotes.planned_deposit(q),
+    'depositDue', quotes.deposit_due(q.id),
+    'payments', coalesce((
+      select jsonb_agg(jsonb_build_object('id', p.id, 'kind', p.kind, 'amount', p.amount, 'date', p.received_on,
+                                          'method', p.method, 'reference', p.reference) order by p.kind desc)
+      from quotes.payments p where p.quote_id = q.id and p.voided_at is null), '[]'),
+    'profit',  quotes.profit(q),
+    'expenses', coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'id', x.id, 'vertical', x.vertical, 'what', coalesce(x.what, nullif(btrim(e.note), ''), c.label_he, ''),
+               'supplier', x.supplier, 'attached', x.what is null, 'voided', x.voided_at is not null,
+               'amount', case when x.voided_at is null then quotes.book_amount(e.id) else e.amount end,
+               'date', e.entry_date, 'method', e.payment_method) order by e.entry_date, x.created_at)
+      from quotes.expenses x join finance.entries e on e.id = x.entry_id
+      left join finance.categories c on c.kind = e.kind and c.key = e.category
+      where x.quote_id = q.id), '[]'))
+  from quotes.quotes q where q.id = p_quote
+$$;
+
+create or replace function quotes.quote_money(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform quotes.require_money(false);
+  return quotes.money(p_quote);
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  8) The customer's page: where the payment stands, once signed. What was
+--     received and what is left; never how, by whom, or anything of the expenses.
+-- ---------------------------------------------------------------------
+create or replace function quotes.link_payment(p_quote uuid)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes, finance
+as $$
+  select jsonb_build_object(
+    'deposit',    coalesce(p.deposit, quotes.planned_deposit(q)),
+    'depositDue', quotes.deposit_due(q.id),
+    'got',        p.got,
+    'left',       coalesce(q.final_price, 0) - p.got)
+  from quotes.quotes q, lateral (
+    select coalesce(sum(y.amount), 0) as got, sum(y.amount) filter (where y.kind = 'deposit') as deposit
+    from quotes.payments y where y.quote_id = q.id and y.voided_at is null) p
+  -- as link_contract (68) shows the contract: the page has both or neither
+  where q.id = p_quote and quotes.is_agreed(q.id)
+    and exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed' and c.content ->> 'v' = '2')
+$$;
+
+create or replace function quotes.link_more(p_quote uuid, p_version integer, p_open boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select jsonb_build_object(
+    'talk',      quotes.link_talk(p_quote, p_version, p_open),
+    'agreement', quotes.link_agreement(p_quote, p_version, p_open),
+    'contract',  quotes.link_contract(p_quote),
+    'payment',   quotes.link_payment(p_quote))
+$$;
+
+-- ---------------------------------------------------------------------
+--  9) Grants: the doors to a signed-in user, everything else to nobody
+-- ---------------------------------------------------------------------
+revoke all on function quotes.is_vertical(jsonb) from public, anon, authenticated;
+revoke all on function quotes.is_old_form(jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.is_signed(uuid) from public, anon, authenticated;
+revoke all on function quotes.received(uuid, text) from public, anon, authenticated;
+revoke all on function quotes.event_of(uuid) from public, anon, authenticated;
+revoke all on function quotes.planned_deposit(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.deposit_due(uuid) from public, anon, authenticated;
+revoke all on function quotes.take_money(uuid, uuid) from public, anon, authenticated;
+revoke all on function quotes.book_amount(uuid) from public, anon, authenticated;
+revoke all on function quotes.require_money(boolean) from public, anon, authenticated;
+revoke all on function quotes.check_money(numeric, date, text) from public, anon, authenticated;
+revoke all on function quotes.lay_out_plan(uuid) from public, anon, authenticated;
+revoke all on function quotes.expected_paid_guard() from public, anon, authenticated;
+revoke all on function quotes.paid_status() from public, anon, authenticated;
+revoke all on function quotes.layout_stays() from public, anon, authenticated;
+revoke all on function quotes.paid_when_free() from public, anon, authenticated;
+revoke all on function quotes.money_keeps_quote() from public, anon, authenticated;
+revoke all on function quotes.voided_correction_guard() from public, anon, authenticated;
+revoke all on function quotes.corrections_follow() from public, anon, authenticated;
+revoke all on function quotes.reverse_entry(uuid, text, text) from public, anon, authenticated;
+revoke all on function quotes.payment_ref(uuid) from public, anon, authenticated;
+revoke all on function quotes.expense_turn(uuid, text) from public, anon, authenticated;
+revoke all on function quotes.attached_entry_guard() from public, anon, authenticated;
+revoke all on function quotes.profit(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.money(uuid) from public, anon, authenticated;
+revoke all on function quotes.link_payment(uuid) from public, anon, authenticated;
+revoke all on function quotes.link_more(uuid, integer, boolean) from public, anon, authenticated;
+
+revoke all on function quotes.quote_money(uuid) from public, anon, authenticated;
+revoke all on function quotes.record_payment(uuid, text, numeric, date, text, text) from public, anon, authenticated;
+revoke all on function quotes.void_payment(uuid) from public, anon, authenticated;
+revoke all on function quotes.add_expense(uuid, uuid, text, text, numeric, date, text, text) from public, anon, authenticated;
+revoke all on function quotes.attachable_expenses(uuid) from public, anon, authenticated;
+revoke all on function quotes.attach_expense(uuid, text, uuid) from public, anon, authenticated;
+revoke all on function quotes.void_expense(uuid) from public, anon, authenticated;
+grant execute on function quotes.quote_money(uuid) to authenticated;
+grant execute on function quotes.record_payment(uuid, text, numeric, date, text, text) to authenticated;
+grant execute on function quotes.void_payment(uuid) to authenticated;
+grant execute on function quotes.add_expense(uuid, uuid, text, text, numeric, date, text, text) to authenticated;
+grant execute on function quotes.attachable_expenses(uuid) to authenticated;
+grant execute on function quotes.attach_expense(uuid, text, uuid) to authenticated;
+grant execute on function quotes.void_expense(uuid) to authenticated;
+
+-- =====================================================================
+-- schema/72_quotes_board.sql
+-- =====================================================================
+-- =====================================================================
+--  72_quotes_board.sql — the stage of every quote, its next step and whose turn
+--  it is (stage 8 of docs/plans/quotes-shared-document.md; ADR 0091).
+--
+--  Run AFTER 63 and 71. Re-runnable; nothing is stored.
+--
+--  quotes.next_step is the ONE place that rule lives. The home list, the
+--  calendar, the table and the quote screen show its answer; no screen works it
+--  out for itself. The words are the screen's (i18n.ts), by the step's name.
+--
+--    stage  draft · sent · agreed · signed · deposit · paid · declined · expired
+--           ('signed' and 'deposit' are read from the contract and the payments;
+--           the six stored status values stay)
+--    who    us        Lev Yam's turn: the quote is on the to-do list
+--           customer  the customer's
+--           later     nobody's now; it comes back by itself on a day
+--           done      nothing is left
+--           none      not active
+--    on     the event is on (63, holds_date): its preparations list is open
+--    gap    the customer has another version than Lev Yam sees, or null:
+--           changed   it was changed since it was published (68)
+--           unseen    a new version was published and they have not opened it on their
+--                     link. A first version has nothing older to be mistaken for.
+--    seen   the latest version the customer opened on the link
+--    rev    a mark that moves with anything the quote's screens show: they ask for
+--           the board every few seconds and read the rest again only when it moved
+-- =====================================================================
+
+-- What the customer wrote that Lev Yam has not answered or marked handled, and
+-- the requests not decided (talk.ts, waitingCount, counts the same).
+create or replace function quotes.unseen(p_quote uuid)
+returns integer language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select ((select count(*) from quotes.comments c
+           left join quotes.comment_threads t on t.quote_id = c.quote_id and t.anchor = c.anchor
+           where c.quote_id = p_quote and c.side = 'customer'
+             and (t.handled_at is null or c.created_at >= t.handled_at))
+        + (select count(*) from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'))::integer
+$$;
+
+-- What the screens of one quote show, as one mark. Counts and stamps, never the
+-- values: an opaque text for any holder of quotes.view, the money's rows included.
+create or replace function quotes.rev(q quotes.quotes)
+returns text language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select md5(concat_ws('|', q::text,
+    (select concat_ws(',', c.id, c.status, c.updated_at) from quotes.contracts c where c.quote_id = q.id),
+    (select concat_ws(',', l.enabled, l.created_at, l.replaced_at, l.seen_version, l.seen_at) from quotes.share_links l where l.quote_id = q.id),
+    (select concat_ws(',', count(*), max(v.version)) from quotes.quote_versions v where v.quote_id = q.id),
+    (select concat_ws(',', count(*), max(a.created_at)) from quotes.approvals a where a.quote_id = q.id),
+    (select concat_ws(',', count(*), max(c.id)) from quotes.comments c where c.quote_id = q.id),
+    (select string_agg(concat_ws(',', t.anchor, t.resolved, t.handled_at), ';' order by t.anchor) from quotes.comment_threads t where t.quote_id = q.id),
+    (select string_agg(concat_ws(',', r.id, r.status), ';' order by r.id) from quotes.change_requests r where r.quote_id = q.id),
+    (select concat_ws(',', count(*), count(p.voided_at), max(p.created_at)) from quotes.payments p where p.quote_id = q.id),
+    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id)))
+$$;
+
+-- p_money: the caller may see amounts received (finance.view).
+create or replace function quotes.next_step(q quotes.quotes, p_money boolean)
+returns jsonb language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  today    date := quotes.local_today();
+  lines    boolean := coalesce(jsonb_typeof(q.content -> 'items') = 'array' and jsonb_array_length(q.content -> 'items') > 0, false);
+  old_form boolean := quotes.is_old_form(q.content, q.status);
+  c        quotes.contracts;
+  signed   boolean;
+  sharing  boolean := (select s.sharing_enabled from quotes.settings s where s.id);
+  ver      integer := quotes.latest_version(q.id);
+  agreed   boolean := quotes.is_agreed(q.id);
+  link     quotes.share_links;
+  no_link  boolean;
+  us       boolean;
+  them     boolean;
+  got      numeric;
+  dep      numeric;
+  n        integer := quotes.unseen(q.id);
+  stage    text;
+  who      text := 'us';
+  step     text;
+  late     boolean := false;
+  amount   numeric;
+  day      date;
+  changed  boolean := false;
+begin
+  select * into c from quotes.contracts k where k.quote_id = q.id;
+  select * into link from quotes.share_links l where l.quote_id = q.id;
+  -- with sharing off for everyone the link is no step: the customer answers by phone (65)
+  no_link := sharing and not coalesce(link.enabled, false);
+  signed := coalesce(c.status = 'signed', false);
+  got := quotes.received(q.id);
+  stage := case
+    when q.status in ('declined', 'expired', 'paid') then q.status
+    -- an old contract could be signed while its quote still said 'sent'
+    when signed then case when got > 0 then 'deposit' else 'signed' end
+    when q.status = 'approved' then 'agreed'
+    -- the sweep (65, auto_expire) runs when the home opens; a link can be read before it
+    when q.status = 'sent' and q.valid_until < today then 'expired'
+    else q.status end;
+  -- a published quote still open to change: whatever Lev Yam wrote since is not what the customer reads
+  if ver is not null and not q.archived and stage in ('sent', 'agreed', 'expired') then
+    changed := not lines or quotes.unpublished_changes(q.id);
+  end if;
+
+  if q.archived then
+    who := 'none'; step := 'archived';
+  elsif stage = 'declined' then
+    who := 'none'; step := 'declined';
+  elsif stage = 'paid' then
+    if old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null) then
+      who := 'done'; step := 'done';
+    elsif q.event_date > today then
+      who := 'later'; step := 'expenses_later'; day := q.event_date;
+    else
+      step := 'expenses';
+    end if;
+
+  elsif old_form then
+    -- no payments are recorded on it: it is marked paid by hand after the event
+    if stage = 'expired' then
+      who := 'none'; step := 'expired_old';
+    elsif stage = 'draft' then
+      if q.event_date < today then who := 'none'; step := 'date_passed'; else step := 'old_draft'; end if;
+    elsif stage = 'sent' then
+      who := 'customer'; step := 'old_sent';
+    elsif q.event_date > today then
+      who := 'later'; step := 'collect_later'; day := q.event_date; amount := q.final_price;
+    else
+      step := 'collect_old'; amount := q.final_price; day := q.event_date; late := q.event_date < today;
+    end if;
+
+  elsif stage in ('signed', 'deposit') then
+    dep := quotes.planned_deposit(q);
+    if dep > 0 and got = 0 then
+      step := 'deposit'; amount := dep;
+      day := quotes.deposit_due(q.id);
+      -- a plan made before 63 may be due after the event itself
+      late := day < today or q.event_date < today;
+    else
+      -- the balance is Lev Yam's from the event day, and late from the day after
+      amount := q.final_price - got; day := q.event_date;
+      if q.event_date > today then
+        who := 'later'; step := 'collect_later';
+      else
+        step := 'balance'; late := q.event_date < today;
+      end if;
+    end if;
+
+  elsif stage = 'expired' then
+    day := q.valid_until;
+    -- nothing to extend once the event's own day is gone
+    if q.event_date < today then who := 'none'; step := 'date_passed'; else step := 'extend'; end if;
+  elsif n > 0 then
+    step := 'answer';
+
+  elsif stage = 'agreed' then
+    if c.id is null then
+      step := 'contract';
+    elsif ver is not null and not agreed then
+      -- no door leads here (67); sign_blocker would raise, and take every other quote's answer with it
+      step := 'approve';
+    elsif changed then
+      -- publishing asks for a validity that has not passed
+      if q.valid_until < today then step := 'extend'; day := q.valid_until; else step := 'publish_update'; end if;
+    elsif quotes.sign_blocker(c) is not null then
+      step := 'contract_fix';
+    elsif q.event_date <= today then
+      -- it took place, or does today, unsigned: no payment can be recorded until it is signed
+      step := 'sign_now'; day := q.event_date; late := q.event_date < today;
+    elsif ver is not null and no_link then
+      step := 'link';
+    else
+      who := 'customer'; step := 'sign';
+    end if;
+
+  -- a draft, or sent and waiting
+  elsif q.event_date < today then
+    step := 'date_change'; day := q.event_date;
+  elsif not lines then
+    step := 'build';
+  elsif q.valid_until < today then
+    step := 'extend'; day := q.valid_until;
+  elsif ver is null then
+    step := 'publish';
+  elsif changed then
+    step := 'publish_update';
+  else
+    select coalesce(bool_or(a.side = 'owner'), false), coalesce(bool_or(a.side = 'customer'), false) into us, them
+    from quotes.approvals a where a.quote_id = q.id and a.version = ver;
+    if not them and no_link then
+      step := 'link';
+    elsif sharing and not them and coalesce(link.seen_version, 0) < ver then
+      step := 'send';
+    elsif not us then
+      step := case when them then 'approve_last' else 'approve' end;
+    else
+      who := 'customer'; step := 'approve_customer'; day := q.valid_until;
+    end if;
+  end if;
+
+  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
+                            'day', day, 'amount', case when p_money then amount end, 'version', ver,
+                            -- both sides approved it: the statuses offered by hand follow (67)
+                            'agreed', agreed,
+                            'gap', case
+                              -- closed, or its day has passed: nothing is published to them any more
+                              when who = 'none' then null
+                              when changed then 'changed'
+                              when stage in ('sent', 'agreed', 'expired') and sharing and link.enabled
+                                   and ver > 1 and coalesce(link.seen_version, 0) < ver then 'unseen'
+                            end,
+                            'seen', link.seen_version,
+                            'rev', quotes.rev(q));
+end
+$$;
+
+-- Every quote, or one. Needs quotes.view.
+create or replace function quotes.board(p_quote uuid default null)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes, core
+as $$
+declare
+  money boolean;
+begin
+  perform core.require('quotes.view');
+  money := core.has_permission('finance.view');
+  return coalesce((select jsonb_agg(quotes.next_step(q, money)) from quotes.quotes q where p_quote is null or q.id = p_quote), '[]');
+end
+$$;
+
+revoke all on function quotes.unseen(uuid) from public, anon, authenticated;
+revoke all on function quotes.rev(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.next_step(quotes.quotes, boolean) from public, anon, authenticated;
+revoke all on function quotes.board(uuid) from public, anon, authenticated;
+grant execute on function quotes.board(uuid) to authenticated;
+
+-- =====================================================================
+-- schema/73_quotes_lockdown.sql
+-- =====================================================================
+-- =====================================================================
+--  73_quotes_lockdown.sql — what a signed-in user may still write to a quote
+--  and a contract by hand (stage 9 of docs/plans/quotes-shared-document.md).
+--
+--  Run last of the quotes files. Re-runnable. On a tier it goes in just before
+--  the client that calls quotes.set_contract_status: the page before it writes
+--  contracts directly, and stops being able to. The way back, for a reverted
+--  client, is supabase/undo/73_quotes_lockdown_undo.sql.
+--
+--    * CONTRACTS are written by functions alone: generate_contract and
+--      save_contract_text (64), sign_contract (68) and set_contract_status
+--      (here). No client role holds insert, update or delete on the table, and
+--      its three write policies are gone.
+--    * 'signed' needs its record: a contract becomes signed only after its row
+--      in contract_signatures, whoever updates it. (A contract signed before
+--      this system is imported as signed, by the table's owner alone.)
+--    * QUOTES keep direct writes, on the columns the screens edit: the event's
+--      details, the lead source, the body, the status, the notes, the
+--      preparations list and the archive. The totals, the dates the database
+--      stamps, the validity (extend_validity), event_confirmed, the number and
+--      the author are not writable.
+--    * What a client writes into a quote (quotes.client_write):
+--        - nothing of the offer after it was signed or paid: a change is a new
+--          quote. The status, the notes, the preparations and the archive stay;
+--        - nothing of an old quote (flat lines, or only its totals) either, and no
+--          new lines in that shape (nor does it go back to an empty draft: 63);
+--        - a vertical body the editor can open again: known verticals, no
+--          negative quantity or price, percents from 0 to 100, VAT from 0 to 1.
+--
+--  Before applying it on a tier, count the rows the shape check would refuse to
+--  update from then on, a status or a note included, and fix any (none expected):
+--    select count(*) from quotes.quotes where jsonb_typeof(content) <> 'object'
+--      or jsonb_typeof(prep_checklist) <> 'array';
+--
+--  Re-applying 30 or 64 alone brings the direct writes back: 73 follows them
+--  again. The grant audit reports the table grants if it did not.
+-- =====================================================================
+
+-- ---------------------------------------------------------------------
+--  1) Contracts: functions only
+-- ---------------------------------------------------------------------
+-- A contract as sent, or a draft again. Never 'signed': that is the customer's on the link, or a
+-- paper signature recorded with its file (68).
+create or replace function quotes.set_contract_status(p_contract uuid, p_status text)
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  if p_status is null or p_status not in ('draft', 'sent') then
+    raise exception 'ההסכם מסומן כטיוטה או כנשלח; חתימה נרשמת עם הקובץ החתום / تُعلَّم الاتفاقية كمسودة أو كمُرسَلة؛ التوقيع يُسجَّل مع الملف الموقّع';
+  end if;
+  -- the quote first, as every writer of both
+  perform 1 from quotes.quotes q where q.id = (select k.quote_id from quotes.contracts k where k.id = p_contract) for update;
+  select * into c from quotes.contracts where id = p_contract for update;
+  if not found then
+    raise exception 'ההסכם לא נמצא / لم يُعثر على الاتفاقية';
+  end if;
+  update quotes.contracts set status = p_status where id = c.id returning * into c;
+  return c;
+end
+$$;
+revoke all on function quotes.set_contract_status(uuid, text) from public, anon, authenticated;
+grant execute on function quotes.set_contract_status(uuid, text) to authenticated;
+
+revoke insert, update, delete on quotes.contracts from authenticated;
+drop policy if exists quotes_contracts_write on quotes.contracts;
+drop policy if exists quotes_contracts_insert on quotes.contracts;
+drop policy if exists quotes_contracts_update on quotes.contracts;
+drop policy if exists quotes_contracts_delete on quotes.contracts;
+
+create or replace function quotes.signed_has_record()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  if not exists (select 1 from quotes.contract_signatures s where s.contract_id = new.id) then
+    raise exception 'הסכם נחתם רק עם רישום של החתימה / تُوقَّع الاتفاقية فقط مع تسجيل التوقيع';
+  end if;
+  return new;
+end
+$$;
+revoke all on function quotes.signed_has_record() from public, anon, authenticated;
+drop trigger if exists quotes_contracts_signed_has_record on quotes.contracts;
+-- what the undo script leaves in this file's place
+drop trigger if exists quotes_contracts_built on quotes.contracts;
+drop function if exists quotes.built_contract_kept();
+create trigger quotes_contracts_signed_has_record
+  before update of status on quotes.contracts
+  for each row when (new.status = 'signed' and old.status is distinct from 'signed')
+  execute function quotes.signed_has_record();
+
+-- ---------------------------------------------------------------------
+--  2) Quotes: the columns the screens edit
+-- ---------------------------------------------------------------------
+revoke insert, update on quotes.quotes from authenticated;
+grant insert (customer_name, contact_person, phone, email, event_type, event_date, guests, hours, lead_source_id, content)
+  on quotes.quotes to authenticated;
+grant update (customer_name, contact_person, phone, email, event_type, event_date, guests, hours, lead_source_id, content,
+              status, archived, notes, prep_checklist)
+  on quotes.quotes to authenticated;
+
+-- ---------------------------------------------------------------------
+--  3) Quotes: what may be written in them. For a client's own statement only
+--     (the trigger's WHEN reads the role that wrote): the functions hold
+--     their own rules.
+-- ---------------------------------------------------------------------
+create or replace function quotes.assert_vertical_body(content jsonb)
+returns void language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  t jsonb;
+begin
+  if jsonb_typeof(content -> 'items') is distinct from 'array' then
+    raise exception 'גוף ההצעה אינו תקין / نص العرض غير صالح';
+  end if;
+  if exists (select 1 from jsonb_array_elements(content -> 'items') e
+             where jsonb_typeof(e) is distinct from 'object'
+                or coalesce(e ->> 'vertical', '') not in ('venue', 'food', 'content')
+                or jsonb_typeof(e -> 'id') is distinct from 'string') then
+    raise exception 'בהצעה יש שורה שאינה תקינה / في العرض سطر غير صالح';
+  end if;
+  if exists (select 1 from jsonb_array_elements(content -> 'items') e
+             where quotes.strict_num(e -> 'qty') < 0 or quotes.strict_num(e -> 'price') < 0) then
+    raise exception 'כמות ומחיר אינם מתחת לאפס / الكمية والسعر ليسا أقل من صفر';
+  end if;
+  -- the rates as the total itself reads them, defaults included (62)
+  t := quotes.compute_totals(content);
+  if (t ->> 'discountPct')::numeric not between 0 and 100
+     or (t ->> 'depositPct')::numeric not between 0 and 100
+     or (t ->> 'vatRate')::numeric not between 0 and 1 then
+    raise exception 'הנחה ומקדמה הן בין 0 ל־100 אחוז, והמע״מ בין 0 ל־1 / الخصم والعربون بين 0 و100 بالمئة، والضريبة بين 0 و1';
+  end if;
+end
+$$;
+
+create or replace function quotes.client_write()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  -- the screens read both as what they are
+  if jsonb_typeof(new.content) is distinct from 'object' or jsonb_typeof(new.prep_checklist) is distinct from 'array' then
+    raise exception 'גוף ההצעה אינו תקין / نص العرض غير صالح';
+  end if;
+  if tg_op = 'UPDATE' then
+    if (new.customer_name, new.contact_person, new.phone, new.email, new.event_type, new.event_date, new.guests, new.hours,
+        new.lead_source_id, new.content)
+       is distinct from
+       (old.customer_name, old.contact_person, old.phone, old.email, old.event_type, old.event_date, old.guests, old.hours,
+        old.lead_source_id, old.content) then
+      -- the lines of a signed or paid quote are frozen for every writer (quotes.money_rules, 68); here the details with them
+      if old.status = 'paid' or quotes.is_signed(old.id) then
+        raise exception 'הצעה שנחתמה או שולמה אינה משתנה — שינוי הוא הצעה חדשה / العرض الموقّع أو المدفوع لا يتغير — التغيير عرض جديد';
+      end if;
+      if quotes.is_old_form(old.content, old.status) then
+        raise exception 'הצעה מהמבנה הקודם אינה משתנה — שינוי הוא הצעה חדשה / عرض من الشكل السابق لا يتغير — التغيير عرض جديد';
+      end if;
+    end if;
+    if new.content is not distinct from old.content then
+      return new;
+    end if;
+  end if;
+  if quotes.is_vertical(new.content) then
+    perform quotes.assert_vertical_body(new.content);
+  elsif coalesce(new.content -> 'items', '[]') <> '[]' then
+    raise exception 'הצעה חדשה נבנית במבנה החדש / يُبنى العرض الجديد بالشكل الجديد';
+  end if;
+  return new;
+end
+$$;
+revoke all on function quotes.assert_vertical_body(jsonb) from public, anon, authenticated;
+revoke all on function quotes.client_write() from public, anon, authenticated;
+drop trigger if exists quotes_quotes_client_write on quotes.quotes;
+create trigger quotes_quotes_client_write
+  before insert or update on quotes.quotes
+  for each row when (current_user = 'authenticated')
+  execute function quotes.client_write();
 
 -- End bootstrap window (added by build-baseline.mjs):
 reset levyam.bootstrap;

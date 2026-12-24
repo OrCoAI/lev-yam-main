@@ -1,10 +1,12 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
-import { todayDbDate } from './format'
-import type { VerticalKey } from './link/types'
+import type { FinancePaymentMethod } from '../../types'
+import type { FactKey as RequestField, Stroke, VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
 export const STATUSES: QuoteStatus[] = ['draft', 'sent', 'approved', 'declined', 'expired', 'paid']
 export type ContractStatus = 'draft' | 'sent' | 'signed'
+/** what Lev Yam sets by hand: 'signed' comes only with a signing (68_quotes_signing.sql) */
+export type SettableStatus = Exclude<ContractStatus, 'signed'>
 
 export interface ChecklistItem {
   text: string
@@ -85,6 +87,17 @@ export interface QuoteVersionRow {
   published_at: string
 }
 
+/** One side's approval of one published version (quotes.approvals, 67). Read with quotes.view. */
+export interface ApprovalRow {
+  version: number
+  side: 'owner' | 'customer'
+  /** 'link': the customer on the page, with the name they typed; 'owner_manual': Lev Yam recorded it, saying how */
+  method: 'link' | 'owner' | 'owner_manual'
+  name: string | null
+  note: string | null
+  created_at: string
+}
+
 /** The quote's private link (quotes.share_links, 65). Read with quotes.manage + quotes.view. */
 export interface ShareLinkRow {
   quote_id: string
@@ -98,6 +111,42 @@ export interface ShareLinkRow {
 }
 
 export type LinkAction = 'create' | 'enable' | 'disable' | 'replace'
+
+/** A message on a shared quote (quotes.comments, 66): the customer's through the link, or Lev Yam's.
+ *  `anchor` is 'general', 'line:<id>' or 'clause:<id>'. Never edited or deleted. */
+export interface CommentRow {
+  id: number
+  quote_id: string
+  anchor: string
+  side: 'customer' | 'owner'
+  /** the name the customer gave; null on Lev Yam's messages */
+  author_name: string | null
+  body: string
+  version: number
+  created_at: string
+}
+
+/** Per quote and anchor (quotes.comment_threads, 66): handled or not, and when Lev Yam last answered or handled it. */
+export interface ThreadRow {
+  quote_id: string
+  anchor: string
+  resolved: boolean
+  handled_at: string | null
+}
+
+/** The six event details a customer can ask to change: the customer page's own. */
+export type { RequestField }
+
+/** A customer's request to change one event detail (quotes.change_requests, 66); only pending ones are read. */
+export interface ChangeRequestRow {
+  id: number
+  quote_id: string
+  field: RequestField
+  /** the value asked for; for hours the start, with the end in value_b */
+  value_a: string
+  value_b: string
+  created_at: string
+}
 
 // the vertical keys are the customer page's, shared (owner code may import from link/, not back)
 export { VERTICALS } from './link/types'
@@ -139,7 +188,73 @@ export interface ContractRow {
   sent_date: string | null
   signed_date: string | null
   signed_name: string | null
+  /** how it was signed, readable without the signing record; null before, and for one signed before the record existed */
+  signed_method: SignatureRow['method'] | null
+  /** the signed file in quotes-docs, for a contract signed on paper (or imported) */
+  document_path: string | null
   content: Record<string, unknown>
+  /** what a paper signing sends back: the contract as the screen last read it */
+  updated_at: string
+}
+
+/** The record of a signing (quotes.contract_signatures): read with quotes.contracts and quotes.view. */
+export interface SignatureRow {
+  contract_id: string
+  /** 'owner': closed by Lev Yam's signature alone, the customer did not sign */
+  method: 'link' | 'paper' | 'owner'
+  version: number | null
+  signer_name: string
+  /** nine digits; on the link only */
+  id_number: string | null
+  /** the signature drawn on the link, as the database rebuilt it */
+  strokes: Stroke[] | null
+  /** Lev Yam's signature at that moment (never on paper): a PNG data URL */
+  owner_signature: string | null
+  ip: string | null
+  user_agent: string | null
+  document_path: string | null
+  content_hash: string
+  signed_at: string
+}
+
+export type PaymentKind = 'deposit' | 'balance'
+
+/** The money of a quote, as quotes.quote_money answers it (71_quotes_money.sql). */
+export interface QuoteMoney {
+  /** both sides agreed: expenses can be written */
+  open: boolean
+  total: number
+  got: number
+  left: number
+  /** the deposit as planned; 0 = the quote has none */
+  deposit: number
+  depositDue: string | null
+  /** the recorded ones, the deposit first */
+  payments: { id: string; kind: PaymentKind; amount: number; date: string; method: FinancePaymentMethod; reference: string }[]
+  /** a row per vertical: what it brings in before VAT and after the discount, and what was spent */
+  profit: { vertical: Vertical; income: number; expense: number }[]
+  expenses: {
+    id: string
+    vertical: Vertical
+    what: string
+    supplier: string
+    /** typed in finance and attached here */
+    attached: boolean
+    voided: boolean
+    amount: number
+    date: string
+    method: FinancePaymentMethod | null
+  }[]
+}
+
+/** An expense typed in finance that no quote holds: its note, and its category's name. */
+export interface AttachableExpense {
+  id: string
+  amount: number
+  date: string
+  note: string
+  he: string | null
+  ar: string | null
 }
 
 export interface QuoteSettings {
@@ -152,24 +267,46 @@ export interface QuoteSettings {
   validity_days: number
 }
 
-/** Confirmed event: approved/paid, explicitly confirmed on the quote, or its contract is
- *  signed. `event_confirmed` only gets set by the in-app contract-sign trigger — staff
- *  routinely approve quotes without ever generating/signing a contract in the app, so
- *  `status` is the real-world signal and must be checked directly (2026-07-13: verified
- *  0 of 2 production 'approved' quotes had event_confirmed set). Declined/expired always
- *  lose confirmed status even if a stale event_confirmed/signed-contract flag lingers
- *  from before the quote was declined. */
-export function isConfirmed(quote: QuoteRow, contract?: ContractRow): boolean {
-  if (['declined', 'expired'].includes(quote.status)) return false
-  return ['approved', 'paid'].includes(quote.status) || quote.event_confirmed || contract?.status === 'signed'
-}
+/** what the home shows of a contract */
+export type ContractHead = Pick<ContractRow, 'quote_id' | 'status' | 'contract_number'>
 
-/** Confirmed event whose date has already passed but payment hasn't landed yet.
- *  Excludes dead-end statuses too — event_confirmed isn't cleared when a quote is
- *  later declined/expired, so a once-confirmed-then-declined quote must not still
- *  read as "waiting for payment". */
-export function isWaitingPayment(quote: QuoteRow, contract?: ContractRow): boolean {
-  if (['paid', 'declined', 'expired'].includes(quote.status)) return false
-  if (!quote.event_date || !isConfirmed(quote, contract)) return false
-  return quote.event_date < todayDbDate()
+/** Where a quote stands, as the board answers it (72_quotes_board.sql): 'signed' and 'deposit' are
+ *  read from the contract and the payments; the rest are the stored statuses, 'approved' as 'agreed'. */
+export type Stage = 'draft' | 'sent' | 'agreed' | 'signed' | 'deposit' | 'paid' | 'declined' | 'expired'
+export const STAGES: Stage[] = ['draft', 'sent', 'agreed', 'signed', 'deposit', 'paid', 'declined', 'expired']
+/** whose turn it is; 'later': nobody's now, it comes back by itself on a day */
+export type Turn = 'us' | 'customer' | 'later' | 'done' | 'none'
+export type StepKey =
+  | 'build' | 'publish' | 'publish_update' | 'link' | 'send' | 'approve' | 'approve_last' | 'approve_customer'
+  | 'answer' | 'date_change' | 'extend' | 'date_passed' | 'contract' | 'contract_fix' | 'sign' | 'sign_now'
+  | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'done' | 'declined' | 'archived'
+  | 'old_draft' | 'old_sent' | 'collect_old' | 'expired_old'
+
+/** changed since it was published, or published anew and not opened yet */
+export type Gap = 'changed' | 'unseen'
+
+/** One quote's place and next step (quotes.board). No screen works these out for itself. */
+export interface NextStep {
+  id: string
+  stage: Stage
+  who: Turn
+  step: StepKey
+  late: boolean
+  /** the event is on: the preparations list is open for it */
+  on: boolean
+  /** what the customer wrote or asked for that is not dealt with */
+  unseen: number
+  /** the day the step speaks of: a due date, the event, the end of the validity */
+  day: string | null
+  /** what to collect; null without finance.view */
+  amount: number | null
+  version: number | null
+  /** both sides approved the latest version */
+  agreed: boolean
+  /** the customer has another version than Lev Yam sees; null: the same one */
+  gap: Gap | null
+  /** the latest version the customer opened on the link */
+  seen: number | null
+  /** moves with anything the quote's screens show */
+  rev: string
 }

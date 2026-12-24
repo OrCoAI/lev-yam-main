@@ -6,7 +6,7 @@ import { useI18n } from '../lib/i18n'
  * Route error boundary (H7, 2026-07-15): a render crash degrades to a bilingual
  * error card instead of a white screen (the boot fallback only covers failures
  * before React mounts). Mounted twice — same component both times: in boot.tsx
- * between BrowserRouter and AuthProvider (true catch-all, including a crash in
+ * between the router and AuthProvider (true catch-all, including a crash in
  * AuthProvider/Login/reset-password) and inside Layout around the module outlet
  * (so the shell header survives a module crash). Any navigation heals it —
  * location.key is minted fresh on every push AND same-path replace — via state

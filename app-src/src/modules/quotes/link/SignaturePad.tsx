@@ -3,7 +3,8 @@
 // drawing of them: clear, then replay. So it can be redrawn at any size and pixel density (a
 // phone is turned, a window resized or zoomed), a stroke survives every re-render of the page,
 // and the pad can be unmounted and shown again (the customer flips to the appendix and back)
-// from the strokes the parent holds. A PNG of it is handed up when a stroke ends. In memory only.
+// from the strokes the parent holds. The strokes are handed up when one ends — the signature is sent
+// as them, never as a picture. In memory only.
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Stroke } from './types'
 
@@ -59,8 +60,8 @@ function render(c: HTMLCanvasElement, strokes: readonly Stroke[]) {
 interface Props {
   /** the signature so far; empty = nothing drawn */
   strokes: readonly Stroke[]
-  /** called when a stroke ends, after a resize that redrew ink, and on clear (no strokes, '') */
-  onChange: (strokes: Stroke[], pngDataUrl: string) => void
+  /** called when a stroke ends, and on clear (no strokes) */
+  onChange: (strokes: Stroke[]) => void
   label: string
   hint: string
   clearLabel: string
@@ -72,14 +73,23 @@ export function SignaturePad({ strokes, onChange, label, hint, clearLabel }: Pro
   const drawn = useRef<Stroke[]>([...strokes])
   // the id of the one pointer that is drawing
   const active = useRef<number | null>(null)
-  // true from the first touch, so the hint goes at once while the PNG is made only when a stroke ends
+  // true from the first touch, so the hint goes at once while the strokes are handed up only when one ends
   const [inked, setInked] = useState(false)
 
   useLayoutEffect(() => {
     if (canvas.current) render(canvas.current, drawn.current)
   }, [])
 
-  // the pad changed size or the screen its pixel density: refit, replay, and hand the new picture up
+  // the page let the signature go while the pad stayed (a reload after a refused signing): start
+  // again, so old ink is neither shown nor sent with the next stroke
+  useEffect(() => {
+    if (strokes.length > 0 || drawn.current.length === 0 || active.current !== null) return
+    drawn.current = []
+    setInked(false)
+    if (canvas.current) render(canvas.current, [])
+  }, [strokes])
+
+  // the pad changed size or the screen its pixel density: refit and replay
   useEffect(() => {
     const c = canvas.current
     if (!c) return
@@ -90,7 +100,6 @@ export function SignaturePad({ strokes, onChange, label, hint, clearLabel }: Pro
       // a stroke in progress ends here: its box is gone
       active.current = null
       render(c, drawn.current)
-      if (drawn.current.length) onChange([...drawn.current], c.toDataURL('image/png'))
     }
     const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refit)
     watch?.observe(c)
@@ -111,7 +120,7 @@ export function SignaturePad({ strokes, onChange, label, hint, clearLabel }: Pro
       watch?.disconnect()
       density?.removeEventListener('change', onDensity)
     }
-  }, [onChange])
+  }, [])
 
   const down = (e: PointerEvent<HTMLCanvasElement>) => {
     // one stroke at a time, by one finger or the main mouse button: a second touch, a second
@@ -142,7 +151,7 @@ export function SignaturePad({ strokes, onChange, label, hint, clearLabel }: Pro
   const end = (e: PointerEvent<HTMLCanvasElement>) => {
     if (active.current !== e.pointerId) return
     active.current = null
-    onChange([...drawn.current], e.currentTarget.toDataURL('image/png'))
+    onChange([...drawn.current])
   }
 
   const move = (e: PointerEvent<HTMLCanvasElement>) => {
@@ -172,7 +181,7 @@ export function SignaturePad({ strokes, onChange, label, hint, clearLabel }: Pro
     drawn.current = []
     if (canvas.current) render(canvas.current, [])
     setInked(false)
-    onChange([], '')
+    onChange([])
   }
 
   return (

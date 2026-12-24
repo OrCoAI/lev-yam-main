@@ -4,6 +4,7 @@ import type { FormEvent } from 'react'
 import { useT, type DictKey } from './i18n'
 import { ChatIcon } from './icons'
 import { useLink } from './store'
+import { useWrite, WriteNote } from './WriteNote'
 import type { Message } from './types'
 
 /** Who wrote a message: the customer by the name they gave, or Lev Yam. */
@@ -33,16 +34,18 @@ export function Thread({ id, placeholder }: { id: string; placeholder: string })
   const { t } = useT()
   const { s, canWrite, act } = useLink()
   const list = s.threads[id] ?? []
+  const { sending, result, run } = useWrite()
 
-  const submit = (e: FormEvent<HTMLFormElement>) => {
+  const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
     const form = e.currentTarget
     const data = new FormData(form)
     const text = String(data.get('text') ?? '').trim()
     const name = s.custName || String(data.get('name') ?? '').trim()
     if (!text || !name) return
-    act.sendMessage(id, text, name)
-    form.reset()
+    const r = await run(() => act.sendMessage(id, text, name))
+    // what was typed stays until the message landed
+    if (r === null) form.reset()
   }
 
   return (
@@ -66,8 +69,9 @@ export function Thread({ id, placeholder }: { id: string; placeholder: string })
             ) : (
               <input className="grow name-in" id={`nm-${id}`} name="name" placeholder={t('name')} aria-label={t('name')} maxLength={80} required />
             )}
-            <button className="btn blue sm" type="submit">{t('send')}</button>
+            <button className="btn blue sm" type="submit" disabled={sending}>{sending ? t('sending') : t('send')}</button>
           </div>
+          <WriteNote result={result} />
         </form>
       )}
     </div>

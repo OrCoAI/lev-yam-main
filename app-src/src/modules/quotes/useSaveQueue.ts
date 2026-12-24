@@ -5,6 +5,7 @@
 // write and the read the screen rendered last, so they may close over the screen's state.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Dispatch, SetStateAction } from 'react'
+import { useLeaveGuard } from '../../lib/leave-guard'
 import { saveQueue } from './save-queue'
 
 export interface SaveState<Row> {
@@ -25,6 +26,8 @@ export function useSaveQueue<Row extends object>(
   const [pending, setPending] = useState(false)
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState<SaveState<Row>['saveError']>(null)
+  // a change that failed to save, until it is stored or replaced: "try again" is not yet saved
+  const [held, setHeld] = useState(false)
   // the write and the read the screen rendered last, read when the queue calls them
   const calls = useRef({ write, read })
   useEffect(() => {
@@ -45,6 +48,7 @@ export function useSaveQueue<Row extends object>(
         },
         end: (failure) => {
           setSaveError(failure)
+          setHeld(failure?.kept === true)
           setSaved(!failure)
           setPending(false)
         },
@@ -55,17 +59,7 @@ export function useSaveQueue<Row extends object>(
   )
 
   // leaving while a write is on its way, or with changes that were not saved, would lose them
-  useLeaveGuard(pending || saveError?.kept === true)
+  useLeaveGuard(held, pending)
 
   return { save, pending, saved, saveError }
-}
-
-/** While `atRisk`, closing or reloading the page asks first. */
-export function useLeaveGuard(atRisk: boolean): void {
-  useEffect(() => {
-    if (!atRisk) return
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [atRisk])
 }

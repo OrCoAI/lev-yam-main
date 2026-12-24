@@ -69,17 +69,27 @@ holds a Supabase client or key.
   rows readable only via `quotes.settings`-class permissions. Money visibility follows
   the same rule: finance data is owner+manager only, and initiative budgets (Phase 3)
   get **per-initiative row-level grants** — finer than role→module→action, designed in
-  RLS before any UI exists. One known escape by design: generated contracts snapshot
-  the owner's signature into `contracts.content`, readable at `quotes.view` — keep that
-  permission owner+manager-scoped (or split the snapshot) before ever widening it.
+  RLS before any UI exists. The owner's signature as it stood at a signing, the customer's ID
+  number and the signed file are in the signing record (`quotes.contract_signatures`, the
+  `quotes-docs` bucket), read only with `quotes.contracts` **and** `quotes.view`. One known escape:
+  a contract generated before the shared quote may hold the owner's signature in
+  `contracts.content`, readable at `quotes.view` — keep that permission owner+manager-scoped.
 - **Invariants live in the database, not in app code.** One contract per quote = UNIQUE
-  FK. Signed = immutable = trigger. One-way date stamps = trigger. A buggy or malicious
-  client cannot violate them.
+  FK. Signed = immutable = trigger, and "signed" needs its signing record. One-way date stamps =
+  trigger. A buggy or malicious client cannot violate them. Where a table's rules are about *how* it
+  changes, no client role writes it: `quotes.contracts`, versions, approvals, signatures, payments
+  and expenses change through functions alone, and a quote takes direct writes only on the columns
+  its screen edits (`73_quotes_lockdown.sql`; the pattern is in MODULE-TEMPLATE §1).
 - **Auditability.** Signing captures who/when/IP/user-agent; tables carry timestamps;
   auth events live in Supabase Auth logs.
 - **The quote link is a capability, not an identity.** Whoever holds the link sees that one
   quote and nothing else. The token travels in the URL fragment and in POST bodies only, `anon`
-  is granted nothing on `quotes`, and one Edge Function is the only door (ADR 0083). The page
+  is granted nothing on `quotes`, and one Edge Function is the only door (ADR 0083): it runs as
+  `service_role`, which in this schema may run the `link_*` functions and nothing else (the RLS matrix
+  and the grant audit both hold it to that). It is off everywhere at once with
+  `quotes.settings.sharing_enabled`. **Accepted risk:** whoever holds the link can also act as the
+  customer: write, approve and sign. What answers it is the record (name, ID number, time, address, device),
+  and that the link can be replaced or switched off per quote. The page
   carries no analytics tag and a Content-Security-Policy written at build. Inside another site's
   frame it opens no quote and shows the closed card — it never navigates the top window.
 - **What robots.txt is not.** `/app` and `pos.html` are excluded from crawlers, but

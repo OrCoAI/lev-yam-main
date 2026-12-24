@@ -25,15 +25,27 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
   `modules/finance/provenance.ts`; move into a DB view/generated column once a second
   surface (events module, dashboards) needs entry→quote/POS links. Deferred 2026-08-12 with
   that trigger named explicitly; finance is still the only consumer, via one shared helper
-- Retire the quotes module's client-side-only `isWaitingPayment` derived status
-  (`modules/quotes/types.ts`, added 2026-07-13) now that `finance.expected` tracks real
-  receivables (`paid_amount`, 2026-08-12) — it is a UI-only stopgap (status + event_date, no
-  due-date/deposit-vs-balance granularity) and is now a second, drifting source of truth
 - Correction rows carry `payment_method = null` by design (`56_finance_override.sql`), so
   reversing a cash payment leaves `finance.report`'s `by_payment` cash column overstated
   while the totals stay right. Changing it alters `by_payment` semantics — needs a decision
 
 ## Done
+
+- 2026-12-23 (on the shared-quote branch) — the quotes module's own "waiting for payment" status (`isWaitingPayment`) is gone: a quote's next step and its money come from the database (`quotes.next_step`, `quotes.quote_money`), which read `finance.expected`.
+- **2026-12-23 — a declined quote takes back only what it cancelled** (on the branch, stage 8,
+  `63_quotes_spine.sql`). Declining or expiring cancels the open deposit and balance and marks them
+  (`finance.expected.let_go`); approving the quote again reopens those rows as they were, in the audit log.
+  A row finance cancelled, or an amount it corrected, stays as finance left it.
+- **2026-12-23 — a live quote payment is corrected on the quote only** (on the branch, the whole-branch review,
+  `71_quotes_money.sql`, `63_quotes_spine.sql`). A correction posted in finance would have left the quote
+  saying another sum: it is refused and says where. A correction of any entry now follows that entry when it
+  moves to another event, so an event's profit counts both. A deposit is never due after the event itself.
+- **2026-12-23 — a shared quote's payments and expenses reach the books from the quote screen** (on the
+  branch `quotes-shared-quote`, stage 7 of [the shared quote](../plans/quotes-shared-document.md),
+  `71_quotes_money.sql`). Three expense categories owned by the quotes module (event: venue, food,
+  content). An expected deposit or balance of such a quote is recorded on the quote, not on the
+  Expected tab, which refuses it and says where. An expense attached to a quote cannot be deleted
+  here until the quote lets go of it.
 
 - **2026-08-26 — overpay allowed with a stated reason** (owner decision, from the staging
   review of §B: "it is ok that the customer will pay more than it should, a box with

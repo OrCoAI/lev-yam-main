@@ -243,6 +243,13 @@ $$;
 --     permissions themselves; they take nothing from the client but ids,
 --     a date and a note.
 -- ---------------------------------------------------------------------
+-- The default terms named a validity of their own (a week), against the date the customer's page
+-- shows. Only that sentence, as 62 first seeded it, for the quotes made from now on.
+update quotes.settings
+set quote_defaults = jsonb_set(quote_defaults, '{terms}', to_jsonb(replace(quote_defaults ->> 'terms',
+      'ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות', 'ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות')))
+where id and quote_defaults ->> 'terms' like '%ההצעה תקפה לשבוע מתאריך ההפקה וכפופה לזמינות%';
+
 -- Publishing: the database copies the quote as it is stored now into the
 -- next version. p_expect is the version the owner's screen last saw (0 when
 -- none): a screen that missed a newer one is refused, not overwritten.
@@ -306,6 +313,41 @@ begin
       status = 'sent'
   where id = p_quote;
   return v;
+end
+$$;
+
+-- What publishing now would change for the customer: the version they know and
+-- the quote as it is stored now, both as a version holds them. The version they
+-- know is the last one they opened on the link, or the latest published when
+-- they opened none: what they skipped is still new to them. Null before the
+-- first version, and when nothing changed since the latest. The screen writes
+-- the "what changed" note from it (what-changed.ts); it stores nothing.
+create or replace function quotes.version_changes(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q      quotes.quotes;
+  latest jsonb;
+  known  jsonb;
+  doc    jsonb;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  select v.doc into latest from quotes.quote_versions v
+  where v.quote_id = p_quote order by v.version desc limit 1;
+  if not found then
+    return null;
+  end if;
+  select * into q from quotes.quotes where id = p_quote;
+  doc := quotes.version_doc(q);
+  if doc = latest then
+    return null;
+  end if;
+  select v.doc into known from quotes.quote_versions v
+  join quotes.share_links l on l.quote_id = v.quote_id and l.seen_version = v.version
+  where v.quote_id = p_quote;
+  return jsonb_build_object('before', coalesce(known, latest), 'now', doc);
 end
 $$;
 
@@ -395,7 +437,8 @@ $$;
 
 -- The lazy sweep (30_quotes.sql), now aware of validity: a published quote
 -- expires the day after its valid-until date; a quote never published keeps
--- the old rule (seven days after it was sent). Re-running 30_quotes.sql alone
+-- the old rule (seven days after it was sent). A signed quote never runs out,
+-- even an old one still marked 'sent'. Re-running 30_quotes.sql alone
 -- brings the old rule back; run this file after it, as the file order does.
 create or replace function quotes.auto_expire()
 returns integer language plpgsql security definer
@@ -410,6 +453,7 @@ begin
   update quotes.quotes q
   set status = 'expired'
   where q.status = 'sent'
+    and not exists (select 1 from quotes.contracts c where c.quote_id = q.id and c.status = 'signed')
     and case when q.valid_until is not null then q.valid_until < quotes.local_today()
              else coalesce(q.sent_date, q.issue_date) <= current_date - 7 end;
   get diagnostics expired_count = row_count;
@@ -558,6 +602,8 @@ revoke all on function quotes.link_open(text, text, integer) from public, anon, 
 
 revoke all on function quotes.publish_version(uuid, integer, text) from public, anon, authenticated;
 grant execute on function quotes.publish_version(uuid, integer, text) to authenticated;
+revoke all on function quotes.version_changes(uuid) from public, anon, authenticated;
+grant execute on function quotes.version_changes(uuid) to authenticated;
 revoke all on function quotes.set_share_link(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.set_share_link(uuid, text) to authenticated;
 revoke all on function quotes.extend_validity(uuid, date) from public, anon, authenticated;

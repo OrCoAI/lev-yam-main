@@ -103,7 +103,7 @@ export const quotesFixture: QuoteRow[] = [
       discountPct: 10,
       depositPct: 30,
       tweaks: { showVat: true },
-      terms: 'תנאים לדוגמה: ההצעה תקפה לשבוע וכפופה לזמינות.',
+      terms: 'תנאים לדוגמה: ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות.',
       cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
     },
   }),
@@ -339,7 +339,10 @@ const contract = (quote: QuoteRow, over: Partial<ContractRow>): ContractRow => (
   sent_date: null,
   signed_date: null,
   signed_name: null,
+  signed_method: null,
+  document_path: null,
   content: contractContent(quote, templateFixture),
+  updated_at: quote.issue_date + 'T09:00:00+00:00',
   ...over,
 })
 
@@ -381,7 +384,7 @@ export const settingsFixture = {
   quote_defaults: {
     depositPct: 30,
     vatRate: 0.18,
-    terms: 'תנאים לדוגמה: ההצעה תקפה לשבוע וכפופה לזמינות.',
+    terms: 'תנאים לדוגמה: ההצעה תקפה עד תאריך התוקף שלה וכפופה לזמינות.',
     cancellation: 'מדיניות ביטול לדוגמה: עד שבועיים לפני האירוע, ללא עלות.',
   },
   contract_template: templateFixture,
@@ -399,6 +402,7 @@ export const permissionsFixture = [
   'quotes.manage',
   'quotes.contracts',
   'quotes.settings',
+  'quotes.sign_alone',
   'users.view',
   'users.manage',
   'users.delete',

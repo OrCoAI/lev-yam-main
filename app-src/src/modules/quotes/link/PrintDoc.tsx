@@ -3,9 +3,10 @@
 // document. One of three, by where the customer is and which button was pressed (print.ts):
 // the open quote; the contract with the agreed quote after it; the agreed quote alone.
 import { memo, type ReactNode } from 'react'
-import { SigBoxes } from './ContractDoc'
+import { PartiesLine, SigBoxes, SignedOn } from './ContractDoc'
+import { Declaration } from './SignForm'
 import { FACT_KEYS, factVal } from './Facts'
-import { dmy, hoursOf, Nis, Num, termsOf, WA_DISPLAY } from './format'
+import { FactText, Nis, Num, termsOf, WA_DISPLAY } from './format'
 import { useT } from './i18n'
 import { IMG, LOGO, LOGO_PAPER, Wave } from './icons'
 import { PriceSummary } from './PriceSummary'
@@ -240,29 +241,18 @@ function QuoteCover({ agreed }: { agreed: boolean }) {
 }
 
 function KeyFacts() {
-  const { t, tn } = useT()
-  const vatWord = useVatWord()
-  const { q, tot } = useLink()
+  const { t } = useT()
+  const { q } = useLink()
   return (
     <section>
       <Band title={t('keyFacts')} icons={[IMG.keyFacts]} />
       <dl className="pd-tiles">
-        <Tile label={t('type')}>{q.type}</Tile>
-        <Tile label={t('date')}>
-          <Num>{dmy(q.date)}</Num>
-        </Tile>
-        <Tile label={t('hours')}>
-          <Num>{hoursOf(q)}</Num>
-        </Tile>
-        <Tile label={t('guests')}>
-          <Num>{q.guests}</Num>
-        </Tile>
-        <Tile label={t('price')}>
-          <Nis n={tot.total} /> <small>{vatWord}</small>
-        </Tile>
-        <Tile label={t('pay')} wide>
-          {tn('payVal', { p: q.depositPct, d: <Num>{q.depositDue}</Num> })}
-        </Tile>
+        {q.keyFacts.map((f, i) => (
+          <Tile key={i} label={f.label} wide={f.value.length + f.note.length > 28}>
+            <FactText v={f.value} />
+            {f.note && <small> · {f.note}</small>}
+          </Tile>
+        ))}
       </dl>
     </section>
   )
@@ -273,19 +263,21 @@ function KeyFacts() {
  * Signed is the page's own `isSigned`, as on screen: a signing the page no longer shows is not printed.
  */
 function Signatures() {
-  const { t, tn } = useT()
+  const { t } = useT()
   const { s, isSigned } = useLink()
   const frame = <Frame across={SIG_W} down={SIG_H} />
   return (
     <section>
       {isSigned && s.signed ? (
         <>
-          <Band title={t('signedTitle')} icons={[IMG.signedTitle]} note={tn('signedOn', { d: <Num>{s.signed.d}</Num>, t: <Num>{s.signed.t}</Num> })} />
+          <Band title={t('signedTitle')} icons={[IMG.signedTitle]} note={<SignedOn />} />
+          <Declaration />
           <SigBoxes frame={frame} />
         </>
       ) : (
         <>
           <Band title={t('sign')} icons={[IMG.sign]} />
+          <Declaration />
           <div className="sigs">
             {(['sigYou', 'sigUs'] as const).map((k) => (
               <div key={k} className="sig blank">
@@ -306,6 +298,7 @@ function Clauses() {
   return (
     <section className="pd-new">
       <Band title={t('clauses')} icons={[IMG.clauses]} />
+      <PartiesLine className="pd-parties" />
       {q.clauses.map((c, i) => (
         <div key={c.id} className="pd-clause">
           <h3>

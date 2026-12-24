@@ -32,6 +32,41 @@
 .qe-note { background: var(--amber-tint); color: var(--orange-ink); border-radius: var(--radius); padding: 10px 14px; font-size: 0.94rem; font-weight: 600; }
 .qe-note.ok { background: var(--ok-tint); color: var(--ok-dark); }
 
+/* ── the next step (NextCard.tsx): one card that says whose turn it is and what to do ── */
+.qe-next { --edge: var(--orange); --dot: var(--orange); --said: var(--orange-ink); --fill: var(--amber-tint);
+  display: grid; gap: 12px; align-items: center; border: 2px solid var(--edge); background: var(--fill); border-radius: var(--radius); padding: 16px 18px; }
+.qe-next:is([data-w='customer'], [data-w='later']) { --edge: var(--sea-tint); --dot: var(--sea); --said: var(--sea-dark); --fill: var(--sea-tint); }
+.qe-next[data-w='done'] { --edge: var(--ok-tint); --dot: var(--ok); --said: var(--ok-dark); --fill: var(--ok-tint); }
+.qe-next[data-w='none'] { --edge: #ebeff1; --dot: #8aa0aa; --said: #46606c; --fill: #ebeff1; }
+.qe-next[data-late] { --edge: var(--danger); --dot: var(--danger); --said: var(--danger-dark); --fill: #fae8e6; }
+.qe-next-l { display: inline-flex; align-items: center; gap: 6px; font-size: 0.82rem; font-weight: 700; color: var(--said); }
+.qe-next-l::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: var(--dot); }
+.qe-next h2 { font: 800 1.4rem/1.2 var(--font-display); color: var(--ink); margin-top: 2px; text-wrap: balance; }
+.qe-next p { font-size: 0.94rem; color: #4d626c; margin-top: 2px; }
+.qe-next :is(.btn-primary, .btn-ghost) { min-height: 48px; padding-inline: 24px; font-size: 1rem; font-weight: 700; }
+.qe-next .btn-primary { background: var(--orange); border-color: var(--orange); color: var(--ink); }
+@media (min-width: 640px) { .qe-next { grid-template-columns: minmax(0, 1fr) auto; } }
+.qe-tabs { scroll-margin-top: 80px; }
+
+/* the customer has another version than the one on this screen (GapAlert): nothing here is louder */
+.qe-gap { display: grid; gap: 12px; align-items: center; background: var(--danger); color: #fff; border-radius: var(--radius); padding: 18px 20px; box-shadow: var(--shadow-md); }
+.qe-gap h2 { font: 800 1.6rem/1.2 var(--font-display); text-wrap: balance; }
+.qe-gap p { font-size: 1rem; font-weight: 600; margin-top: 4px; }
+.qe-gap .btn-primary { min-height: 48px; padding-inline: 24px; font-size: 1rem; font-weight: 800; background: #fff; border-color: #fff; color: var(--danger-dark); }
+@media (min-width: 640px) { .qe-gap { grid-template-columns: minmax(0, 1fr) auto; } }
+
+/* where the customer stands */
+.qe-track { display: grid; gap: 10px; padding-block: 14px; }
+.qe-track ol { display: flex; list-style: none; margin: 0; padding: 0; }
+.qe-track li { position: relative; flex: 1; min-width: 0; display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; font-size: 0.8rem; line-height: 1.25; color: var(--muted); }
+.qe-track li + li::before { content: ''; position: absolute; top: 13px; inset-inline-start: calc(-50% + 18px); width: calc(100% - 36px); height: 2px; background: var(--line); }
+.qe-track li + li:is([data-s='done'], [data-s='now'])::before { background: var(--ok); }
+.qe-track-n { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; border: 2px solid var(--line); background: #fff; font-weight: 700; }
+.qe-track-n svg { width: 15px; height: 15px; }
+.qe-track li[data-s='done'] .qe-track-n { background: var(--ok); border-color: var(--ok); color: #fff; }
+.qe-track li[data-s='now'] { color: var(--ink); font-weight: 700; }
+.qe-track li[data-s='now'] .qe-track-n { border-color: var(--orange); background: var(--orange); color: var(--ink); }
+
 /* ── shared pieces ── */
 .qe-card { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }
 .qe-stack { display: flex; flex-direction: column; gap: 12px; }
@@ -40,6 +75,8 @@
 .qe-h { font: 700 1.19rem/1.25 var(--font-display); color: var(--ink); display: flex; align-items: center; gap: 8px; }
 .qe-h img { width: 24px; height: 24px; object-fit: contain; flex: none; }
 .qe-h.qe-grp { margin: 6px 2px -4px; }
+/* a thread's title is a line's name: long ones wrap, never push the card wide */
+.qe-h-row .qe-h { min-width: 0; overflow-wrap: anywhere; }
 .qe-h-row { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .qe-hint { font-size: 0.82rem; color: var(--muted); }
 .qe-empty { color: var(--muted); font-size: 0.94rem; padding: 12px 18px; }
@@ -51,7 +88,7 @@
 .qe-cbtn:disabled { opacity: 0.4; cursor: default; }
 .qe-cbtn svg, .qe-pen svg { width: 16px; height: 16px; }
 .qe-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; font-size: 0.82rem; font-weight: 600; color: var(--muted); }
-.qe-field input, .qe-fact.editing input, .qe-fact.editing select, .qe textarea:not(.lq-sheet *) {
+.qe-field :is(input, select), .qe-fact.editing input, .qe-fact.editing select, .qe textarea:not(.lq-sheet *) {
   width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 44px;
   background: #fff; color: var(--ink); font: inherit; font-size: 16px; font-weight: 400;
 }
@@ -67,8 +104,15 @@
 .qe-fact { position: relative; display: flex; flex-direction: column; gap: 2px; box-shadow: 0 0 0 1px var(--line); padding: 10px 12px; min-width: 0; min-height: 66px; }
 .qe-fact-l { font-size: 0.78rem; font-weight: 600; color: var(--muted); padding-inline-end: 30px; }
 .qe-fact-v { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
-.qe-pen { position: absolute; inset-inline-end: 0; top: 0; width: 44px; height: 44px; border: 0; background: transparent; color: var(--sea); border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
-.qe-pen:hover { background: var(--sea-tint); }
+.qe-fact.wide { grid-column: 1 / -1; }
+/* the signature drawn on the link, on the contract screen's signing card */
+.cs-ink { border: 1px solid var(--line); border-radius: 12px; padding: 8px; max-width: 360px; }
+.cs-ink .sig-ink { display: block; width: 100%; height: 90px; }
+.sg-us { display: block; max-width: 220px; max-height: 90px; }
+/* the pen is drawn in the corner, and its button is the whole cell: a tap anywhere on a detail edits it */
+.qe-pen { position: absolute; inset: 0; border: 0; background: transparent; color: var(--sea); padding: 14px; display: grid; place-items: start end; cursor: pointer; }
+.qe-pen:hover { background: color-mix(in srgb, var(--sea) 10%, transparent); }
+.qe .qe-pen:focus-visible { outline-offset: -3px; }
 .qe-fact.editing { grid-column: 1 / -1; background: var(--sand); gap: 8px; }
 .qe-fact.editing label { font-size: 0.82rem; font-weight: 600; color: var(--muted); }
 
@@ -193,3 +237,44 @@
   .qs-v { overflow: visible; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .qs-vh { border-radius: 1.2em 1.2em 0 0; }
 }
+
+/* ── the conversation (TalkTab.tsx; marks on EditTab.tsx) ── */
+/* the one badge primitive (.badge, styles.css), in the conversation's colour */
+.badge.qe-badge-new { background: var(--orange); color: #fff; }
+.qe-req { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.qe-req:first-of-type { border-top: 0; padding-top: 0; }
+/* over the cell's own button (.qe-pen) */
+.qe-fact-req { position: relative; z-index: 1; align-self: flex-start; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; border: 0; background: var(--amber-tint); color: var(--orange-ink); border-radius: 10px; padding: 4px 10px; font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-align: start; overflow-wrap: anywhere; }
+.qe-thread { display: flex; flex-direction: column; gap: 8px; }
+.qe-msg { background: var(--cell); border-radius: 12px; padding: 8px 12px; max-width: 92%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.qe-msg.us { background: var(--sea-tint); align-self: flex-end; }
+.qe-msg-who { font-size: 0.78rem; font-weight: 700; color: var(--muted); margin-bottom: 2px; display: flex; gap: 6px; align-items: center; }
+.qe-h svg { width: 22px; height: 22px; flex: none; color: var(--sea-dark); }
+
+/* the share tab's approval card: one row per side, who on one end and where they stand on the other */
+.qe-ap-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-height: 36px; }
+.qe-ap-who { font-weight: 700; }
+.qe-ap-ok { color: var(--ok-dark); font-weight: 600; font-size: 0.92rem; }
+
+/* ── the money (PaymentsCard.tsx, MoneyTab.tsx) ── */
+.qe-pos { color: var(--ok-dark); }
+.qe-neg { color: var(--danger-dark); }
+.qe-bar { appearance: none; display: block; width: 100%; height: 10px; border: 0; border-radius: 999px; background: var(--sea-tint); overflow: hidden; }
+.qe-bar::-webkit-progress-bar { background: var(--sea-tint); }
+.qe-bar::-webkit-progress-value { background: var(--ok-dark); }
+.qe-bar::-moz-progress-bar { background: var(--ok-dark); }
+.qe-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.qe-three dt { font-size: 0.82rem; color: var(--muted); }
+.qe-three dd { margin: 0; font-weight: 700; font-size: 1.06rem; }
+.qe-money-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.qe-money-row > div:first-child { min-width: 0; flex: 1 1 180px; }
+.qe-stack > .qe-money-row { border-top: 1px solid var(--line); padding-top: 12px; }
+.qe-money-row[data-void] :is(.qe-line-name, .qe-amt) { text-decoration: line-through; color: var(--muted); }
+.qe-line-meta.qe-warn { color: var(--orange-ink); font-weight: 600; }
+.qe-money-form { display: flex; flex-direction: column; gap: 10px; background: var(--cell); padding: 14px 18px; }
+.qe-stack > .qe-money-form { border-radius: 12px; }
+.qe-profit { width: 100%; border-collapse: collapse; }
+.qe-profit :is(th, td) { padding: 8px 4px; border-top: 1px solid var(--line); text-align: start; font-size: 0.94rem; }
+.qe-profit thead th { border-top: 0; font-size: 0.82rem; color: var(--muted); }
+.qe-profit tbody tr:last-child > * { font-weight: 700; }
+.qe-vert > .qe-picker { padding-top: 14px; }

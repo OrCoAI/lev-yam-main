@@ -29,9 +29,9 @@
 --      "facts":    [{ "key", "label", "value", "note", "src": "quote" | "template" }],
 --      "appendix": { the quote's document columns and its content } }
 --
---  Direct writes to quotes.contracts by a 'quotes.contracts' holder still
---  work (the status select, and a client that predates this file): the
---  lockdown (73) is where contracts become writable through functions only.
+--  This file leaves direct writes to quotes.contracts open to a
+--  'quotes.contracts' holder: the lockdown (73) closes them, so 73 is applied
+--  again after this file.
 --  No prices here: the fee lines are seeded empty and typed per tier.
 -- =====================================================================
 
@@ -200,7 +200,7 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('id', 'k15', 'title', 'צילום ותיעוד האירוע',
         'text', 'הלקוח מאשר כי לב ים ו/או מי מטעמה רשאית לצלם ולתעד במהלך האירוע (צילום סטילס ו/או וידאו), לרבות את המתחם, האווירה, והמשתתפים, והכול בהתאם לדין. הלקוח נותן ללב ים אישור בלתי חוזר לעשות שימוש בצילומים לצרכי פרסום, שיווק וקידום עסקי של לב ים, לרבות באתר אינטרנט, רשתות חברתיות, חומרי פרסום והצגת תיק עבודות, ללא תמורה ללקוח. ככל שהלקוח מבקש שלא ייעשה שימוש בצילומים הכוללים צילום תקריב של אורחים מזוהים, עליו להודיע ללב ים בכתב מראש, ולב ים תפעל במידת האפשר לכבד בקשה זו.'),
       jsonb_build_object('id', 'k16', 'title', 'ביטול ודחייה',
-        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה. במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
+        'text', 'ביטול עסקה יתבצע בהתאם לדין ובכפוף להוראות תקנות הגנת הצרכן, ככל שהן חלות על ההתקשרות. דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳). במקרה של תנאי מזג אוויר קיצוניים ו/או הנחיות ביטחוניות ו/או נסיבות שאינן בשליטת לב ים, רשאית לב ים לדחות את האירוע, ובמידת האפשר יתואם מועד חלופי – ללא התחייבות מצד לב ים לזמינות.'),
       jsonb_build_object('id', 'k17', 'title', 'הפסקת האירוע',
         'text', 'לב ים רשאית להפסיק את האירוע באופן מיידי במקרה של הפרה יסודית, לרבות (אך לא רק): אלכוהול, אלימות/ריב, פגיעה בדייגים/ברכוש, חריגה משמעותית ממספר המשתתפים, רעש חריג, אי-ציות להנחיות בטיחות. לב ים רשאית להתנות את המשך קיום האירוע בכך שהאירוע מתנהל באופן סביר, שקט ובטוח, ובהתאם להנחיותיה בזמן אמת. במקרה של הפסקת האירוע, הלקוח לא יהיה זכאי להחזר כספי, ולב ים תהיה רשאית לדרוש פינוי מיידי של המתחם.'),
       jsonb_build_object('id', 'k18', 'title', 'שונות',
@@ -215,6 +215,14 @@ set contract_template = jsonb_build_object(
       jsonb_build_object('key', 'lateFee', 'label', 'דמי איחור בפינוי', 'value', '', 'note', 'לכל חצי שעה או חלק ממנה')
     ))
 where id and contract_template = '{}'::jsonb;
+
+-- One cancellation rule, the quote's (ADR 0096): a template seeded before that decision still states
+-- one of its own. Only that sentence, as it was seeded; a wording the owner changed stays.
+update quotes.settings
+set contract_template = replace(contract_template::text,
+      'ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.',
+      'דמי הביטול והתנאים לשינוי המועד הם לפי מדיניות הביטול שבהצעה המצורפת להסכם זה (נספח א׳).')::jsonb
+where id and contract_template::text like '%ביטול בתוך פחות מ-7 ימי עבודה ממועד האירוע יחייב את הלקוח בדמי ביטול בשיעור 50% מסכום ההזמנה.%';
 
 -- ---------------------------------------------------------------------
 --  3) What a contract takes from its quote
@@ -266,6 +274,32 @@ as $$
     'vat_rate', q.vat_rate, 'deposit_pct', q.deposit_pct)
 $$;
 
+-- The template's lines as a contract takes them, from the template or from a contract that has them
+-- (there beside the quote's own, which are left out). The guest limit is never under the guests the
+-- quote is for (ADR 0096): the two stand side by side in what the customer signs.
+create or replace function quotes.contract_template_facts(p_facts jsonb, p_guests text)
+returns jsonb language sql immutable
+set search_path = pg_catalog
+as $$
+  select coalesce(jsonb_agg(f || '{"src": "template"}'::jsonb
+           || case when f ->> 'key' = 'guestsCap'
+                    and case when btrim(f ->> 'value') ~ '^[0-9]{1,6}$' and btrim(p_guests) ~ '^[0-9]{1,6}$'
+                             then btrim(p_guests)::integer > btrim(f ->> 'value')::integer else false end
+                   then jsonb_build_object('value', btrim(p_guests)) else '{}'::jsonb end
+           order by ord), '[]'::jsonb)
+  from jsonb_array_elements(p_facts) with ordinality as e(f, ord)
+  where coalesce(f ->> 'src', 'template') = 'template'
+$$;
+
+-- What a contract takes from its quote: the quote as it is stored. 67 redefines
+-- this — a published quote's contract takes the version both sides approved.
+create or replace function quotes.contract_basis(q quotes.quotes)
+returns quotes.quotes language sql stable
+set search_path = pg_catalog
+as $$
+  select q
+$$;
+
 -- ---------------------------------------------------------------------
 --  4) Generating, and the owner's edit of one contract. Both are definer
 --     functions that check the caller's permission themselves and take
@@ -280,21 +314,20 @@ $$;
 --               have edited them); refresh only what the quote fills — its
 --               lines and the appendix.
 -- A contract that was already sent returns to draft either way: what was sent
--- is no longer what it says. Building reads the whole quote, so it needs
--- quotes.view as well: the appendix is the quote's details and prices.
-drop function if exists quotes.generate_contract(uuid, boolean);
-create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
-returns quotes.contracts language plpgsql security definer
+-- is no longer what it says. The building itself checks no permission: the
+-- owner's door below does, and so does whatever else calls it (67: the moment
+-- both sides agreed).
+create or replace function quotes.build_contract(p_quote uuid, p_mode text)
+returns quotes.contracts language plpgsql
 set search_path = pg_catalog, quotes
 as $$
 declare
   q     quotes.quotes;
+  b     quotes.quotes;
   c     quotes.contracts;
   t     jsonb;
   made  jsonb;
 begin
-  perform core.require('quotes.contracts');
-  perform core.require('quotes.view');
   if p_mode is null or p_mode not in ('create', 'rebuild', 'refresh') then
     raise exception 'אופן בנייה לא מוכר / طريقة إنشاء غير معروفة: %', p_mode;
   end if;
@@ -312,17 +345,16 @@ begin
   if p_mode <> 'create' and c.id is null then
     raise exception 'להצעה הזו אין הסכם עדיין / لا توجد لهذا العرض اتفاقية بعد';
   end if;
+  b := quotes.contract_basis(q);
 
   if p_mode = 'refresh' then
     if c.content ->> 'v' is distinct from '2' then
       raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
     end if;
     made := c.content || jsonb_build_object(
-      'customer', q.customer_name,
-      'facts', quotes.contract_quote_facts(q) || coalesce(
-        (select jsonb_agg(f order by ord) from jsonb_array_elements(c.content -> 'facts') with ordinality as e(f, ord)
-         where f ->> 'src' = 'template'), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'customer', b.customer_name,
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(c.content -> 'facts', b.guests),
+      'appendix', quotes.contract_appendix(b));
   else
     select s.contract_template into t from quotes.settings s where s.id;
     if t is null or t = '{}'::jsonb then
@@ -330,13 +362,11 @@ begin
     end if;
     made := jsonb_build_object(
       'v', 2,
-      'company', t -> 'company', 'customer', q.customer_name,
+      'company', t -> 'company', 'customer', b.customer_name,
       'signer', t -> 'signer', 'declaration', t -> 'declaration',
       'clauses', t -> 'clauses',
-      'facts', quotes.contract_quote_facts(q) || coalesce(
-        (select jsonb_agg(f || '{"src": "template"}'::jsonb order by ord)
-         from jsonb_array_elements(t -> 'facts') with ordinality as e(f, ord)), '[]'::jsonb),
-      'appendix', quotes.contract_appendix(q));
+      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(t -> 'facts', b.guests),
+      'appendix', quotes.contract_appendix(b));
   end if;
 
   if c.id is null then
@@ -348,6 +378,20 @@ begin
     returning * into c;
   end if;
   return c;
+end
+$$;
+
+-- The owner's door. Building reads the whole quote, so it needs quotes.view as
+-- well: the appendix is the quote's details and prices.
+drop function if exists quotes.generate_contract(uuid, boolean);
+create or replace function quotes.generate_contract(p_quote uuid, p_mode text default 'create')
+returns quotes.contracts language plpgsql security definer
+set search_path = pg_catalog, quotes
+as $$
+begin
+  perform core.require('quotes.contracts');
+  perform core.require('quotes.view');
+  return quotes.build_contract(p_quote, p_mode);
 end
 $$;
 
@@ -418,6 +462,9 @@ revoke all on function quotes.assert_contract_template(jsonb) from public, anon,
 revoke all on function quotes.check_contract_template() from public, anon, authenticated;
 revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.contract_template_facts(jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 
 revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;
 grant execute on function quotes.generate_contract(uuid, text) to authenticated;

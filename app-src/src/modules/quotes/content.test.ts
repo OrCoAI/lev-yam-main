@@ -13,6 +13,7 @@ import {
   newContent,
   openBody,
   parseAmount,
+  statusesFor,
   parsePct,
   pct,
   readDefaults,
@@ -52,6 +53,9 @@ describe('defaults', () => {
 describe('how a stored body opens', () => {
   it('a body with no lines starts as a new vertical quote', () => {
     for (const empty of [{}, { items: [] }, null, 'x']) expect(openBody(empty, D)).toEqual({ kind: 'vertical', content: newContent(D) })
+  })
+  it('an old quote that kept only its totals is not opened as a new one', () => {
+    expect(openBody({}, D, 'paid')).toEqual({ kind: 'flat' })
   })
   it('a body with lines and no layout is an old flat quote, never read as an empty one', () => {
     expect(openBody({ items: [{ desc: 'x', qty: '1', price: '' }] }, D)).toEqual({ kind: 'flat' })
@@ -296,5 +300,27 @@ describe('strictNum, the mirror of quotes.strict_num', () => {
       expect(() => contentTotals(vertical({ showVat: odd }))).toThrow()
       expect(openBody(vertical({ showVat: odd }), D).kind).toBe('unreadable')
     }
+  })
+})
+
+describe('statusesFor', () => {
+  const none = { signed: false, published: false, agreed: false }
+  const lines = { items: [{ qty: '1', price: '10' }] }
+  it('an old quote that kept only its totals does not go back to an empty draft', () => {
+    expect(statusesFor({ content: {}, status: 'sent', final_price: 5000 }, none)).not.toContain('draft')
+  })
+  it('one that nothing was ever written in does, and so does an old one with lines', () => {
+    expect(statusesFor({ content: {}, status: 'sent', final_price: null }, none)).toContain('draft')
+    expect(statusesFor({ content: lines, status: 'sent', final_price: 10 }, none)).toContain('draft')
+  })
+  it('a published quote is no draft again, and a signed one neither waits nor expires', () => {
+    const q = { content: { layout: 'verticals', items: [] }, status: 'approved', final_price: 100 } as const
+    expect(statusesFor(q, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
+    expect(statusesFor(q, { signed: true, published: true, agreed: true })).toEqual(['approved', 'declined'])
+  })
+  it('a published quote is agreed by both approvals and expires by its date, never by hand', () => {
+    const q = { content: { layout: 'verticals', items: [] }, status: 'sent', final_price: 100 } as const
+    expect(statusesFor(q, { signed: false, published: true, agreed: false })).toEqual(['sent', 'declined'])
+    expect(statusesFor({ ...q, status: 'declined' }, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
   })
 })

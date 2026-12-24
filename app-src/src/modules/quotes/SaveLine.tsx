@@ -1,5 +1,5 @@
-// The top line of a screen that saves as it goes (useSaveQueue): the way back — which asks first
-// when a change could not be saved — what the writes are doing, and "try again".
+// The top line of a screen that saves as it goes (useSaveQueue): the way back, what the
+// writes are doing, and "try again".
 import { Link } from 'react-router-dom'
 import { useQT } from './i18n'
 import type { SaveState } from './useSaveQueue'
@@ -25,14 +25,7 @@ export default function SaveLine<Row>({
   const qt = useQT()
   return (
     <div className="qe-top">
-      <Link
-        to={to}
-        className="ql-back"
-        onClick={(e) => {
-          // another screen: what is kept here, unsaved, would be dropped
-          if (saveError?.kept && !window.confirm(qt.edLeaveUnsaved)) e.preventDefault()
-        }}
-      >
+      <Link to={to} className="ql-back">
         → {back}
       </Link>
       <span className={saveError ? 'qe-save error' : 'qe-save'} role="status">

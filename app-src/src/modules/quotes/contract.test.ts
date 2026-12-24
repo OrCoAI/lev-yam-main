@@ -14,6 +14,7 @@ import {
   setFactValue,
   templateFactsOf,
   templateProblem,
+  termFacts,
   textOk,
 } from './contract'
 import type { Fact, Template } from './contract'
@@ -231,5 +232,14 @@ describe('one contract\'s lines', () => {
   })
   it('sends the template\'s lines only, value and note only', () => {
     expect(templateFactsOf(facts)).toEqual([{ key: 'cap', value: '30', note: '' }])
+  })
+})
+
+describe('the lines a signed contract carries', () => {
+  it('are the link\'s: not the customer\'s phone or e-mail, nor a line with no value', () => {
+    const f = (key: string, value: string) => ({ key, label: key, value, note: 'n' })
+    const facts = [f('customer', 'דנה'), f('phone', '050'), f('email', 'a@b'), f('fee', ''), f('grace', '  '), f('tab', '\t'), f('guests', ' 40 ')]
+    // a value of a tab is kept: the database trims spaces only, as the link and the hash do
+    expect(termFacts(facts).map((x) => x.key)).toEqual(['customer', 'tab', 'guests'])
   })
 })

@@ -49,6 +49,10 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 ## Done
 
+- 2026-12-23 (on the branch `quotes-shared-quote`, stage 8 of [the shared quote](../plans/quotes-shared-document.md)) —
+  an agreed or paid quote holds its date as a confirmed event, archived or not; a declined or expired one lets go
+  of it, and a done or settled event stays as it is (`63_quotes_spine.sql`, over 40's `quotes.project_quote`).
+  `quotes.backfill_events()` is no longer callable from the app.
 - 2026-11-23 — Landing-page photos are square (owner's call): the slideshow frame was 4:3 on
   phones, 16:10 from 800px, 16:9 from 1024px; now 1:1 everywhere, capped at 600px and 85% of
   the screen height (landscape phones), 60% of the page in print. CSS only (`css/happening.css`).

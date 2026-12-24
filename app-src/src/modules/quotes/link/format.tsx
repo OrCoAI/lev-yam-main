@@ -15,6 +15,12 @@ export function Num({ children }: { children: ReactNode }) {
   return <span className="num">{children}</span>
 }
 
+/** A value the contract wrote as text: one with no letters in it (a date, hours, a count) is a
+ *  number, isolated so the page's right-to-left order cannot turn it around. */
+export function FactText({ v }: { v: string }) {
+  return /\p{L}/u.test(v) ? <>{v}</> : <Num>{v}</Num>
+}
+
 /** An amount with its agorot whenever it has any, so the rows of a summary add up to its total. */
 export const money = (n: number): string => {
   // not a number: say so with a dash, never a made-up 0

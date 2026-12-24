@@ -8,7 +8,8 @@ import { computeTotals, VAT_RATE } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './link/types'
 import { isObject, isPlainNumber, showsVat } from './totals'
-import type { CatalogItem, QuoteRow, Vertical } from './types'
+import { STATUSES } from './types'
+import type { CatalogItem, QuoteRow, QuoteStatus, Vertical } from './types'
 
 export interface VLine {
   id: string
@@ -140,13 +141,47 @@ export type Body =
   /** a vertical body the editor cannot show as it is (readVertical) */
   | { kind: 'unreadable' }
 
-export function openBody(content: unknown, d: QuoteDefaults): Body {
-  if (isObject(content) && content.layout === 'verticals') {
+/** Built in the vertical editor (quotes.is_vertical, 71_quotes_money.sql). */
+export const isVertical = (content: unknown): content is Record<string, unknown> => isObject(content) && content.layout === 'verticals'
+
+export interface StatusFacts {
+  signed: boolean
+  published: boolean
+  /** both sides approved the latest version */
+  agreed: boolean
+}
+
+/** The statuses set by hand on a quote. A vertical quote is 'paid' when its
+ *  payments are recorded and until one is taken back, never by hand; an old one, and a signed one that
+ *  comes to 0 (no payment to record or take back), keep the manual step. A signed quote is not put
+ *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). A
+ *  published quote is agreed only by both approvals, and an agreed one waits no more (67_quotes_agreement.sql);
+ *  what makes a published quote expire is its validity date. */
+export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
+  const byHand = !isVertical(q.content) || (q.final_price === 0 && signed)
+  if (q.status === 'paid' && !byHand) return ['paid']
+  const totalsOnly = !isVertical(q.content) && !hasLines(q.content) && q.final_price !== null
+  const refused: Record<QuoteStatus, boolean> = {
+    draft: signed || published || totalsOnly,
+    sent: signed || agreed,
+    expired: signed || published,
+    approved: published && !agreed && !signed,
+    paid: !byHand,
+    declined: false,
+  }
+  return STATUSES.filter((s) => s === q.status || !refused[s])
+}
+
+export const hasLines = (content: unknown): boolean => isObject(content) && Array.isArray(content.items) && content.items.length > 0
+
+export function openBody(content: unknown, d: QuoteDefaults, status: QuoteStatus = 'draft'): Body {
+  if (isVertical(content)) {
     const read = readVertical(content)
     return read ? { kind: 'vertical', content: read } : { kind: 'unreadable' }
   }
-  // nothing was ever built in it — no lines at all: it starts as a vertical quote
-  const blank = !isObject(content) || !Array.isArray(content.items) || content.items.length === 0
+  // nothing was ever built in it — a draft with no lines at all: it starts as a vertical quote. Past
+  // a draft it is an old quote that kept only its totals (as quotes.next_step reads it).
+  const blank = status === 'draft' && !hasLines(content)
   return blank ? { kind: 'vertical', content: newContent(d) } : { kind: 'flat' }
 }
 
@@ -243,7 +278,8 @@ export type FactKey = (typeof FACT_KEYS)[number]
 export type FactError = 'hoursSame' | 'hoursBoth' | 'guestsNumber' | 'customerEmpty'
 
 /** the column each detail is kept in */
-const FACT_COL = {
+/** the column each event detail is kept in */
+export const FACT_COL = {
   customer: 'customer_name',
   contact: 'contact_person',
   phone: 'phone',

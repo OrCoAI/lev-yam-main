@@ -45,6 +45,8 @@
 .cs-sig { display: flex; flex-direction: column; gap: 0.2em; min-height: 7em; border-bottom: 1px solid var(--ink); padding-bottom: 0.4em; }
 .cs-sig small { color: var(--muted); font-size: 0.9em; }
 .cs-sig img { max-width: 100%; max-height: 5em; object-fit: contain; align-self: flex-start; margin-top: auto; }
+/* the customer's signature as drawn on the link: its strokes, fitted to the line */
+.cs-sig .sig-ink { display: block; width: 100%; max-width: 16em; height: 4.5em; margin-top: auto; }
 .cs-signed { color: var(--ok-dark); font-weight: 700; margin-top: auto; }
 .cs-clause { break-inside: avoid; }
 .cs-clause h3 { display: flex; align-items: flex-start; gap: 0.5em; font: 700 1.05em/1.4 var(--font-body); color: var(--sea-dark); }

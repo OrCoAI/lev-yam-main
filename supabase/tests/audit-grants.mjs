@@ -19,7 +19,8 @@
 // (`core` is an exposed schema), and every privilege incident in this repo's
 // history has been one of them — the escalation above, the PUBLIC-execute
 // self-grant found by the users-delete gate, and the PUBLIC-execute default on
-// the three PR-B RPCs. Grants to owners/service_role are not audited here.
+// the three PR-B RPCs. Grants to owners are not audited; `service_role` is in
+// SERVICE_ROLE_SCHEMAS alone (see the scope note).
 //
 //   node supabase/tests/audit-grants.mjs --ref <project-ref>
 //
@@ -55,8 +56,11 @@
 //  - **Missing grants.** This is one-directional: it finds privileges live has
 //    that the files do not intend. A `grant` that never ran on prod shows up as
 //    a runtime "permission denied" for staff, not as drift.
-//  - **Non-audited grantees.** Only PUBLIC/anon/authenticated; owners and
-//    service_role are out of scope by design.
+//  - **Non-audited grantees.** Only PUBLIC/anon/authenticated, and service_role
+//    in SERVICE_ROLE_SCHEMAS (what a customer-facing Edge Function runs as; the files
+//    name all it may do); owners are out of scope by design. Elsewhere
+//    service_role holds what Supabase's defaults gave it (every table born in
+//    `public`, the POS ones among them), which no file declares.
 //
 // NOTE ON PRECISION: functions are compared by NAME, not by overload signature.
 // This repo revokes across all overloads of a name, so name-level is the right
@@ -80,6 +84,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const SUMMARY_ONLY = process.argv.includes('--summary') || (!!process.env.CI && !process.argv.includes('--detail'));
 
 const GRANTEES = ['PUBLIC', 'anon', 'authenticated'];
+const SERVICE_ROLE_SCHEMAS = ['quotes']; // the `quote-link` function (ADR 0083)
 
 // `all` expanded per object kind, so the sentinel never leaks into a privilege
 // set (where a later targeted revoke could not remove it).
@@ -321,6 +326,9 @@ for (const ev of events) {
 // -------------------------------------------------------------- live ----
 const schemaList = [...schemas].map((s) => `'${s}'`).join(',');
 const granteeList = GRANTEES.map((g) => `'${g}'`).join(',');
+const serviceSchemaList = SERVICE_ROLE_SCHEMAS.map((s) => `'${s}'`).join(',');
+const audited = `(coalesce(r.rolname, 'PUBLIC') in (${granteeList})
+          or (r.rolname = 'service_role' and n.nspname in (${serviceSchemaList})))`;
 
 const query = `
   select 'function' as kind, n.nspname as sch, p.proname as name,
@@ -330,7 +338,7 @@ const query = `
     cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
     left join pg_roles r on r.oid = a.grantee
    where n.nspname in (${schemaList})
-     and coalesce(r.rolname, 'PUBLIC') in (${granteeList})
+     and ${audited}
   union all
   select case c.relkind when 'S' then 'sequence' else 'table' end, n.nspname, c.relname,
          coalesce(r.rolname, 'PUBLIC'), a.privilege_type
@@ -341,7 +349,7 @@ const query = `
     left join pg_roles r on r.oid = a.grantee
    where c.relkind in ('r','v','m','S')
      and n.nspname in (${schemaList})
-     and coalesce(r.rolname, 'PUBLIC') in (${granteeList})
+     and ${audited}
 `;
 
 async function runSql(sqlText) {
