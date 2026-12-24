@@ -84,6 +84,7 @@ declare
   amount   numeric;
   day      date;
   changed  boolean := false;
+  has_cost boolean;
 begin
   select * into c from quotes.contracts k where k.quote_id = q.id;
   select * into link from quotes.share_links l where l.quote_id = q.id;
@@ -109,12 +110,17 @@ begin
   elsif stage = 'declined' then
     who := 'none'; step := 'declined';
   elsif stage = 'paid' then
-    if old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null) then
+    -- done only when Lev Yam closed it (71, ADR 0099)
+    if q.closed_at is not null then
       who := 'done'; step := 'done';
-    elsif q.event_date > today then
-      who := 'later'; step := 'expenses_later'; day := q.event_date;
     else
-      step := 'expenses';
+      has_cost := old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null);
+      if q.event_date > today then
+        who := 'later'; day := q.event_date;
+        step := case when has_cost then 'close_later' else 'expenses_later' end;
+      else
+        step := case when has_cost then 'close' else 'expenses' end;
+      end if;
     end if;
 
   elsif old_form then

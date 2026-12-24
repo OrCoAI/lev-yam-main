@@ -129,3 +129,4 @@ implementation choices stay in their plan files; an ADR is for a decision that c
 - [0096 — The contract follows the quote on guests and cancellation; empty fees only warn; Lev Yam's approval needs the contracts permission](0096-the-contract-follows-the-quote-on-guests-and-cancellation-empty-fees-only-warn.md) — 2026-12-23
 - [0097 — A contract can close with Lev Yam's signature alone, by the owner role only](0097-a-contract-can-close-with-lev-yams-signature-alone-owner-role-only.md) — 2026-12-23
 - [0098 — Preparations leave the quotes module; a version is published only when something changed](0098-preparations-leave-the-quotes-module-a-version-needs-a-change.md) — 2026-12-24
+- [0099 — A paid quote is closed by hand; a recorded payment can be corrected in one step](0099-a-paid-quote-is-closed-by-hand-and-a-recorded-payment-can-be-corrected.md) — 2026-12-24

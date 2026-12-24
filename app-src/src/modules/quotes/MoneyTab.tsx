@@ -95,7 +95,7 @@ export default function MoneyTab({ quoteId, books, canWrite }: { quoteId: string
 
       {VERTICALS.map((v) => {
         const mine = money.expenses.filter((x) => x.vertical === v)
-        const kind = open?.v === v ? open.kind : null
+        const kind = canWrite && open?.v === v ? open.kind : null
         return (
           <section key={v} className="qe-card qe-vert" data-v={v}>
             <div className="qe-vert-head">
@@ -143,7 +143,7 @@ export default function MoneyTab({ quoteId, books, canWrite }: { quoteId: string
                 </button>
               </div>
             )}
-            {open?.v === v && open.kind === 'add' && (
+            {kind === 'add' && open?.kind === 'add' && (
               <MoneyFields
                 whatMax={80}
                 today={today}

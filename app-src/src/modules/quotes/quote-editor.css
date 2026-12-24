@@ -273,7 +273,6 @@
 /* a date and what sets it: one under the other on a phone, where a date field keeps a width of its own */
 .qe-date { display: grid; gap: 10px; }
 .qe-date > * { min-height: 44px; }
-.qe-date input[type='date'] { -webkit-appearance: none; appearance: none; max-width: 100%; box-sizing: border-box; }
 @media (min-width: 640px) {
   .qe-btns { grid-template-columns: repeat(2, minmax(160px, max-content)); }
   .qe-date { grid-template-columns: minmax(180px, 240px) max-content; align-items: end; }

@@ -105,7 +105,7 @@ function mockStep(row: Row): NextStep {
       rev: JSON.stringify([q, contract, version, link]), ...more })
   if (q.archived) return say('none', 'archived')
   if (stage === 'declined') return say('none', 'declined')
-  if (stage === 'paid') return old ? say('done', 'done') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
+  if (stage === 'paid') return q.closed_at ? say('done', 'done') : old ? say('us', 'close') : ahead ? say('later', 'expenses_later') : say('us', 'expenses')
   if (stage === 'expired') return old ? say('none', 'expired_old') : say('us', 'extend', { day: q.valid_until })
   if (stage === 'signed' || (old && stage === 'agreed'))
     return ahead ? say('later', 'collect_later', { amount: q.final_price }) : say('us', old ? 'collect_old' : 'balance', { amount: q.final_price, late: past })
@@ -230,7 +230,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const defaults: Record<string, Row> = {
       quotes: {
         status: 'draft', archived: false, event_confirmed: false, notes: '',
-        content: {}, sent_date: null, paid_date: null, lead_source_id: null,
+        content: {}, sent_date: null, paid_date: null, closed_at: null, lead_source_id: null,
         issue_date: today, quote_number: `LY-MOCK-${String(++seq)}`,
       },
       entries: {
@@ -437,6 +437,13 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
         Object.assign(link, { token: token(), enabled: true, replaced_at: new Date().toISOString(), seen_version: null, seen_at: null })
       else return json({ message: 'פעולה לא מוכרת' }, 400)
       return json(link)
+    }
+    if (rpc[1] === 'set_closed') {
+      const body = (await req.json()) as { p_quote: string; p_closed: boolean }
+      const quote = db.quotes.find((r) => r.id === body.p_quote)
+      if (!quote) return json({ message: 'ההצעה לא נמצאה' }, 400)
+      quote.closed_at = body.p_closed ? new Date().toISOString() : null
+      return json(quote)
     }
     if (rpc[1] === 'extend_validity') {
       const body = (await req.json()) as { p_quote: string; p_until: string }

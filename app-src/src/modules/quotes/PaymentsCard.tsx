@@ -4,7 +4,7 @@
 // balance is recorded only in full. Taking a recording back is a reversal in the books. The
 // quote's own status follows ('paid' once nothing is left), so every write reads it again.
 import { useState } from 'react'
-import { recordPayment, voidPayment } from './api'
+import { correctPayment, recordPayment, voidPayment } from './api'
 import { formatDate } from './format'
 import { useFT } from '../finance/i18n'
 import { useQT } from './i18n'
@@ -30,7 +30,8 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
   const today = useIsraelToday()
   const { money, error, run } = books
   const busy = books.busy || !ready
-  const [open, setOpen] = useState<PaymentKind | null>(null)
+  // the one form open: the kind being recorded, or the id of the payment being put right
+  const [open, setOpen] = useState<string | null>(null)
 
   if (!money) return <section className="qe-card muted">{error ? <DbError text={error} /> : qt.loading}</section>
 
@@ -60,6 +61,24 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
         // the balance waits for the deposit; until then it is what the deposit would leave
         const waits = !isDeposit && money.deposit > 0 && money.payments.length === 0
         const owed = isDeposit ? money.deposit : waits ? money.left - money.deposit : money.left
+        // a balance is recorded only in full
+        const form = { fixed: !isDeposit, today, busy, extra: { label: qt.pyRef, max: 40 }, onCancel: () => setOpen(null) }
+        // the balance is taken back before the deposit it follows
+        const held = isDeposit && money.payments.length > 1
+        if (paid && open === paid.id && canWrite && money.open && !held) {
+          return (
+            <MoneyFields
+              key={paid.id}
+              {...form}
+              title={<>{qt.pyFix} · {label}</>}
+              amount={paid.amount}
+              was={{ day: paid.date, method: paid.method, extra: paid.reference }}
+              max={money.left + paid.amount}
+              saveLabel={qt.pyFixSave}
+              onSave={(d) => void write(() => correctPayment(paid.id, d.amount, d.day, d.method, d.extra))}
+            />
+          )
+        }
         if (paid) {
           return (
             <div key={kind} className="qe-money-row">
@@ -74,22 +93,29 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
                     {qt.pyInstead} <Nis n={money.deposit} />. {qt.pyMoved}
                   </p>
                 )}
+                {canWrite && held && <p className="qe-line-meta">{qt.pyHeld}</p>}
               </div>
               <div className="qe-row">
                 <b><Nis n={paid.amount} /></b>
                 <span className="qe-ap-ok">{qt.pyReceived}</span>
                 {canWrite && (
-                  <button
-                    type="button"
-                    className="btn-ghost qe-sm qe-danger"
-                    // the balance is taken back before the deposit it follows
-                    disabled={busy || (isDeposit && money.payments.length > 1)}
-                    onClick={() => {
-                      if (confirm(qt.pyVoidConfirm)) void write(() => voidPayment(paid.id))
-                    }}
-                  >
-                    {qt.pyVoid}
-                  </button>
+                  <>
+                    {money.open && (
+                      <button type="button" className="btn-ghost qe-sm" disabled={busy || held} onClick={() => setOpen(paid.id)}>
+                        {qt.pyFix}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-ghost qe-sm qe-danger"
+                      disabled={busy || held}
+                      onClick={() => {
+                        if (confirm(qt.pyVoidConfirm)) void write(() => voidPayment(paid.id))
+                      }}
+                    >
+                      {qt.pyVoid}
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -101,16 +127,12 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
           return (
             <MoneyFields
               key={kind}
+              {...form}
               title={<>{label} · {qt.pyToCollect} <Nis n={owed} /></>}
               amount={owed}
-              fixed={!isDeposit}
               max={money.left}
-              today={today}
-              busy={busy}
               confirmLabel={qt.pyChecked}
               saveLabel={qt.pySave}
-              extra={{ label: qt.pyRef, max: 40 }}
-              onCancel={() => setOpen(null)}
               onSave={(d) => void write(() => recordPayment(row.id, kind, d.amount, d.day, d.method, d.extra))}
             />
           )

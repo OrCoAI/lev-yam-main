@@ -290,6 +290,10 @@ button.q-pill:hover:not(:disabled) { filter: brightness(0.96); }
 .modal-field { display: grid; gap: 5px; font-size: 0.85rem; color: var(--muted); }
 .modal-field input, .modal-field select, .modal-field textarea, .ql-field input, .ql-lead-input { border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; font-size: 0.95rem; background: #fff; color: var(--ink); }
 .modal-field input:focus, .modal-field select:focus, .modal-field textarea:focus, .ql-field input:focus, .ql-lead-input:focus { outline: 2px solid var(--sea); border-color: var(--sea); }
+.modal-field :is(input, select) { width: 100%; min-width: 0; height: 44px; font-family: inherit; }
+/* a date box is the size of the text boxes beside it: an iPhone gives it a width and a height of its own */
+:is(.modal-field, .qe-field, .qe-fact) input[type='date'] { -webkit-appearance: none; appearance: none; height: 44px; max-width: 100%; }
+:is(.modal-field, .qe-field, .qe-fact) input[type='date']::-webkit-date-and-time-value { text-align: start; margin: 0; }
 .modal-actions { display: flex; gap: 8px; justify-content: flex-start; margin-top: 4px; }
 
 /* ── Settings modal ─────────────────────────────────────────────────── */

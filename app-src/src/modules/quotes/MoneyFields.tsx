@@ -23,6 +23,8 @@ interface Props {
   whatMax?: number
   /** the amount expected, filled in; none for an expense */
   amount?: number
+  /** a record being put right: what it says now */
+  was?: { day: string; method: FinancePaymentMethod; extra: string }
   /** the amount is a fact, not a choice: a balance is recorded only in full */
   fixed?: boolean
   max?: number
@@ -36,10 +38,10 @@ interface Props {
   onCancel: () => void
 }
 
-export default function MoneyFields({ title, whatMax, amount, fixed, max, today, busy, confirmLabel, saveLabel, extra, onSave, onCancel }: Props) {
+export default function MoneyFields({ title, whatMax, amount, was, fixed, max, today, busy, confirmLabel, saveLabel, extra, onSave, onCancel }: Props) {
   const qt = useQT()
   const ft = useFT()
-  const [d, setD] = useState({ what: '', amount: amount === undefined ? '' : String(amount), day: today, method: '' as FinancePaymentMethod | '', extra: '' })
+  const [d, setD] = useState({ what: '', amount: amount === undefined ? '' : String(amount), day: was?.day ?? today, method: (was?.method ?? '') as FinancePaymentMethod | '', extra: was?.extra ?? '' })
   const set = (patch: Partial<typeof d>) => setD((was) => ({ ...was, ...patch }))
 
   const submit = (e: FormEvent) => {

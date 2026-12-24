@@ -157,7 +157,8 @@ export interface StatusFacts {
  *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). A
  *  published quote is agreed only by both approvals, and an agreed one waits no more (67_quotes_agreement.sql);
  *  what makes a published quote expire is its validity date. */
-export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
+export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price' | 'closed_at'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
+  if (q.closed_at) return [q.status]
   const byHand = !isVertical(q.content) || (q.final_price === 0 && signed)
   if (q.status === 'paid' && !byHand) return ['paid']
   const totalsOnly = !isVertical(q.content) && !hasLines(q.content) && q.final_price !== null
