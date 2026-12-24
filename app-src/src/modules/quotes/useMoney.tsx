@@ -2,9 +2,7 @@
 // once for its two tabs: read each time one of them opens; every write answers with the money as it
 // then stands.
 import { useEffect, useRef, useState } from 'react'
-import { useI18n } from '../../lib/i18n'
 import { getMoney } from './api'
-import { whyIn } from './link/store'
 import type { QuoteMoney } from './types'
 
 export type Money = ReturnType<typeof useMoney>
@@ -57,14 +55,4 @@ export function useMoney(quoteId: string, at: string | null) {
   }
 
   return { money, error, busy, run }
-}
-
-/** The database's reason, in the screen's language. */
-export function MoneyError({ text }: { text: string }) {
-  const { lang } = useI18n()
-  return (
-    <p className="qe-error" role="alert">
-      {whyIn(lang, text)}
-    </p>
-  )
 }

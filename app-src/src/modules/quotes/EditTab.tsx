@@ -1,8 +1,8 @@
 // The edit tab of the quote screen: the event details, a card per vertical with its lines, and
 // the price summary. Every change is handed up at once (QuoteEditor saves it); nothing here
 // keeps a copy of the quote. One form is open at a time. Layout from the owner's approved mock.
-import { useState } from 'react'
-import type { FormEvent, InputHTMLAttributes } from 'react'
+import { useEffect, useState } from 'react'
+import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
 import {
   DESC_MAX,
   FACT_KEYS,
@@ -25,12 +25,14 @@ import {
   vatPercent,
 } from './content'
 import type { FactKey, LineDraft, VLine, VerticalContent } from './content'
+import { InlineThread, type Talking } from './Conversation'
 import { useQT } from './i18n'
-import { Each, Minus, Nis, Num } from './link/format'
-import { ChatIcon, IMG, PenIcon, Wave } from './link/icons'
+import { Each, Minus, Nis } from './link/format'
+import { IMG, PenIcon, Wave } from './link/icons'
 import { lineTotal } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './types'
+import { reveal, type Focus } from './reveal'
 import type { TalkThread } from './talk'
 import { factValue, requestValue } from './factview'
 import type { CatalogItem, ChangeRequestRow, LeadSource, QuoteRow, RequestField, Vertical } from './types'
@@ -189,12 +191,16 @@ function LineForm({
   )
 }
 
-/** What the customer asked and wrote, as the editing tab marks it: a request beside its detail, a
- *  count on a line with a thread. Deciding and answering happen in the שיחה tab. */
+/** What the customer asked and wrote, where it is about: a request beside its detail (decided in the
+ *  שיחה tab), a conversation under its line, read and answered here. */
 export interface EditAsks {
   requests: ChangeRequestRow[]
   threads: TalkThread[]
-  onThread: (anchor: string) => void
+  canManage: boolean
+  talking: Talking
+  /** none of the screen's own writes is on its way */
+  ready: boolean
+  onRequests: () => void
 }
 
 /** A detail the customer asked to change: the value asked for; a tap opens the requests. */
@@ -208,10 +214,10 @@ function Asked({ r, onOpen }: { r: ChangeRequestRow | undefined; onOpen: () => v
   )
 }
 
-function Line({ line, onEdit, thread, onThread }: { line: VLine; onEdit?: () => void; thread?: TalkThread; onThread?: () => void }) {
+function Line({ line, onEdit, talk }: { line: VLine; onEdit?: () => void; talk?: ReactNode }) {
   const qt = useQT()
   return (
-    <div className="qe-line">
+    <div className="qe-line" id={`ed-${line.id}`}>
       <div className="qe-line-top">
         <div>
           <div className="qe-line-name">{line.name}</div>
@@ -225,22 +231,14 @@ function Line({ line, onEdit, thread, onThread }: { line: VLine; onEdit?: () => 
         <span className="qe-line-meta">
           <Each qty={line.qty} price={line.price} />
         </span>
-        <span className="qe-row">
-          {thread && onThread && (
-            <button type="button" className="qe-cbtn" aria-label={qt.tkToThread(thread.msgs.length)} onClick={onThread}>
-              <ChatIcon />
-              <Num>{thread.msgs.length}</Num>
-              {thread.newCount > 0 && <span className="badge qe-badge-new">{qt.tkNew}</span>}
-            </button>
-          )}
-          {onEdit && (
-            <button type="button" className="qe-cbtn" onClick={onEdit}>
-              <PenIcon />
-              <span>{qt.edit}</span>
-            </button>
-          )}
-        </span>
+        {onEdit && (
+          <button type="button" className="qe-cbtn" onClick={onEdit}>
+            <PenIcon />
+            <span>{qt.edit}</span>
+          </button>
+        )}
       </div>
+      {talk}
     </div>
   )
 }
@@ -347,6 +345,7 @@ export default function EditTab({
   onRow,
   onContent,
   asks,
+  focus,
 }: {
   row: QuoteRow
   content: VerticalContent
@@ -359,14 +358,22 @@ export default function EditTab({
   onRow: (patch: Partial<QuoteRow>) => void
   onContent: (next: VerticalContent) => void
   asks?: EditAsks
+  /** the line to bring into view when the tab opens (a jump from its conversation) */
+  focus: Focus | null
 }) {
   const qt = useQT()
+  useEffect(() => {
+    if (focus?.to) reveal(`ed-${focus.to}`)
+  }, [focus])
   const [open, setOpen] = useState<Open>(null)
   const close = () => setOpen(null)
   // a quote that locks while a form is open (its status set to paid, say) closes the form with it
   const isOpen = (kind: NonNullable<Open>['kind'], of: string) => !locked && open?.kind === kind && open.of === of
   const pickable = leads.filter((l) => l.active || l.id === row.lead_source_id)
   const full = content.items.length >= MAX_LINES
+  const talkOf = (t: TalkThread | undefined) =>
+    asks && t && <InlineThread key={t.anchor} t={t} quoteId={row.id} canManage={asks.canManage} ready={asks.ready} talking={asks.talking} />
+  const general = talkOf(asks?.threads.find((t) => t.anchor === 'general'))
 
   const pick = (vertical: Vertical, item: CatalogItem) => {
     const id = newLineId()
@@ -400,7 +407,7 @@ export default function EditTab({
               <div key={k} className="qe-fact">
                 <span className="qe-fact-l">{qt.fact[k]}</span>
                 <span className="qe-fact-v">{factValue(k, row, leads)}</span>
-                {asks && <Asked r={asks.requests.find((x) => x.field === (k as string))} onOpen={() => asks.onThread('requests')} />}
+                {asks && <Asked r={asks.requests.find((x) => x.field === (k as string))} onOpen={asks.onRequests} />}
                 {!locked && (k !== 'lead' || pickable.length > 0) && (
                   <button type="button" className="qe-pen" aria-label={qt.factEdit(qt.fact[k])} onClick={() => setOpen({ kind: 'fact', of: k })}>
                     <PenIcon />
@@ -411,6 +418,13 @@ export default function EditTab({
           )}
         </div>
       </section>
+
+      {general && (
+        <section className="qe-card">
+          <h2 className="qe-h">{qt.tkGeneral}</h2>
+          {general}
+        </section>
+      )}
 
       <h2 className="qe-h qe-grp">{qt.edBreakdown}</h2>
       {VERTICALS.map((v) => {
@@ -445,8 +459,7 @@ export default function EditTab({
                   key={l.id}
                   line={l}
                   onEdit={locked ? undefined : () => setOpen({ kind: 'line', of: l.id })}
-                  thread={asks?.threads.find((t) => t.lineId === l.id)}
-                  onThread={asks ? () => asks.onThread(`line:${l.id}`) : undefined}
+                  talk={talkOf(asks?.threads.find((t) => t.lineId === l.id))}
                 />
               ),
             )}

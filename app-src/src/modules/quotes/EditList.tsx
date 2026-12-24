@@ -36,6 +36,7 @@ export default function EditList<T>({
   addLabel,
   onChange,
   rowClass = 'qe-line',
+  rowId,
   row,
   form,
 }: {
@@ -49,6 +50,8 @@ export default function EditList<T>({
   addLabel: string
   onChange: (next: T[]) => void
   rowClass?: string
+  /** the row's own id on the page, for a jump to it */
+  rowId?: (item: T) => string
   row: (item: T, index: number) => ReactNode
   form: (f: ItemForm<T>) => ReactNode
 }) {
@@ -67,7 +70,7 @@ export default function EditList<T>({
         canEdit && open === idOf(item) ? (
           <Fragment key={idOf(item)}>{form({ item, index: i, done, cancel })}</Fragment>
         ) : (
-          <div key={idOf(item)} className={rowClass}>
+          <div key={idOf(item)} id={rowId?.(item)} className={rowClass}>
             {row(item, i)}
             {canEdit && still && (
               <div className="qe-line-foot">

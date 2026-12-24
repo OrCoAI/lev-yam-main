@@ -280,6 +280,14 @@ as $$
                  where q.id = p_quote and v.doc is distinct from quotes.version_doc(q))
 $$;
 
+-- A published quote whose latest version both sides have not approved: its contract is neither signed nor refreshed.
+create or replace function quotes.awaits_agreement(p_quote uuid)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select exists (select 1 from quotes.quote_versions v where v.quote_id = p_quote) and not quotes.is_agreed(p_quote)
+$$;
+
 -- Why a contract cannot be signed now, in Lev
 -- Yam's words, or null: the quote is off or already paid (signing would bring
 -- it, its event and its money back), it holds changes not published (an edit, a
@@ -320,10 +328,30 @@ begin
   perform core.require('quotes.view');
   select * into c from quotes.contracts where id = p_contract;
   if not found or c.status = 'signed'
-     or (exists (select 1 from quotes.quote_versions v where v.quote_id = c.quote_id) and not quotes.is_agreed(c.quote_id)) then
+     or quotes.awaits_agreement(c.quote_id) then
     return null;
   end if;
   return quotes.sign_blocker(c);
+end
+$$;
+
+-- For the contract screen: refreshing this contract from its quote would change it. False when it is
+-- signed, on the previous template, or waits for both sides to agree again: nothing is refreshed then.
+create or replace function quotes.contract_stale(p_contract uuid)
+returns boolean language plpgsql stable security definer
+set search_path = pg_catalog, quotes
+as $$
+declare
+  c quotes.contracts;
+begin
+  perform core.require('quotes.view');
+  select * into c from quotes.contracts where id = p_contract;
+  if not found or c.status = 'signed' or c.content ->> 'v' is distinct from '2'
+     or quotes.awaits_agreement(c.quote_id) then
+    return false;
+  end if;
+  return (select c.content is distinct from quotes.refreshed_content(c.content, quotes.contract_basis(q))
+          from quotes.quotes q where q.id = c.quote_id);
 end
 $$;
 
@@ -507,7 +535,7 @@ begin
   if c.updated_at is distinct from p_seen then
     raise exception 'ההסכם השתנה מאז שנפתח — טענו את הדף מחדש / تغيّرت الاتفاقية منذ فتحها — أعيدوا تحميل الصفحة';
   end if;
-  if exists (select 1 from quotes.quote_versions v where v.quote_id = qid) and not quotes.is_agreed(qid) then
+  if quotes.awaits_agreement(qid) then
     raise exception 'להצעה שפורסמה נחתם הסכם כששני הצדדים אישרו את הגרסה האחרונה / يُوقَّع اتفاق العرض المنشور عندما يوافق الطرفان على النسخة الأخيرة';
   end if;
   if quotes.sign_blocker(c) is not null then
@@ -603,9 +631,12 @@ revoke all on function quotes.sig_strokes(jsonb) from public, anon, authenticate
 revoke all on function quotes.owner_signature_ok(text) from public, anon, authenticated;
 revoke all on function quotes.money_rules() from public, anon, authenticated;
 revoke all on function quotes.unpublished_changes(uuid) from public, anon, authenticated;
+revoke all on function quotes.awaits_agreement(uuid) from public, anon, authenticated;
 revoke all on function quotes.sign_blocker(quotes.contracts) from public, anon, authenticated;
 revoke all on function quotes.contract_gaps() from public, anon, authenticated;
 grant execute on function quotes.contract_gaps() to authenticated;
+revoke all on function quotes.contract_stale(uuid) from public, anon, authenticated;
+grant execute on function quotes.contract_stale(uuid) to authenticated;
 revoke all on function quotes.contract_sign_blocker(uuid) from public, anon, authenticated;
 grant execute on function quotes.contract_sign_blocker(uuid) to authenticated;
 revoke all on function quotes.sign_contract(quotes.contracts, text, text, integer, text, jsonb, text, inet, text, text, uuid) from public, anon, authenticated;

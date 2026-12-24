@@ -235,7 +235,10 @@ as $$
       from quotes.change_requests r where r.quote_id = p_quote and r.status = 'pending'), '[]'::jsonb),
     'changed', exists (
       select 1 from quotes.change_requests r
-      where r.quote_id = p_quote and r.status = 'accepted' and r.decided_at >= (select published_at from v)),
+      where r.quote_id = p_quote and r.status = 'accepted' and r.decided_at >= (select published_at from v)
+        -- and the quote still holds it: set back since, there is no next version to promise
+        and quotes.request_value(r.field, r.value_a, r.value_b)
+            = (select btrim(coalesce(quotes.version_doc(q) ->> r.field, '')) from quotes.quotes q where q.id = p_quote)),
     'canRequest', p_open and exists (select 1 from quotes.quotes q where q.id = p_quote and q.status = 'sent'))
 $$;
 

@@ -11,7 +11,6 @@ import type {
   AttachableExpense,
   CatalogItem,
   ChangeRequestRow,
-  ChecklistItem,
   CommentRow,
   ContractHead,
   ContractRow,
@@ -131,8 +130,6 @@ export async function updateQuote(id: string, patch: Partial<QuoteRow>): Promise
 export const setQuoteStatus = (id: string, status: QuoteStatus) => updateQuote(id, { status })
 export const setQuoteNotes = (id: string, notes: string) => updateQuote(id, { notes })
 export const setQuoteArchived = (id: string, archived: boolean) => updateQuote(id, { archived })
-export const setChecklist = (id: string, prep_checklist: ChecklistItem[]) =>
-  updateQuote(id, { prep_checklist })
 
 export async function deleteQuote(id: string): Promise<void> {
   // A signed contract blocks this at the DB level (legal record) — the trigger's
@@ -193,8 +190,6 @@ async function updateSettings(patch: Partial<QuoteSettings>): Promise<void> {
   assertWritten(data)
 }
 
-export const saveDefaultChecklist = (items: string[]) => updateSettings({ default_prep_checklist: items })
-
 /** The contract template; the database refuses one that is not its shape (needs quotes.settings). */
 export const saveContractTemplate = (template: Template) =>
   updateSettings({ contract_template: template as unknown as Record<string, unknown> })
@@ -222,6 +217,8 @@ export interface Sharing {
   link: ShareLinkRow | null
   /** the "what changed" note of the next version, written from the changes; '' when there are none */
   autoNote: string
+  /** a new version would hold something new (quotes.publish_due); the database refuses one that would not */
+  due: boolean
   /** the approvals of that version (67_quotes_agreement.sql): an older version's no longer count */
   approvals: ApprovalRow[]
   /** why that version cannot be approved now, in the database's words (quotes.approve_blocker); null when it can */
@@ -231,7 +228,7 @@ export interface Sharing {
 }
 
 export async function getSharing(quoteId: string): Promise<Sharing> {
-  const [v, l, a, u, g, d] = await Promise.all([
+  const [v, l, a, u, g, d, p] = await Promise.all([
     quotes()
       .from('quote_versions')
       .select('id, quote_id, version, change_note, published_at')
@@ -243,14 +240,16 @@ export async function getSharing(quoteId: string): Promise<Sharing> {
     quotes().rpc('approve_blocker', { p_quote: quoteId }),
     quotes().rpc('contract_gaps'),
     quotes().rpc('version_changes', { p_quote: quoteId }),
+    quotes().rpc('publish_due', { p_quote: quoteId }),
   ])
-  for (const res of [v, l, a, u]) if (res.error) throw new Error(res.error.message)
+  for (const res of [v, l, a, u, p]) if (res.error) throw new Error(res.error.message)
   const latest = (v.data?.[0] as QuoteVersionRow | undefined) ?? null
   return {
     latest,
     link: (l.data as ShareLinkRow | null) ?? null,
     approvals: ((a.data ?? []) as ApprovalRow[]).filter((r) => r.version === latest?.version),
     blocker: typeof u.data === 'string' ? u.data : null,
+    due: p.data === true,
     // advice only, both: without them the tab still works
     autoNote: d.data ? whatChanged(d.data as VersionChanges) : '',
     gaps: (g.data as Sharing['gaps'] | null) ?? { fees: [], signature: false },
@@ -442,6 +441,13 @@ export async function getSignBlocker(contractId: string): Promise<string | null>
   const { data, error } = await quotes().rpc('contract_sign_blocker', { p_contract: contractId })
   if (error) throw new Error(error.message)
   return typeof data === 'string' ? data : null
+}
+
+/** Refreshing this contract from its quote would change it. */
+export async function getContractStale(contractId: string): Promise<boolean> {
+  const { data, error } = await quotes().rpc('contract_stale', { p_contract: contractId })
+  if (error) throw new Error(error.message)
+  return data === true
 }
 
 /** Lev Yam records the paper signature, with the file just uploaded; the contract as it now stands. */

@@ -5,29 +5,23 @@ import { useQT } from './i18n'
 import type { QuotesStrings } from './i18n'
 import type { LeadSource, NextStep, QuoteRow } from './types'
 
+// What opens a quote: who, when, how many, what, and from where. The rest is filled on the quote itself.
 const EMPTY = {
   customer_name: '',
-  contact_person: '',
-  phone: '',
-  email: '',
   event_type: '',
   event_date: '',
   guests: '',
-  // the usual hours of an event, so most quotes need no typing here
-  hours: '09:00–16:00',
   lead_source_id: '',
 }
 type FormState = typeof EMPTY
+// not asked here: filled on the quote, the hours starting from an event's usual ones
+const LATER = { contact_person: '', phone: '', email: '', hours: '09:00–16:00' }
 
 const FIELDS: { key: keyof FormState; label: keyof QuotesStrings; type?: string; required?: boolean }[] = [
   { key: 'customer_name', label: 'fCustomer', required: true },
-  { key: 'contact_person', label: 'fContact' },
-  { key: 'phone', label: 'fPhone', type: 'tel' },
-  { key: 'email', label: 'fEmail', type: 'email' },
-  { key: 'event_type', label: 'fEventType' },
   { key: 'event_date', label: 'fEventDate', type: 'date' },
   { key: 'guests', label: 'fGuests', type: 'number' },
-  { key: 'hours', label: 'fHours' },
+  { key: 'event_type', label: 'fEventType' },
 ]
 
 export default function NewQuoteModal({
@@ -66,7 +60,7 @@ export default function NewQuoteModal({
     }
     setSaving(true)
     try {
-      const created = await createQuote(form)
+      const created = await createQuote({ ...form, ...LATER })
       onCreated(created.id)
     } catch (e) {
       alert((e as Error).message)
@@ -85,8 +79,6 @@ export default function NewQuoteModal({
             {f.required ? ' *' : ''}
             <input
               type={f.type ?? 'text'}
-              // a range in a right-to-left field would read backwards
-              {...(f.key === 'hours' && { dir: 'ltr', style: { textAlign: 'end' } })}
               value={form[f.key]}
               onChange={(e) => setForm((prev) => ({ ...prev, [f.key]: e.target.value }))}
               autoFocus={f.key === 'customer_name'}

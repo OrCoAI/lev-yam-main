@@ -100,7 +100,7 @@ function mockStep(row: Row): NextStep {
   const past = q.event_date !== null && q.event_date < today
   const stage: Stage = ['draft', 'sent', 'approved'].includes(q.status) && contract?.status === 'signed' ? 'signed' : stageOfStatus(q.status)
   const say = (who: Turn, step: StepKey, more: Partial<NextStep> = {}): NextStep =>
-    ({ id: q.id, stage, who, step, late: false, on: ['agreed', 'signed', 'paid'].includes(stage), unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status),
+    ({ id: q.id, stage, who, step, late: false, unseen: 0, day: q.event_date, amount: null, version, agreed: version !== null && ['approved', 'paid'].includes(q.status),
       gap: null, seen: (link?.seen_version as number | null | undefined) ?? null,
       rev: JSON.stringify([q, contract, version, link]), ...more })
   if (q.archived) return say('none', 'archived')
@@ -230,7 +230,7 @@ async function handleRest(table: string, req: Request, params: URLSearchParams):
     const defaults: Record<string, Row> = {
       quotes: {
         status: 'draft', archived: false, event_confirmed: false, notes: '',
-        content: {}, prep_checklist: [], sent_date: null, paid_date: null, lead_source_id: null,
+        content: {}, sent_date: null, paid_date: null, lead_source_id: null,
         issue_date: today, quote_number: `LY-MOCK-${String(++seq)}`,
       },
       entries: {
@@ -414,6 +414,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       return json(v)
     }
     if (rpc[1] === 'version_changes') return json(null)
+    if (rpc[1] === 'publish_due' || rpc[1] === 'contract_stale') return json(true)
     if (rpc[1] === 'contract_gaps') return json({ fees: ['דמי ניקיון חריג'], signature: false })
     if (rpc[1] === 'set_share_link') {
       const body = (await req.json()) as { p_quote: string; p_action: string }

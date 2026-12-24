@@ -16,7 +16,6 @@
 --           later     nobody's now; it comes back by itself on a day
 --           done      nothing is left
 --           none      not active
---    on     the event is on (63, holds_date): its preparations list is open
 --    gap    the customer has another version than Lev Yam sees, or null:
 --           changed   it was changed since it was published (68)
 --           unseen    a new version was published and they have not opened it on their
@@ -201,7 +200,7 @@ begin
     end if;
   end if;
 
-  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'on', quotes.holds_date(q), 'unseen', n,
+  return jsonb_build_object('id', q.id, 'stage', stage, 'who', who, 'step', step, 'late', coalesce(late, false), 'unseen', n,
                             'day', day, 'amount', case when p_money then amount end, 'version', ver,
                             -- both sides approved it: the statuses offered by hand follow (67)
                             'agreed', agreed,

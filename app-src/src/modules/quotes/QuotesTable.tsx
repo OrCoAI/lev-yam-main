@@ -1,10 +1,10 @@
 // The table of quotes, one tap from the calendar: every column of the quote, its next step, and the
-// quick actions — status, notes, contract, preparations, archive and delete.
+// quick actions — status, notes, contract, archive and delete. The nearest event is first until a column is tapped.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate } from 'react-router-dom'
 import { generateContract, getContractByQuote } from './api'
-import { doorsOf, stageOfStatus, type Door, type May } from './board'
+import { byNearest, doorsOf, stageOfStatus, type Door, type May } from './board'
 import { isVertical, statusesFor, type StatusFacts } from './content'
 import { eventDayChip, formatDate, ILS } from './format'
 import { useQT } from './i18n'
@@ -244,7 +244,6 @@ export interface RowActions {
   notes: (id: string, notes: string) => Promise<boolean>
   archive: (q: QuoteRow) => void
   remove: (q: QuoteRow) => void
-  prep: (id: string) => void
 }
 
 /** The row's note. The list reads itself again, so the note may change under the field: only what was
@@ -298,6 +297,7 @@ function NoteInput({ notes, canEdit, onSave }: { notes: string; canEdit: boolean
 }
 
 export default function QuotesTable({
+  today,
   quotes,
   contracts,
   board,
@@ -305,6 +305,7 @@ export default function QuotesTable({
   may,
   on,
 }: {
+  today: string
   quotes: QuoteRow[]
   /** by quote id */
   contracts: Record<string, ContractHead>
@@ -322,11 +323,11 @@ export default function QuotesTable({
     setSort((cur) => (cur?.key === key ? { key, dir: cur.dir === 1 ? -1 : 1 } : { key, dir: 1 }))
   const sortArrow = (key: 'date' | 'price') => (sort?.key === key ? (sort.dir === 1 ? ' ▲' : ' ▼') : '')
   const priceOf = (q: QuoteRow) => q.final_price ?? q.subtotal ?? 0
-  const rows = sort
-    ? [...quotes].sort((a, b) =>
-        sort.key === 'date' ? sort.dir * (a.event_date ?? '').localeCompare(b.event_date ?? '') : sort.dir * (priceOf(a) - priceOf(b)),
-      )
-    : quotes
+  const rows = [...quotes].sort(
+    !sort
+      ? byNearest(today)
+      : (a, b) => (sort.key === 'date' ? sort.dir * (a.event_date ?? '').localeCompare(b.event_date ?? '') : sort.dir * (priceOf(a) - priceOf(b))),
+  )
 
   return (
     <div className="q-tablecard">
@@ -361,8 +362,6 @@ export default function QuotesTable({
             // the VAT switch as the totals rule and the contract read it — a quote saved with
             // it off must not claim its total includes VAT
             const showVat = q.final_price != null && q.final_price > 0 && showsVat(q.content)
-            const done = q.prep_checklist.filter((it) => it.done).length
-            const clTotal = q.prep_checklist.length
             return (
               <tr
                 key={q.id}
@@ -442,15 +441,6 @@ export default function QuotesTable({
                           })
                       }
                     />
-                    {next.on && (
-                      <button
-                        className={'q-chip q-chip-prep' + (clTotal > 0 && done === clTotal ? ' done' : '')}
-                        onClick={() => on.prep(q.id)}
-                      >
-                        {qt.prepBtn}
-                        <span className="q-count">{clTotal ? `${done}/${clTotal}` : '✓'}</span>
-                      </button>
-                    )}
                   </div>
                 </td>
                 <td className="q-cell-notes" onClick={(e) => e.stopPropagation()}>

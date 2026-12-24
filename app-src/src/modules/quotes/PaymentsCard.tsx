@@ -12,7 +12,7 @@ import { Nis, Num } from './link/format'
 import MoneyFields from './MoneyFields'
 import type { PaymentKind, QuoteMoney, QuoteRow } from './types'
 import { useIsraelToday } from './useToday'
-import { MoneyError } from './useMoney'
+import { DbError } from './DbError'
 import type { Money } from './useMoney'
 
 interface Props {
@@ -32,7 +32,7 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
   const busy = books.busy || !ready
   const [open, setOpen] = useState<PaymentKind | null>(null)
 
-  if (!money) return <section className="qe-card muted">{error ? <MoneyError text={error} /> : qt.loading}</section>
+  if (!money) return <section className="qe-card muted">{error ? <DbError text={error} /> : qt.loading}</section>
 
   /** the payment recorded, or taken back; the form closes once the database took it */
   const write = async (fn: () => Promise<QuoteMoney>) => {
@@ -45,7 +45,7 @@ export default function PaymentsCard({ row, books, canWrite, ready, onChanged }:
   return (
     <section className="qe-card qe-stack">
       <h2 className="qe-h">{qt.pyTitle}</h2>
-      {error && <MoneyError text={error} />}
+      {error && <DbError text={error} />}
       <progress className="qe-bar" max={100} value={pct} aria-label={qt.pyTitle} />
       <dl className="qe-three">
         <div><dt>{qt.pyTotal}</dt><dd><Nis n={money.total} /></dd></div>

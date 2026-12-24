@@ -42,7 +42,6 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   vat_rate: 0.18,
   deposit_pct: 30,
   content: {},
-  prep_checklist: [],
   lead_source_id: null,
   valid_until: null,
   ...over,
@@ -184,14 +183,6 @@ export const quotesFixture: QuoteRow[] = [
     event_confirmed: true,
     subtotal: 4000,
     final_price: 4720,
-    prep_checklist: [
-      { text: 'אישור סופי של מספר אורחים', done: true },
-      { text: 'הזמנת דגים מהמזח', done: true },
-      { text: 'סידור שולחנות ותאורה', done: true },
-      { text: 'תיאום חניה עם הכפר', done: true },
-      { text: 'הכנת פינת קפה', done: false },
-      { text: 'בדיקת מערכת הגברה', done: false },
-    ],
   }),
   q({
     quote_number: 'LY-260615-014',
@@ -375,12 +366,6 @@ export const contractsFixture: ContractRow[] = [
 
 export const settingsFixture = {
   id: true,
-  default_prep_checklist: [
-    'אישור סופי של מספר אורחים',
-    'הזמנת דגים מהמזח',
-    'סידור שולחנות ותאורה',
-    'תיאום חניה עם הכפר',
-  ],
   quote_defaults: {
     depositPct: 30,
     vatRate: 0.18,

@@ -15,7 +15,7 @@ import MoneyFields from './MoneyFields'
 import { VERTICALS } from './types'
 import type { AttachableExpense, QuoteMoney, Vertical } from './types'
 import { useIsraelToday } from './useToday'
-import { MoneyError } from './useMoney'
+import { DbError } from './DbError'
 import type { Money } from './useMoney'
 
 /** A signed amount: a loss is −₪250 */
@@ -36,7 +36,7 @@ export default function MoneyTab({ quoteId, books, canWrite }: { quoteId: string
   const [free, setFree] = useState<AttachableExpense[] | null>(null)
   const [freeError, setFreeError] = useState('')
 
-  if (!money) return <section className="qe-card muted">{error ? <MoneyError text={error} /> : qt.loading}</section>
+  if (!money) return <section className="qe-card muted">{error ? <DbError text={error} /> : qt.loading}</section>
 
   const write = async (fn: () => Promise<QuoteMoney>) => {
     if (await run(fn)) setOpen(null)
@@ -65,7 +65,7 @@ export default function MoneyTab({ quoteId, books, canWrite }: { quoteId: string
 
   return (
     <>
-      {error && <MoneyError text={error} />}
+      {error && <DbError text={error} />}
       <section className="qe-card qe-stack">
         <h2 className="qe-h">{qt.mnTitle}</h2>
         <table className="qe-profit">
@@ -156,7 +156,7 @@ export default function MoneyTab({ quoteId, books, canWrite }: { quoteId: string
             )}
             {kind === 'attach' && (
               <div className="qe-picker">
-                {freeError ? <MoneyError text={freeError} /> : !free ? <p className="qe-empty">{qt.loading}</p> : free.length === 0 && <p className="qe-empty">{qt.mnNoFree}</p>}
+                {freeError ? <DbError text={freeError} /> : !free ? <p className="qe-empty">{qt.loading}</p> : free.length === 0 && <p className="qe-empty">{qt.mnNoFree}</p>}
                 {free?.map((f) => (
                   <button key={f.id} type="button" disabled={busy} onClick={() => void write(() => attachExpense(quoteId, v, f.id))}>
                     <b>{f.note || (lang === 'ar' ? f.ar : f.he)}</b>

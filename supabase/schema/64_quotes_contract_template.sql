@@ -306,13 +306,24 @@ $$;
 --     nothing on trust but the ids: the text comes from the settings row
 --     and the quote row.
 -- ---------------------------------------------------------------------
+-- A contract as refreshing it from its quote would leave it: its clauses and the
+-- lines the template set stay as they are (the owner may have edited them); what
+-- the quote fills — its lines and the appendix — is taken again from the basis.
+create or replace function quotes.refreshed_content(p_content jsonb, b quotes.quotes)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select p_content || jsonb_build_object(
+    'customer', b.customer_name,
+    'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(p_content -> 'facts', b.guests),
+    'appendix', quotes.contract_appendix(b))
+$$;
+
 -- p_mode:
 --   'create'  — a contract for a quote that has none; a quote that has one is
 --               refused (a screen that had not seen it must not overwrite it).
 --   'rebuild' — the template's text again, in place of this contract's.
---   'refresh' — keep its clauses and the lines the template set (the owner may
---               have edited them); refresh only what the quote fills — its
---               lines and the appendix.
+--   'refresh' — only what the quote fills (refreshed_content).
 -- A contract that was already sent returns to draft either way: what was sent
 -- is no longer what it says. The building itself checks no permission: the
 -- owner's door below does, and so does whatever else calls it (67: the moment
@@ -351,10 +362,7 @@ begin
     if c.content ->> 'v' is distinct from '2' then
       raise exception 'ההסכם הזה נכתב בתבנית הקודמת — הפיקו אותו מחדש / هذه الاتفاقية مكتوبة بالقالب السابق — أنشئوها من جديد';
     end if;
-    made := c.content || jsonb_build_object(
-      'customer', b.customer_name,
-      'facts', quotes.contract_quote_facts(b) || quotes.contract_template_facts(c.content -> 'facts', b.guests),
-      'appendix', quotes.contract_appendix(b));
+    made := quotes.refreshed_content(c.content, b);
   else
     select s.contract_template into t from quotes.settings s where s.id;
     if t is null or t = '{}'::jsonb then
@@ -464,6 +472,7 @@ revoke all on function quotes.contract_quote_facts(quotes.quotes) from public, a
 revoke all on function quotes.contract_appendix(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.contract_template_facts(jsonb, text) from public, anon, authenticated;
 revoke all on function quotes.contract_basis(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.refreshed_content(jsonb, quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.build_contract(uuid, text) from public, anon, authenticated;
 
 revoke all on function quotes.generate_contract(uuid, text) from public, anon, authenticated;

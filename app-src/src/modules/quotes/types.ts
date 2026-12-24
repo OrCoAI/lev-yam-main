@@ -8,11 +8,6 @@ export type ContractStatus = 'draft' | 'sent' | 'signed'
 /** what Lev Yam sets by hand: 'signed' comes only with a signing (68_quotes_signing.sql) */
 export type SettableStatus = Exclude<ContractStatus, 'signed'>
 
-export interface ChecklistItem {
-  text: string
-  done: boolean
-}
-
 export interface QuoteItem {
   id: string
   desc: string
@@ -71,7 +66,6 @@ export interface QuoteRow {
   vat_rate: number | null
   deposit_pct: number | null
   content: Record<string, unknown>
-  prep_checklist: ChecklistItem[]
   /** quotes.lead_sources.id, picked at creation (62_quotes_catalog.sql) */
   lead_source_id: string | null
   /** the last day the quote holds, set at its first publish (65_quotes_share.sql) */
@@ -258,7 +252,6 @@ export interface AttachableExpense {
 }
 
 export interface QuoteSettings {
-  default_prep_checklist: string[]
   quote_defaults: Record<string, unknown>
   contract_template: Record<string, unknown>
   /** every link at once: off, and a link answers like an unknown one (65_quotes_share.sql) */
@@ -292,8 +285,6 @@ export interface NextStep {
   who: Turn
   step: StepKey
   late: boolean
-  /** the event is on: the preparations list is open for it */
-  on: boolean
   /** what the customer wrote or asked for that is not dealt with */
   unseen: number
   /** the day the step speaks of: a due date, the event, the end of the validity */
