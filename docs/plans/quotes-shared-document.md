@@ -470,9 +470,9 @@ spine, one Edge Function as the only outside door — kept; §1, §2 and §6b we
 - **Customer links are off in production** until the community-tiers ADR is written and the link is checked
   against it (ADR 0095). Before that the lawyer sees the new cancellation sentence and the contract signed by
   Lev Yam alone.
-- **`quotes.backfill_events()` was not run in production.** Counted 2026-12-24: 13 past quotes would change
-  in the calendar — 6 cancelled events would become confirmed (5 paid, 1 approved) and 7 paid quotes would
-  get an event. It waits for the owner's word.
+- ~~`quotes.backfill_events()` on production~~ — run 2026-12-24 on the owner's word, after a rolled-back
+  rehearsal: 6 past events went from cancelled to confirmed (one also took its quote's current date and hours)
+  and 7 paid quotes got their event, all internal. Quotes, finance entries and planned money did not change.
 - The live pages were checked by request and by the deploy's own smoke check, not in a signed-in browser.
 - The open lines under "Prerequisites and checkpoints" and in the module log.
 

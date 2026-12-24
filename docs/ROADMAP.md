@@ -450,8 +450,7 @@ deadline does not move, and in a week both need the owner the mandate step goes 
 - [ ] **Switch customer links on in production** — waits for the community-tiers ADR (mandate step 2): check the
       link against it, the lawyer sees the cancellation sentence and the contract signed by Lev Yam alone, then
       `sharing_enabled` on and the outcome-check date (+28 days) written in the plan
-- [ ] **Past quotes in the calendar** — the owner decides whether `quotes.backfill_events()` runs on production
-      (13 past quotes, counted in the plan's close-out)
+- [x] **Past quotes in the calendar** — 13 past events corrected on production 2026-12-24 (the plan's close-out)
 
 ## Parked until a trigger *(deferred)*
 
