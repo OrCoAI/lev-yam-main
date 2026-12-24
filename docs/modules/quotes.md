@@ -10,10 +10,10 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 **Note:** `~/lev-yam-quotes` (the original local app) is archived read-only — don't revive
 it for fixes; everything now happens in this module.
 
-**Initiative open (2026-12-10):** the shared quote —
-[plans/quotes-shared-document.md](../plans/quotes-shared-document.md). Everything left of it ships as
-one PR from the branch `quotes-shared-quote` (ADR 0095); the stage table in the plan says how far it is.
-The entries below dated "on the branch" are built and committed there, and reach `main` with that PR.
+**The shared quote is live (2026-12-24, #257)** —
+[plans/quotes-shared-document.md](../plans/quotes-shared-document.md). Customer links are off in production
+(`quotes.settings.sharing_enabled`) until the community-tiers decision (ADR 0095). The entries below dated
+"on the branch" reached `main` with that PR.
 
 ## Open bugs
 
