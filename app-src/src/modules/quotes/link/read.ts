@@ -5,7 +5,7 @@
 import { dmy, splitHours } from './format'
 import type { Loaded } from './load'
 import { blankState, FACT_INPUT, INK_MAX, INK_MIN, STROKES_MAX } from './store'
-import type { Totals } from './totals'
+import { lineGross, type LineDisc, type Totals } from './totals'
 import { VERTICAL_NAMES, VERTICALS, type Agreement, type ChangeRequest, type FactKey, type KeyFact, type Message, type Payment, type Quote, type QuoteLine, type QuoteVertical, type SignedInfo, type Stroke, type VerticalKey } from './types'
 import { signedView } from './view'
 
@@ -28,6 +28,18 @@ const bool = (v: unknown): boolean => need(typeof v === 'boolean', v as boolean)
 /** yyyy-mm-dd as dd.mm.yyyy; '' for a date the quote does not have (null) */
 const optDate = (v: unknown): string => (v === null ? '' : dmy(need(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v), v as string)))
 
+/** a day the function already wrote as dd.mm.yyyy */
+const shownDate = (v: unknown): string => need(typeof v === 'string' && /^\d{2}\.\d{2}\.\d{4}$/.test(v), v as string)
+
+/** A line's own discount, never more than the line; a line without one does not name it. */
+function readDisc(v: unknown, gross: number): LineDisc | null {
+  if (v === undefined) return null
+  const d = obj(v)
+  const kind = need(d.kind === 'pct' || d.kind === 'amount', d.kind as LineDisc['kind'])
+  const value = amount(d.value)
+  return need(value <= (kind === 'pct' ? 100 : gross), { kind, value })
+}
+
 function readLines(v: unknown): QuoteVertical[] {
   const list = need(Array.isArray(v) && v.length <= 500, v as unknown[])
   const by: Record<VerticalKey, QuoteLine[]> = { venue: [], food: [], content: [] }
@@ -38,7 +50,9 @@ function readLines(v: unknown): QuoteVertical[] {
     need(id !== '' && !ids.has(id), null)
     ids.add(id)
     const vertical = need((VERTICALS as readonly unknown[]).includes(l.vertical), l.vertical as VerticalKey)
-    by[vertical].push({ id, name: text(l.name, 200), desc: text(l.desc, 1000), qty: amount(l.qty), price: amount(l.price) })
+    const n = { qty: amount(l.qty), price: amount(l.price) }
+    const disc = readDisc(l.disc, lineGross(n))
+    by[vertical].push({ id, name: text(l.name, 200), desc: text(l.desc, 1000), ...n, ...(disc && { disc }) })
   }
   return VERTICALS.filter((k) => by[k].length > 0).map((key) => ({ key, ...VERTICAL_NAMES[key], lines: by[key] }))
 }
@@ -132,7 +146,7 @@ function readSigned(raw: unknown): SignedInfo | null {
   const method = need(s.method === 'link' || s.method === 'paper' || s.method === 'owner', s.method as SignedInfo['method'])
   return {
     name: text(s.name, 80),
-    d: need(typeof s.d === 'string' && /^\d{2}\.\d{2}\.\d{4}$/.test(s.d), s.d as string),
+    d: shownDate(s.d),
     t: need(typeof s.t === 'string' && /^(?:\d{2}:\d{2})?$/.test(s.t), s.t as string),
     method,
     strokes: s.strokes === null ? null : readStrokes(s.strokes),
@@ -178,10 +192,25 @@ export const withContract = <S extends { quote: Quote; signed: SignedInfo | null
   signed: c?.signed ?? null,
 })
 
+function readUpdate(raw: unknown): Payment['update'] {
+  if (raw === undefined || raw === null) return null
+  const u = obj(raw)
+  return { d: shownDate(u.d), guests: text(u.guests, 100) }
+}
+
 function readPaymentOrThrow(raw: unknown): Payment | null {
   if (raw === null) return null
   const p = obj(raw)
-  return { deposit: amount(p.deposit), depositDue: optDate(p.depositDue), got: amount(p.got), left: amount(p.left) }
+  return {
+    deposit: amount(p.deposit),
+    depositDue: optDate(p.depositDue),
+    got: amount(p.got),
+    left: amount(p.left),
+    // a database that does not send them yet has no updates
+    total: p.total === undefined ? null : amount(p.total),
+    update: readUpdate(p.update),
+    extra: p.extra !== undefined && bool(p.extra),
+  }
 }
 
 /** The contract and the payment, which go together: a payment exactly once the contract is signed. */

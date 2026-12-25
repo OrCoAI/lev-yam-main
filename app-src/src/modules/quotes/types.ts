@@ -1,5 +1,6 @@
 // Row shapes as PostgREST returns them from the `quotes` schema (30_quotes.sql).
 import type { FinancePaymentMethod } from '../../types'
+import type { LineDisc } from './link/totals'
 import type { FactKey as RequestField, Stroke, VerticalKey } from './link/types'
 
 export type QuoteStatus = 'draft' | 'sent' | 'approved' | 'declined' | 'expired' | 'paid'
@@ -11,8 +12,10 @@ export type SettableStatus = Exclude<ContractStatus, 'signed'>
 export interface QuoteItem {
   id: string
   desc: string
-  qty: string
-  price: string
+  qty: string | number
+  price: string | number
+  /** written by an approved update (69_quotes_amendments.sql) */
+  disc?: LineDisc
 }
 
 export interface AgendaItem {
@@ -72,6 +75,51 @@ export interface QuoteRow {
   lead_source_id: string | null
   /** the last day the quote holds, set at its first publish (65_quotes_share.sql) */
   valid_until: string | null
+  /** an old quote marked paid by hand and updated since: what it had been paid for (69_quotes_amendments.sql) */
+  paid_before: number | null
+  /** what a request to change it sends back: the quote as the screen last read it */
+  updated_at: string
+}
+
+/** What a request asks (quotes.amendments, 69): the final participants and price, or no deposit. */
+export type AmendKind = 'final' | 'waive_deposit'
+/** What the quote says, or is to say. */
+export interface AmendView {
+  guests: string
+  total: number
+  deposit: number
+  lines: { name: string; qty: number; price: number; disc: LineDisc | null }[]
+}
+export interface Amendment {
+  id: string
+  kind: AmendKind
+  state: 'pending' | 'approved' | 'declined' | 'withdrawn'
+  reason: string
+  /** how the customer agreed, as Lev Yam wrote it */
+  customerOk: string
+  afterSigning: boolean
+  /** asked by whoever is looking */
+  mine: boolean
+  /** who asked, for the one who approves; null for anybody else */
+  by: string | null
+  before: AmendView
+  after: AmendView
+  at: string
+  decidedAt: string | null
+  note: string
+}
+export interface Amendments {
+  /** why each cannot be asked now, in both languages; null when it can */
+  final: string | null
+  waive: string | null
+  /** the newest first */
+  list: Amendment[]
+}
+/** What an update changes in one line; `disc: null` takes its discount off. */
+export interface LinePatch {
+  qty?: number
+  price?: number
+  disc?: LineDisc | null
 }
 
 /** A published version (quotes.quote_versions, 65): what the customer's link shows. Never changes. */
@@ -213,7 +261,8 @@ export interface SignatureRow {
   signed_at: string
 }
 
-export type PaymentKind = 'deposit' | 'balance'
+/** 'extra': what an update added after all was paid; 'refund': money given back, its amount negative */
+export type PaymentKind = 'deposit' | 'balance' | 'extra' | 'refund'
 
 /** The money of a quote, as quotes.quote_money answers it (71_quotes_money.sql). */
 export interface QuoteMoney {
@@ -225,7 +274,11 @@ export interface QuoteMoney {
   /** the deposit as planned; 0 = the quote has none */
   deposit: number
   depositDue: string | null
-  /** the recorded ones, the deposit first */
+  /** an old quote marked paid by hand before its first update: what counts as received; null for any other */
+  before: number | null
+  /** updated after signing: the planned deposit is no longer what the recorded one is measured by */
+  updated: boolean
+  /** the recorded ones: the deposit, the balance, then the rest in the order they were recorded */
   payments: { id: string; kind: PaymentKind; amount: number; date: string; method: FinancePaymentMethod; reference: string }[]
   /** a row per vertical: what it brings in before VAT and after the discount, and what was spent */
   profit: { vertical: Vertical; income: number; expense: number }[]
@@ -275,6 +328,7 @@ export type StepKey =
   | 'build' | 'publish' | 'publish_update' | 'link' | 'send' | 'approve' | 'approve_last' | 'approve_customer'
   | 'answer' | 'date_change' | 'extend' | 'date_passed' | 'contract' | 'contract_fix' | 'sign' | 'sign_now'
   | 'deposit' | 'collect_later' | 'balance' | 'expenses' | 'expenses_later' | 'close' | 'close_later' | 'done' | 'declined' | 'archived'
+  | 'extra' | 'refund' | 'approve_change' | 'change_waits'
   | 'old_draft' | 'old_sent' | 'collect_old' | 'expired_old'
 
 /** changed since it was published, or published anew and not opened yet */

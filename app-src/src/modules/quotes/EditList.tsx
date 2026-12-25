@@ -112,14 +112,14 @@ export default function EditList<T>({
 }
 
 /** A form's buttons: save (while what is typed would be stored), cancel, and delete where allowed. */
-export function FormButtons({ ok, onCancel, onDelete }: { ok: boolean; onCancel: () => void; onDelete?: () => void }) {
+export function FormButtons({ ok, label, busy = false, onCancel, onDelete }: { ok: boolean; label?: string; busy?: boolean; onCancel: () => void; onDelete?: () => void }) {
   const qt = useQT()
   return (
     <div className="qe-row">
-      <button type="submit" className="btn-primary qe-sm" disabled={!ok}>
-        {qt.save}
+      <button type="submit" className="btn-primary qe-sm" disabled={!ok || busy}>
+        {label ?? qt.save}
       </button>
-      <button type="button" className="btn-ghost qe-sm" onClick={onCancel}>
+      <button type="button" className="btn-ghost qe-sm" disabled={busy} onClick={onCancel}>
         {qt.cancel}
       </button>
       {onDelete && (

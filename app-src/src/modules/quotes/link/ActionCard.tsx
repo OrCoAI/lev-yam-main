@@ -56,7 +56,7 @@ export function Cta({ wide = false }: { wide?: boolean }) {
   }
   const [text, label] = WA_CTA[s.view]
   return (
-    <WaLink className={cls} text={t(s.view === 'deposit' && !hasDeposit(tot) ? 'waFull' : text, { n: q.number })}>
+    <WaLink className={cls} text={t(s.view === 'deposit' && !hasDeposit(tot, s.payment) ? 'waFull' : text, { n: q.number })}>
       {t(label)}
     </WaLink>
   )
@@ -120,7 +120,9 @@ export function ActionCard() {
   const v = s.view
   const { us, you } = s.agreement
   const [title, body] = v === 'quote' ? NOW_QUOTE[quoteStep(you, canApprove)]
-    : v === 'deposit' && !hasDeposit(tot) ? (['nowFullT', 'nowFullB'] as const)
+    // more to pay after all was received, or a waived deposit: said by what is left, not by the deposit
+    : v === 'deposit' && s.payment?.extra ? (['nowMoreT', 'nowSignedB'] as const)
+    : v === 'deposit' && !hasDeposit(tot, s.payment) ? (['nowFullT', 'nowFullB'] as const)
     : v === 'expired' && you ? (['nowExpiredT', 'nowExpiredYouB'] as const) : NOW[v]
   // Lev Yam's signature joins the customer's only if one was saved then; a paper copy carries both
   const alone = s.signed?.method === 'owner'
@@ -140,6 +142,11 @@ export function ActionCard() {
             <span className="dot" />
             <span>{t('updatedNote')}</span>
           </div>
+        )}
+        {isSigned && s.payment?.update && (
+          <p className="small soft valid">
+            {tn(s.payment.update.guests ? 'updateLine' : 'updateLineBare', { d: <Num>{s.payment.update.d}</Num>, g: <Num>{s.payment.update.guests}</Num>, a: <Nis n={s.payment.total ?? tot.total} /> })}
+          </p>
         )}
         {v === 'quote' && q.validUntil && <p className="small soft valid">{tn('validLine', { d: <Num>{q.validUntil}</Num> })}</p>}
         {fresh.map((id) => (
@@ -183,7 +190,7 @@ export function ActionCard() {
             ) : isSigned ? (
               <>
                 <Ok>{t(alone ? 'sSigned' : bothSigned ? 'bothSigned' : 'youSigned')}</Ok>
-                {v === 'paid' ? <Ok>{t('paidOk')}</Ok> : v === 'deposit' && hasDeposit(tot) && <Ok>{t('depositOk')}</Ok>}
+                {v === 'paid' ? <Ok>{t('paidOk')}</Ok> : v === 'deposit' && hasDeposit(tot, s.payment) && <Ok>{t('depositOk')}</Ok>}
               </>
             ) : (
               <>

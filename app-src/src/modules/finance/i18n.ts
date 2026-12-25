@@ -203,6 +203,7 @@ const he = {
   reasonLabels: {
     deposit: 'מקדמה',
     balance: 'יתרה',
+    extra: 'תוספת אחרי עדכון',
     supplier: 'ספק',
   } as Record<string, string>,
 }
@@ -390,6 +391,7 @@ const ar: typeof he = {
   reasonLabels: {
     deposit: 'عربون',
     balance: 'رصيد',
+    extra: 'إضافة بعد تحديث',
     supplier: 'مورّد',
   },
 }

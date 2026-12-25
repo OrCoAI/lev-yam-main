@@ -138,6 +138,14 @@ begin
 end
 $$;
 
+-- The deposit percent a vertical body names, or the totals rule's own (62).
+create or replace function quotes.body_deposit(content jsonb)
+returns numeric language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.num(coalesce(content -> 'depositPct', '30'))
+$$;
+
 create or replace function quotes.client_write()
 returns trigger language plpgsql security definer
 set search_path = pg_catalog, quotes
@@ -167,12 +175,44 @@ begin
   end if;
   if quotes.is_vertical(new.content) then
     perform quotes.assert_vertical_body(new.content);
+    -- no deposit is the owner's to approve (69, ADR 0100), unless new quotes start without one
+    if quotes.body_deposit(new.content) < 1
+       and (tg_op = 'INSERT' or not quotes.is_vertical(old.content) or quotes.body_deposit(old.content) >= 1)
+       and quotes.body_deposit((select s.quote_defaults from quotes.settings s where s.id)) >= 1 then
+      raise exception 'ביטול המקדמה הוא באישור בעלים — בכפתור ״ביטול מקדמה״ / إلغاء العربون بموافقة المالك — عبر زر «إلغاء العربون»';
+    end if;
+    -- a screen opened before a waiver was approved would put the deposit back with whatever else it saves:
+    -- after a waiver the deposit comes back only as a change of its own
+    if tg_op = 'UPDATE' and quotes.body_deposit(old.content) < 1 and quotes.body_deposit(new.content) >= 1
+       and new.content - 'depositPct' is distinct from old.content - 'depositPct'
+       and exists (select 1 from quotes.amendments a where a.quote_id = new.id and a.kind = 'waive_deposit' and a.state = 'approved') then
+      raise exception 'המקדמה בוטלה בינתיים — טענו את ההצעה מחדש / أُلغي العربون في الأثناء — أعيدوا تحميل العرض';
+    end if;
   elsif coalesce(new.content -> 'items', '[]') <> '[]' then
     raise exception 'הצעה חדשה נבנית במבנה החדש / يُبنى العرض الجديد بالشكل الجديد';
   end if;
   return new;
 end
 $$;
+-- ...and that new quotes start without one is the owner's to say too, or it would be a way around it.
+create or replace function quotes.settings_write()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes, core
+as $$
+begin
+  if quotes.body_deposit(new.quote_defaults) < 1 and quotes.body_deposit(old.quote_defaults) >= 1 then
+    perform core.require('quotes.approve_changes');
+  end if;
+  return new;
+end
+$$;
+revoke all on function quotes.settings_write() from public, anon, authenticated;
+drop trigger if exists quotes_settings_client_write on quotes.settings;
+create trigger quotes_settings_client_write
+  before update on quotes.settings
+  for each row when (current_user = 'authenticated')
+  execute function quotes.settings_write();
+revoke all on function quotes.body_deposit(jsonb) from public, anon, authenticated;
 revoke all on function quotes.assert_vertical_body(jsonb) from public, anon, authenticated;
 revoke all on function quotes.client_write() from public, anon, authenticated;
 drop trigger if exists quotes_quotes_client_write on quotes.quotes;

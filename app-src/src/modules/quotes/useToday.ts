@@ -23,5 +23,8 @@ export function useToday(): Date {
   return today
 }
 
+/** The day of a moment, in Israel: yyyy-mm-dd. */
+export const israelDay = (at: Date | string): string => new Date(at).toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })
+
 /** Today as the database counts it (quotes.local_today): Israel's day, whatever the device's zone. */
-export const useIsraelToday = (): string => useToday().toLocaleDateString('en-CA', { timeZone: 'Asia/Jerusalem' })
+export const useIsraelToday = (): string => israelDay(useToday())

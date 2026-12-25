@@ -4,6 +4,7 @@
 // before publishing; the customer reads it at the top of the page.
 import { formatDate } from './format'
 import { money } from './link/format'
+import type { LineDisc } from './link/totals'
 
 /** the database's limit on a version's note (quotes.quote_versions.change_note) */
 export const NOTE_MAX = 300
@@ -17,6 +18,7 @@ interface DocLine {
   desc: string
   qty: number
   price: number
+  disc?: LineDisc
 }
 /** A version as the database keeps it (quotes.version_doc). */
 export interface VersionDoc {
@@ -53,11 +55,14 @@ function fact(label: string, before: string, now: string): string | null {
   return b ? `${label}: ${instead(b, a)}.` : `${label}: הוסר.`
 }
 
+const off = (d: LineDisc | undefined): string => (!d ? '' : d.kind === 'pct' ? `${d.value}%` : nis(d.value))
+
 function lineChange(a: DocLine, b: DocLine): string | null {
   const parts = [
     a.name.trim() !== b.name.trim() && `במקום ${nameOf(a)}`,
     a.qty !== b.qty && `כמות ${instead(String(b.qty), String(a.qty))}`,
     a.price !== b.price && `מחיר ${instead(nis(b.price), nis(a.price))}`,
+    off(a.disc) !== off(b.disc) && (b.disc ? `הנחה ${instead(off(b.disc), off(a.disc))}` : 'ההנחה הוסרה'),
     a.desc.trim() !== b.desc.trim() && 'הפירוט עודכן',
   ].filter((p) => p !== false)
   return parts.length ? `${nameOf(b)}: ${parts.join(', ')}.` : null

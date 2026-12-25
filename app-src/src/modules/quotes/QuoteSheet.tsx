@@ -5,11 +5,10 @@
 import { linesOf, vatPercent } from './content'
 import type { VerticalContent } from './content'
 import { quotesStrings } from './i18n'
-import { dmy, Each, Minus, Nis, Num, WA_DISPLAY } from './link/format'
+import { dmy, Each, LineSum, Minus, Nis, Num, Off, WA_DISPLAY } from './link/format'
 import { translate } from './link/i18n'
 import type { DictKey } from './link/i18n'
 import { ChatIcon, IMG, LOGO, LOGO_PAPER, MailIcon, Wave } from './link/icons'
-import { lineTotal } from './link/totals'
 import type { Totals } from './link/totals'
 import { VERTICALS } from './types'
 import type { QuoteRow } from './types'
@@ -108,13 +107,18 @@ export default function QuoteSheet({ row, content, totals }: { row: SheetQuote; 
                           <div className="qs-ln">
                             <b>{l.name}</b>
                             {l.desc && <small>{l.desc}</small>}
+                            {l.disc && (
+                              <small className="line-off">
+                                {t('lineOff')} <Off d={l.disc} />
+                              </small>
+                            )}
                           </div>
                         </td>
                         <td>
                           <Each qty={l.qty} price={l.price} />
                         </td>
                         <td>
-                          <Nis n={lineTotal(l)} />
+                          <LineSum line={l} />
                         </td>
                       </tr>
                     ))}
@@ -169,9 +173,11 @@ export default function QuoteSheet({ row, content, totals }: { row: SheetQuote; 
                 <Nis n={totals.total} />
               </div>
               <div className="qs-sum-p">
-                <span>
-                  {t('depositLab', { p: content.depositPct })} <b><Nis n={totals.deposit} /></b>
-                </span>
+                {totals.deposit > 0 && (
+                  <span>
+                    {t('depositLab', { p: content.depositPct })} <b><Nis n={totals.deposit} /></b>
+                  </span>
+                )}
                 <span>
                   {t('balanceNow')} <b><Nis n={totals.balance} /></b>
                 </span>

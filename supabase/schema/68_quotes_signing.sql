@@ -252,7 +252,8 @@ begin
   if new.deposit_pct not between 0 and 100 then
     raise exception 'המקדמה היא בין 0 ל־100 אחוז / العربون بين 0 و100 بالمئة';
   end if;
-  if tg_op = 'UPDATE'
+  -- an update the owner approved (69, ADR 0100) is the one way past it
+  if tg_op = 'UPDATE' and coalesce(current_setting('levyam.quote_amend', true), '') <> 'on'
      and (old.status = 'paid'
           or exists (select 1 from quotes.contracts c where c.quote_id = old.id and c.status = 'signed')) then
     raise exception 'הצעה שנחתמה או שולמה אינה משתנה — שינוי הוא הצעה חדשה / العرض الموقّع أو المدفوع لا يتغير — التغيير عرض جديد';

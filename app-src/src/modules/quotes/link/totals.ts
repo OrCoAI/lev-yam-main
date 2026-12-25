@@ -73,10 +73,30 @@ export const storedRates = (discountPct: Dec, vatRate: Dec, depositPct: Dec) => 
 /** `pct` percent of an amount in agorot, to the agora */
 const percentOf = (agorot: Dec, pct: Dec): Dec => roundHalfUp(shift(mul(agorot, pct), -2), 0)
 
+/** A line's own discount (ADR 0100): a percent of the line, or an amount taken off it. */
+export interface LineDisc {
+  kind: 'pct' | 'amount'
+  value: number
+}
+export interface DecDisc {
+  kind: LineDisc['kind']
+  value: Dec
+}
+/** What a line's discount takes off `gross`, both in shekels and exact (quotes.line_off). */
+export const lineOff = (d: DecDisc | null, gross: Dec): Dec =>
+  d === null ? ZERO : d.kind === 'pct' ? shift(mul(gross, d.value), -2) : d.value
+
 export interface VerticalLine {
   key: string
   qty: Dec
   price: Dec
+  disc: DecDisc | null
+}
+
+/** A line of a vertical quote, in agorot: before its own discount, and after it. */
+export function lineAgorot(l: Omit<VerticalLine, 'key'>): { gross: Dec; net: Dec } {
+  const gross = roundHalfUp(mul(l.qty, roundHalfUp(shift(l.price, 2), 0)), 0)
+  return { gross, net: sub(gross, roundHalfUp(shift(lineOff(l.disc, shift(gross, -2)), 2), 0)) }
 }
 
 /** The verticals rule, in agorot: every input as a decimal, every output in whole agorot. */
@@ -86,7 +106,7 @@ export function verticalTotalsAgorot(lines: readonly VerticalLine[], discount_: 
   const byVertical: Record<string, Dec> = Object.create(null)
   let subtotal = ZERO
   for (const l of lines) {
-    const line = roundHalfUp(mul(l.qty, roundHalfUp(shift(l.price, 2), 0)), 0)
+    const line = lineAgorot(l).net
     byVertical[l.key] = add(byVertical[l.key] ?? ZERO, line)
     subtotal = add(subtotal, line)
   }
@@ -104,7 +124,13 @@ export const shekels = (agorot: Dec): number => toNumber(shift(agorot, -2))
 interface TotalsLine {
   qty: number
   price: number
+  disc?: LineDisc
 }
+const decLine = (l: TotalsLine) => ({
+  qty: fromNumber(l.qty),
+  price: fromNumber(l.price),
+  disc: l.disc ? { kind: l.disc.kind, value: fromNumber(l.disc.value) } : null,
+})
 
 interface TotalsInput {
   verticals: ReadonlyArray<{ key: string; lines: ReadonlyArray<TotalsLine> }>
@@ -131,13 +157,14 @@ export interface Totals {
 
 export const VAT_RATE = 0.18
 
-export function lineTotal(line: TotalsLine): number {
-  return shekels(roundHalfUp(mul(fromNumber(line.qty), roundHalfUp(shift(fromNumber(line.price), 2), 0)), 0))
-}
+/** What a line comes to, after its own discount. */
+export const lineTotal = (line: TotalsLine): number => shekels(lineAgorot(decLine(line)).net)
+/** ...and before it. */
+export const lineGross = (line: TotalsLine): number => shekels(lineAgorot(decLine(line)).gross)
 
 export function computeTotals(input: TotalsInput): Totals {
   const lines = input.verticals.flatMap((v) =>
-    v.lines.map((l) => ({ key: v.key, qty: fromNumber(l.qty), price: fromNumber(l.price) })),
+    v.lines.map((l) => ({ key: v.key, ...decLine(l) })),
   )
   const t = verticalTotalsAgorot(lines, fromNumber(input.discountPct), fromNumber(input.vatRate), fromNumber(input.depositPct))
   const byVertical: Record<string, number> = Object.create(null)

@@ -42,6 +42,8 @@
 --    missing); an old quote's applies only while tweaks.showDiscount is on
 --    (default off) and is 10 when the key is missing. A missing vatRate is
 --    0.18, a missing depositPct 30.
+--    A line may carry a discount of its own (ADR 0100): "disc": {"kind": "pct" |
+--    "amount", "value": n}, taken off the line before the quote's own discount.
 --    Content with no items array is not a quote body yet: its totals are
 --    NULL. A body holds at most 500 lines.
 --    The rates are read at the precision their columns store (percents to
@@ -206,6 +208,29 @@ as $$
   select trim_scale(floor(x * power(10::numeric, places) + 0.5) / power(10::numeric, places))
 $$;
 
+-- What a line's own discount takes off `gross` (ADR 0100); 0 without one. A share is exact here: the
+-- vertical rule rounds it to the agora, the old quotes' rule does not. An amount is never more than the line.
+create or replace function quotes.line_off(d jsonb, gross numeric)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  n numeric;
+begin
+  if d is null or d = 'null'::jsonb then
+    return 0;
+  end if;
+  if jsonb_typeof(d) <> 'object' or coalesce(d ->> 'kind', '') not in ('pct', 'amount') or (d - 'kind' - 'value') <> '{}'::jsonb then
+    raise exception 'ההנחה על השורה אינה תקינה / خصم السطر غير صالح';
+  end if;
+  n := quotes.strict_amount(d -> 'value', 2);
+  if n < 0 or (d ->> 'kind' = 'pct' and n > 100) or (d ->> 'kind' = 'amount' and n > greatest(gross, 0)) then
+    raise exception 'הנחה על שורה היא עד 100 אחוז, או עד מחיר השורה / خصم السطر حتى 100 بالمئة، أو حتى سعر السطر';
+  end if;
+  return case d ->> 'kind' when 'pct' then gross * n * 0.01 else n end;
+end
+$$;
+
 -- The totals of a quote body, or NULL when it has no items array yet.
 -- Amounts are in shekels; the layout rules are in the header above.
 create or replace function quotes.compute_totals(content jsonb)
@@ -271,9 +296,10 @@ begin
       select k, sum(line) as s
       from (
         select case when jsonb_typeof(e -> 'vertical') = 'string' then e ->> 'vertical' else '' end as k,
-               quotes.round_half_up(
-                 quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as line
-        from jsonb_array_elements(items) as e
+               g - quotes.round_half_up(quotes.line_off(e -> 'disc', g * 0.01) * 100, 0) as line
+        from jsonb_array_elements(items) as e,
+             lateral (select quotes.round_half_up(
+               quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as g) as gross
       ) as lines
       group by k
     ) as per_vertical;
@@ -290,8 +316,10 @@ begin
     deposit  := deposit * 0.01;
   else
     -- the old page's math: exact sums, the total to the whole shekel
-    select coalesce(sum(quotes.num(e -> 'qty') * quotes.num(e -> 'price')), 0)
-      into subtotal from jsonb_array_elements(items) as e;
+    select coalesce(sum(g - quotes.line_off(e -> 'disc', g)), 0)
+      into subtotal
+    from jsonb_array_elements(items) as e,
+         lateral (select quotes.num(e -> 'qty') * quotes.num(e -> 'price') as g) as gross;
     discount := subtotal * disc_pct * 0.01;
     net      := subtotal - discount;
     vat      := case when show_vat then net * vat_rate else 0 end;
@@ -416,6 +444,7 @@ revoke all on function quotes.strict_num(jsonb) from public, anon, authenticated
 revoke all on function quotes.strict_amount(jsonb, integer) from public, anon, authenticated;
 revoke all on function quotes.truthy(jsonb, boolean) from public, anon, authenticated;
 revoke all on function quotes.round_half_up(numeric, integer) from public, anon, authenticated;
+revoke all on function quotes.line_off(jsonb, numeric) from public, anon, authenticated;
 revoke all on function quotes.compute_totals(jsonb) from public, anon, authenticated;
 revoke all on function quotes.apply_totals() from public, anon, authenticated;
 

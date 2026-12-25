@@ -1312,7 +1312,10 @@ select pg_temp.assert_totals($vectors$
 {"name": "verticals: odd vertical keys are summed like any other; a non-string one counts under ''", "content": {"items": [{"qty": "1", "price": "10", "vertical": "constructor"}, {"qty": "1", "price": "20", "vertical": "__proto__"}, {"qty": "1", "price": "30", "vertical": 5}, {"qty": "1", "price": "40"}], "layout": "verticals", "tweaks": {"showVat": false}, "vatRate": 0.18, "depositPct": "0", "discountPct": "0"}, "expect": {"net": 100.0, "vat": 0.0, "total": 100.0, "layout": "verticals", "balance": 100.0, "deposit": 0.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 100.0, "byVertical": {"": 70.0, "__proto__": 20.0, "constructor": 10.0}, "depositPct": 0, "discountPct": 0}},
 {"name": "verticals: a JSON number in exponent form is read as the number it is", "content": {"items": [{"qty": 1.5e1, "price": 1e2, "vertical": "venue"}, {"qty": 2, "price": 1500, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": "30", "discountPct": "0"}, "expect": {"net": 4500.0, "vat": 810.0, "total": 5310.0, "layout": "verticals", "balance": 3717.0, "deposit": 1593.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 4500.0, "byVertical": {"venue": 4500.0}, "depositPct": 30, "discountPct": 0}},
 {"name": "verticals: the discount is discountPct itself; the old page's showDiscount switch is not read", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": false}, "vatRate": 0.18, "depositPct": 30, "discountPct": 10}, "expect": {"net": 900.0, "vat": 0.0, "total": 900.0, "layout": "verticals", "balance": 630.0, "deposit": 270.0, "vatRate": 0.18, "discount": 100.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 10}},
-{"name": "verticals: no discountPct is no discount (an old flat quote's default of 10 is not taken)", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": 30}, "expect": {"net": 1000.0, "vat": 0.0, "total": 1000.0, "layout": "verticals", "balance": 700.0, "deposit": 300.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 0}}
+{"name": "verticals: no discountPct is no discount (an old flat quote's default of 10 is not taken)", "content": {"items": [{"qty": 1, "price": 1000, "vertical": "venue"}], "layout": "verticals", "tweaks": {"showVat": false, "showDiscount": true}, "vatRate": 0.18, "depositPct": 30}, "expect": {"net": 1000.0, "vat": 0.0, "total": 1000.0, "layout": "verticals", "balance": 700.0, "deposit": 300.0, "vatRate": 0.18, "discount": 0.0, "subtotal": 1000.0, "byVertical": {"venue": 1000.0}, "depositPct": 30, "discountPct": 0}},
+{"name": "line discounts: a percent and an amount, then the quote's own", "content": {"layout": "verticals", "items": [{"id": "a", "vertical": "venue", "qty": 1, "price": 1000, "disc": {"kind": "amount", "value": 200}}, {"id": "b", "vertical": "food", "qty": 25, "price": 33.33, "disc": {"kind": "pct", "value": 10}}], "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": 30, "discountPct": 10}, "expect": {"layout": "verticals", "vatRate": 0.18, "depositPct": 30, "discountPct": 10, "subtotal": 1549.92, "byVertical": {"venue": 800, "food": 749.92}, "discount": 154.99, "net": 1394.93, "vat": 251.09, "total": 1646.02, "deposit": 493.81, "balance": 1152.21}},
+{"name": "line discounts: all of a line, and an empty one", "content": {"layout": "verticals", "items": [{"id": "a", "vertical": "venue", "qty": 2, "price": 50, "disc": {"kind": "pct", "value": 100}}, {"id": "b", "vertical": "venue", "qty": 1, "price": 100, "disc": null}], "tweaks": {"showVat": true}, "vatRate": 0.18, "depositPct": 30, "discountPct": 0}, "expect": {"layout": "verticals", "vatRate": 0.18, "depositPct": 30, "discountPct": 0, "subtotal": 100, "byVertical": {"venue": 100}, "discount": 0, "net": 100, "vat": 18, "total": 118, "deposit": 35.4, "balance": 82.6}},
+{"name": "line discounts: an old quote's, exact until its total", "content": {"items": [{"qty": "3", "price": "33.33", "disc": {"kind": "pct", "value": 10}}, {"qty": "1", "price": "1,000", "disc": {"kind": "amount", "value": 50.5}}], "tweaks": {"showVat": true, "showDiscount": false}, "vatRate": 0.18, "depositPct": 30, "discountPct": 0}, "expect": {"layout": "flat", "vatRate": 0.18, "depositPct": 30, "discountPct": 0, "subtotal": 1039.49, "byVertical": null, "discount": 0, "net": 1039.49, "vat": 187.11, "total": 1227, "deposit": 368.1, "balance": 858.9}}
 ]
 $vectors$::jsonb);
 
@@ -1337,25 +1340,25 @@ begin
   select string_agg(r || ' → ' || f, ', ') into bad
   from unnest(array['anon', 'authenticated']) r,
        unnest(array['quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
-                    'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)',
+                    'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)', 'quotes.line_off(jsonb,numeric)',
                     'quotes.apply_totals()']) f
   where has_function_privilege(r, f, 'execute');
   if bad is not null then
     raise exception 'FAIL: the money math is executable by a client role: %', bad;
   end if;
-  -- ...and the seven are all there is under those names: an overload left behind by an older
+  -- ...and the eight are all there is under those names: an overload left behind by an older
   -- version of the file would be a function this list does not look at
   select string_agg(p.oid::regprocedure::text, ', ') into bad
   from pg_proc p
   where p.pronamespace = 'quotes'::regnamespace
-    and p.proname in ('num', 'strict_num', 'strict_amount', 'truthy', 'round_half_up', 'compute_totals', 'apply_totals')
+    and p.proname in ('num', 'strict_num', 'strict_amount', 'truthy', 'round_half_up', 'compute_totals', 'line_off', 'apply_totals')
     and p.oid::regprocedure::text not in (
       'quotes.num(jsonb)', 'quotes.strict_num(jsonb)', 'quotes.strict_amount(jsonb,integer)', 'quotes.truthy(jsonb,boolean)',
-      'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)', 'quotes.apply_totals()');
+      'quotes.round_half_up(numeric,integer)', 'quotes.compute_totals(jsonb)', 'quotes.line_off(jsonb,numeric)', 'quotes.apply_totals()');
   if bad is not null then
     raise exception 'FAIL: a money-math function has an overload the matrix does not check: %', bad;
   end if;
-  raise notice 'ok: no client role can execute the seven money-math functions';
+  raise notice 'ok: no client role can execute the eight money-math functions';
 end $$;
 
 -- quotes.strict_amount with no precision refuses: it must never pass a number through unchecked
@@ -3947,7 +3950,8 @@ declare
                           'quotes.check_money(numeric,date,text)', 'quotes.lay_out_plan(uuid)', 'quotes.expected_paid_guard()',
                           'quotes.paid_status()', 'quotes.paid_when_free()', 'quotes.layout_stays()', 'quotes.money_keeps_quote()', 'quotes.voided_correction_guard()', 'quotes.reverse_entry(uuid,text,text)', 'quotes.payment_ref(uuid)',
                           'quotes.expense_turn(uuid,text)', 'quotes.attached_entry_guard()', 'quotes.profit(quotes.quotes)',
-                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)', 'quotes.closed_guard()'];
+                          'quotes.money(uuid)', 'quotes.link_payment(uuid)', 'quotes.link_more(uuid,integer,boolean)', 'quotes.closed_guard()',
+                          'quotes.by_payments(quotes.quotes)', 'quotes.takes_payments(quotes.quotes)', 'quotes.settle(uuid,date)', 'quotes.updated_on(uuid)', 'quotes.record_refund(quotes.quotes,numeric,numeric,date,text,text)'];
   doors   text[] := array['quotes.quote_money(uuid)', 'quotes.record_payment(uuid,text,numeric,date,text,text)',
                           'quotes.void_payment(uuid)', 'quotes.add_expense(uuid,uuid,text,text,numeric,date,text,text)',
                           'quotes.attachable_expenses(uuid)', 'quotes.attach_expense(uuid,text,uuid)', 'quotes.void_expense(uuid)',
@@ -4034,7 +4038,7 @@ reset role;
 -- before anything is paid
 select pg_temp.assert_rows('link: a signed quote says what the deposit is, by when, and that nothing came',
   $q$ select 1 where pg_temp.slv('cccccccc-0000-0000-0000-0000000006c1') -> 'payment'
-      = jsonb_build_object('deposit', 35.40, 'depositDue', current_date + 7, 'got', 0, 'left', 118) $q$, 1);
+      = jsonb_build_object('deposit', 35.40, 'depositDue', current_date + 7, 'got', 0, 'left', 118, 'total', 118, 'update', null, 'extra', false) $q$, 1);
 
 select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 -- 'paid' is not a choice
@@ -4114,7 +4118,7 @@ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 select pg_temp.assert_raises('paid: ...so the lines stay as they were signed',
   $q$ update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '200') where id = 'cccccccc-0000-0000-0000-0000000006c1' $q$, 'הצעה שנחתמה או שולמה');
 select pg_temp.assert_raises('payment: the deposit is not taken back before the balance',
-  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$, 'קודם את רישום היתרה');
+  $q$ select quotes.void_payment((quotes.quote_money('cccccccc-0000-0000-0000-0000000006c1') -> 'payments' -> 0 ->> 'id')::uuid) $q$, 'קודם את מה שנרשם אחריו');
 reset role;
 select pg_temp.assert_num('paid: the books hold the total, once', pg_temp.booked('cccccccc-0000-0000-0000-0000000006c1', 'income'), 118);
 select pg_temp.assert_rows('paid: nothing is expected any more; the link says it is all here, and never how',
@@ -4129,7 +4133,7 @@ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
 -- put right in one step: the books keep what was, its reversal, and what is
 savepoint fix;
 select pg_temp.assert_raises('correct: not the deposit while the balance stands on it',
-  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date, 'bank') $q$, 'קודם את רישום היתרה');
+  $q$ select quotes.correct_payment((select id from pays where kind = 'deposit'), 40, current_date, 'bank') $q$, 'קודם את מה שנרשם אחריו');
 select pg_temp.assert_raises('correct: a balance is still what is left, and no other sum',
   $q$ select quotes.correct_payment((select id from pays where kind = 'balance'), 80, current_date, 'cash') $q$, 'רק כשהתקבלה במלואה');
 select pg_temp.assert_ok('correct: how the balance came',
@@ -5164,6 +5168,390 @@ update finance.entries set event_id = quotes.event_of(pg_temp.sm('B')) where id 
 select pg_temp.assert_rows('books: a correction joins the event of the entry it corrects',
   $q$ select 1 from finance.entries where source_ref like 'override:entry:dddddddd-0000-0000-0000-0000000000a1:c%' and amount = -40 and event_id = quotes.event_of(pg_temp.sm('B')) $q$, 1);
 rollback to savepoint quotes_seams;
+
+-- =====================================================================
+--  UPDATES — what the owner approves: the final participants and price of a
+--  signed quote, and a deposit not collected (69_quotes_amendments.sql, ADR 0100)
+-- =====================================================================
+savepoint quotes_updates;
+do $$
+declare
+  helpers text[] := array['quotes.amendment_stays()', 'quotes.amend_blocker(quotes.quotes,text)', 'quotes.amend_view(jsonb,text,numeric,numeric)',
+                          'quotes.amend_lines(jsonb,jsonb)', 'quotes.apply_amendment(quotes.amendments)', 'quotes.waiting_step(jsonb,boolean,boolean)', 'quotes.body_deposit(jsonb)',
+                          'quotes.amendment_kept()', 'quotes.amend_mark(quotes.quotes,text)', 'quotes.settings_write()', 'quotes.price_of(quotes.quotes)'];
+  doors   text[] := array['quotes.quote_amendments(uuid)', 'quotes.request_amendment(uuid,text,timestamp with time zone,text,text,text,jsonb)',
+                          'quotes.decide_amendment(uuid,boolean,text)', 'quotes.withdraw_amendment(uuid)'];
+  bad     text;
+begin
+  select string_agg(r || ' ' || f, ', ') into bad from unnest(helpers) f, unnest(array['anon', 'authenticated', 'service_role']) r
+  where has_function_privilege(r, f, 'execute');
+  if bad is not null then raise exception 'FAIL: an update helper is executable by a client role: %', bad; end if;
+  select string_agg(f, ', ') into bad from unnest(doors) f
+  where has_function_privilege('anon', f, 'execute') or has_function_privilege('service_role', f, 'execute')
+     or not has_function_privilege('authenticated', f, 'execute');
+  if bad is not null then raise exception 'FAIL: an update door is open to anon or the link, or closed to a signed-in user: %', bad; end if;
+  select string_agg(p.oid::regprocedure::text, ', ') into bad from pg_proc p
+  where p.pronamespace = 'quotes'::regnamespace
+    and p.proname in (select split_part(split_part(f, '(', 1), '.', 2) from unnest(doors || helpers) f)
+    and p.oid::regprocedure::text <> all (doors || helpers);
+  if bad is not null then raise exception 'FAIL: an update function has an overload the matrix does not check: %', bad; end if;
+  select string_agg(r || ':' || priv, ', ') into bad
+  from unnest(array['anon', 'authenticated', 'service_role']) r, unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) priv
+  where has_table_privilege(r, 'quotes.amendments', priv);
+  if bad is not null then raise exception 'FAIL: the updates table is open to a client role: %', bad; end if;
+  if has_column_privilege('authenticated', 'quotes.quotes', 'paid_before', 'update') then
+    raise exception 'FAIL: a client can write what an old quote was paid for';
+  end if;
+  raise notice 'ok: the updates table and its helpers are closed; its doors are a signed-in user''s';
+end $$;
+select pg_temp.assert_rows('updates: approving is the owner role''s alone',
+  $q$ select 1 from core.role_permissions rp join core.roles r on r.id = rp.role_id join core.permissions p on p.id = rp.permission_id
+      where p.key = 'quotes.approve_changes' and r.key <> 'owner' $q$, 0);
+
+create function pg_temp.is_step(label text, expected text, n text) returns void language plpgsql as $$
+declare got text;
+begin
+  select concat_ws(' ', s ->> 'stage', s ->> 'who', s ->> 'step') into got
+  from quotes.quotes q, quotes.next_step(q, true) s where q.quote_number = 'RLS-AM-' || n;
+  if got is distinct from expected then raise exception 'FAIL: %: expected [%], got [%]', label, expected, got; end if;
+  raise notice 'ok: %: %', label, expected;
+end $$;
+create function pg_temp.am(n text) returns uuid language sql stable as $$ select id from quotes.quotes where quote_number = 'RLS-AM-' || n $$;
+create function pg_temp.am_booked(n text) returns numeric language sql as $$
+  select coalesce(sum(e.amount), 0) from finance.entries e join events.events v on v.id = e.event_id
+  where e.kind = 'income' and v.source_module = 'quotes' and v.source_id = pg_temp.am(n)
+$$;
+create function pg_temp.boss() returns void language sql as $$ select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000001') $$;
+-- a request of the final participants and price: the quantity of the first line follows them
+create function pg_temp.fin(n text, g text, line jsonb default null, ok text default 'rls whatsapp') returns jsonb language sql as $$
+  select quotes.request_amendment(q.id, 'final', q.updated_at, 'rls reason', ok, g,
+    jsonb_build_array(coalesce(line, jsonb_build_object('qty', g::integer)), '{}'::jsonb))
+  from quotes.quotes q where q.id = pg_temp.am(n) $$;
+create function pg_temp.waive(n text, ok text default '') returns jsonb language sql as $$
+  select quotes.request_amendment(q.id, 'waive_deposit', q.updated_at, 'rls waived', ok) from quotes.quotes q where q.id = pg_temp.am(n) $$;
+create function pg_temp.wait_id(n text) returns uuid language sql security definer as $$
+  select id from quotes.amendments where quote_id = pg_temp.am(n) and state = 'pending' $$;
+grant execute on function pg_temp.wait_id(text) to authenticated;
+create function pg_temp.is_money(label text, n text, expected text) returns void language plpgsql as $$
+declare got text;
+begin
+  select concat_ws(' ', q.status, case when q.closed_at is null then 'open' else 'closed' end, trim_scale(q.final_price), trim_scale(quotes.received(q.id)),
+           (select string_agg(split_part(x.source_ref, ':', 2) || '=' || trim_scale(x.amount) || '/' || trim_scale(x.paid_amount) || '/' || x.status, ' ' order by x.source_ref)
+            from finance.expected x where x.source_module = 'quotes' and x.source_ref like q.id || ':%'))
+  into got from quotes.quotes q where q.id = pg_temp.am(n);
+  if got is distinct from expected then raise exception 'FAIL: % — expected "%", got "%"', label, expected, got; end if;
+  raise notice 'ok: %', label;
+end $$;
+
+-- A and B: signed, 10 people at 10 and a venue at 100 = 200, no VAT, deposit 60. C: still a draft.
+insert into quotes.quotes (created_by, quote_number, customer_name, event_date, guests, content)
+select 'aaaaaaaa-0000-0000-0000-000000000001', 'RLS-AM-' || n, 'rls updates', quotes.local_today() - 1, '10',
+       '{"layout":"verticals","tweaks":{"showVat":false},"vatRate":0.18,"discountPct":0,"depositPct":30,
+         "items":[{"id":"f","vertical":"food","name":"rls food","desc":"","qty":10,"price":10},{"id":"v","vertical":"venue","name":"rls venue","desc":"","qty":1,"price":100}]}'
+from unnest(array['A', 'B', 'C']) n;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+update quotes.quotes set status = 'approved' where quote_number in ('RLS-AM-A', 'RLS-AM-B');
+select quotes.generate_contract(pg_temp.am('A'), 'create');
+select quotes.generate_contract(pg_temp.am('B'), 'create');
+reset role;
+select pg_temp.sign_by_hand(pg_temp.am('A'), pg_temp.am('B'));
+select pg_temp.is_money('updates: a signed quote as it starts', 'A', 'approved open 200 0 balance=140/0/open deposit=60/0/open');
+create temp table am_terms as select quote_id, md5(content::text) h from quotes.contracts where quote_id in (pg_temp.am('A'), pg_temp.am('B'));
+
+-- the deposit
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('deposit: no deposit cannot simply be typed',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '0') where id = pg_temp.am('C') $q$, 'באישור בעלים');
+select pg_temp.assert_raises('deposit: ...nor something next to nothing',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '0.01') where id = pg_temp.am('C') $q$, 'באישור בעלים');
+select pg_temp.assert_raises('deposit: ...nor on a new quote',
+  $q$ insert into quotes.quotes (customer_name, content) values ('x', '{"layout":"verticals","items":[],"depositPct":0}') $q$, 'באישור בעלים');
+select pg_temp.assert_ok('deposit: a new quote with no lines yet may say 0', $q$ insert into quotes.quotes (customer_name, content) values ('RLS-AM-Z', '{"items":[],"depositPct":0}') $q$);
+select pg_temp.assert_raises('deposit: ...and does not keep it once it is built',
+  $q$ update quotes.quotes set content = '{"layout":"verticals","items":[],"depositPct":0}' where customer_name = 'RLS-AM-Z' $q$, 'באישור בעלים');
+select pg_temp.assert_raises('deposit: ...nor is the default for new quotes a way around',
+  $q$ update quotes.settings set quote_defaults = quote_defaults || '{"depositPct":0}' where id $q$, '(quotes.approve_changes)');
+select pg_temp.assert_ok('deposit: another default is free', $q$ update quotes.settings set quote_defaults = quote_defaults || '{"depositPct":25}' where id $q$);
+select pg_temp.assert_ok('deposit: another percent is free',
+  $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '20') where id = pg_temp.am('C') $q$);
+select pg_temp.assert_ok('deposit: a manager asks to waive it', $q$ select pg_temp.waive('C') $q$);
+select pg_temp.assert_rows('deposit: ...and nothing changed yet', $q$ select 1 from quotes.quotes where id = pg_temp.am('C') and deposit_pct = 20 $q$, 1);
+select pg_temp.assert_raises('updates: one request waits at a time', $q$ select pg_temp.waive('C') $q$, 'כבר יש בקשה');
+select pg_temp.assert_raises('updates: a manager cannot approve', $q$ select quotes.decide_amendment(pg_temp.wait_id('C'), true) $q$, '(quotes.approve_changes)');
+select pg_temp.assert_raises('updates: ...nor decline', $q$ select quotes.decide_amendment(pg_temp.wait_id('C'), false) $q$, '(quotes.approve_changes)');
+-- the quote moved while the request waited
+savepoint amx;
+update quotes.quotes set content = jsonb_set(content, '{items,0,price}', '5000') where id = pg_temp.am('C');
+select pg_temp.boss();
+select pg_temp.assert_raises('deposit: a waiver of another price is not approved', $q$ select quotes.decide_amendment(pg_temp.wait_id('C'), true) $q$, 'השתנתה מאז הבקשה');
+select pg_temp.assert_ok('updates: the owner may take back what a manager asked', $q$ select quotes.withdraw_amendment(pg_temp.wait_id('C')) $q$);
+rollback to savepoint amx;
+select pg_temp.assert_rows('board: whoever asked waits for the owner', $q$ select 1 where quotes.board(pg_temp.am('C')) -> 0 @> '{"who":"later","step":"change_waits"}' $q$, 1);
+select pg_temp.boss();
+select pg_temp.assert_rows('board: ...and for the owner it is the next thing to do', $q$ select 1 where quotes.board(pg_temp.am('C')) -> 0 @> '{"who":"us","step":"approve_change"}' $q$, 1);
+select pg_temp.assert_ok('deposit: the owner approves', $q$ select quotes.decide_amendment(pg_temp.wait_id('C'), true) $q$);
+select pg_temp.assert_rows('deposit: ...and there is none', $q$ select 1 from quotes.quotes where id = pg_temp.am('C') and deposit_pct = 0 and final_price = 200 $q$, 1);
+select pg_temp.assert_raises('deposit: a screen from before the waiver does not bring it back with a line',
+  $q$ update quotes.quotes set content = jsonb_set(jsonb_set(content, '{depositPct}', '30'), '{items,0,qty}', '11') where id = pg_temp.am('C') $q$, 'המקדמה בוטלה');
+savepoint amy;
+select pg_temp.assert_ok('deposit: ...by itself it comes back', $q$ update quotes.quotes set content = jsonb_set(content, '{depositPct}', '30') where id = pg_temp.am('C') $q$);
+rollback to savepoint amy;
+select pg_temp.assert_raises('updates: a quote with an approved one is not deleted', $q$ delete from quotes.quotes where id = pg_temp.am('C') $q$, 'לארכיון');
+select pg_temp.assert_raises('deposit: ...none is left to waive', $q$ select pg_temp.waive('C') $q$, 'אין מקדמה');
+select pg_temp.assert_raises('final: before the signing the quote itself is changed', $q$ select pg_temp.fin('C', '12') $q$, 'לפני החתימה');
+reset role;
+-- the id is read before the change of user: hidden rows would make these pass on nothing
+select set_config('rls.am', pg_temp.am('A')::text, true);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000003');
+select pg_temp.assert_raises('updates: without quotes.manage nothing is asked',
+  $q$ select quotes.request_amendment(current_setting('rls.am')::uuid, 'waive_deposit', now(), 'x') $q$, '(quotes.manage)');
+select pg_temp.assert_raises('updates: ...nor read', $q$ select quotes.quote_amendments(current_setting('rls.am')::uuid) $q$, '(quotes.view)');
+select pg_temp.assert_raises('updates: ...nor decided', $q$ select quotes.decide_amendment(gen_random_uuid(), true) $q$, '(quotes.approve_changes)');
+select pg_temp.assert_raises('updates: ...nor taken back', $q$ select quotes.withdraw_amendment(gen_random_uuid()) $q$, '(quotes.manage)');
+select pg_temp.assert_denied('updates: the table is not read directly', $q$ select 1 from quotes.amendments $q$);
+reset role;
+
+savepoint am;
+select pg_temp.boss();
+select pg_temp.assert_raises('deposit: after the signing, how the customer agreed is required', $q$ select pg_temp.waive('A') $q$, 'איך הלקוח הסכים');
+select pg_temp.assert_ok('deposit: waived after the signing, by the owner at once', $q$ select pg_temp.waive('A', 'rls phone') $q$);
+reset role;
+select pg_temp.is_money('deposit: ...the whole amount is one payment at the end', 'A', 'approved open 200 0 balance=200/0/open deposit=60/0/cancelled');
+select set_config('rls.day', quotes.local_today()::text, true);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('deposit: ...recorded with no deposit before it',
+  $q$ select quotes.record_payment(pg_temp.am('A'), 'balance', 200, current_setting('rls.day')::date, 'bank') $q$);
+reset role;
+select pg_temp.is_money('deposit: ...and the quote is paid', 'A', 'paid open 200 200 balance=200/200/fulfilled deposit=60/0/cancelled');
+rollback to savepoint am;
+
+-- the final price: what is refused
+select set_config('rls.day', quotes.local_today()::text, true);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('final: a signed quote is still not written directly',
+  $q$ update quotes.quotes set guests = '12' where id = pg_temp.am('A') $q$, 'שינוי הוא הצעה חדשה');
+select pg_temp.assert_raises('final: how the customer agreed is required', $q$ select pg_temp.fin('A', '12', null, ' ') $q$, 'איך הלקוח הסכים');
+select pg_temp.assert_raises('final: nothing changed, nothing asked', $q$ select pg_temp.fin('A', '10') $q$, 'לא השתנה דבר');
+select pg_temp.assert_raises('final: participants are a number', $q$ select pg_temp.fin('A', '0') $q$, 'מספר שלם');
+select pg_temp.assert_raises('final: a price under zero', $q$ select pg_temp.fin('A', '10', '{"price":-5}') $q$, 'מתחת לאפס');
+select pg_temp.assert_raises('final: a price past what a quote can hold', $q$ select pg_temp.fin('A', '10', '{"price":9999999,"qty":9999999}') $q$, 'גבוה מדי');
+select pg_temp.assert_raises('final: a discount above the line', $q$ select pg_temp.fin('A', '10', '{"disc":{"kind":"amount","value":101}}') $q$, 'הנחה על שורה');
+select pg_temp.assert_raises('final: a line''s name is not up for change', $q$ select pg_temp.fin('A', '10', '{"name":"x"}') $q$, 'אינן השורות');
+select pg_temp.assert_raises('final: a screen that read an older quote',
+  $q$ select quotes.request_amendment(pg_temp.am('A'), 'final', '2020-01-01', 'x', 'x', '12', '[{},{}]') $q$, 'השתנתה בינתיים');
+-- asked, taken back, asked, declined: the quote stands
+select pg_temp.assert_ok('final: a manager asks for 15', $q$ select pg_temp.fin('A', '15') $q$);
+select pg_temp.assert_ok('final: ...takes it back', $q$ select quotes.withdraw_amendment(pg_temp.wait_id('A')) $q$);
+select pg_temp.assert_ok('final: ...asks again', $q$ select pg_temp.fin('A', '15') $q$);
+reset role;
+select pg_temp.is_money('final: a waiting request moves nothing', 'A', 'approved open 200 0 balance=140/0/open deposit=60/0/open');
+savepoint am2;
+select pg_temp.boss();
+select pg_temp.assert_ok('final: the owner declines, with a note', $q$ select quotes.decide_amendment(pg_temp.wait_id('A'), false, 'rls no') $q$);
+reset role;
+select pg_temp.is_money('final: ...and the quote stands', 'A', 'approved open 200 0 balance=140/0/open deposit=60/0/open');
+select pg_temp.assert_raises('updates: what was decided does not change, whoever writes',
+  $q$ update quotes.amendments set reason = 'x' where quote_id = pg_temp.am('A') and state = 'declined' $q$, 'אינה משתנה');
+rollback to savepoint am2;
+-- approved before any payment
+select pg_temp.boss();
+select pg_temp.assert_ok('final: the owner approves 15', $q$ select quotes.decide_amendment(pg_temp.wait_id('A'), true) $q$);
+reset role;
+select pg_temp.is_money('final: ...the plan follows the new total', 'A', 'approved open 250 0 balance=175/0/open deposit=75/0/open');
+select pg_temp.assert_rows('final: ...the signed contract does not', $q$ select 1 from quotes.contracts c join am_terms t using (quote_id) where md5(c.content::text) = t.h $q$, 2);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.record_payment(pg_temp.am('A'), 'deposit', 75, current_setting('rls.day')::date, 'bank');
+select pg_temp.assert_raises('deposit: a recorded one is not waived', $q$ select pg_temp.waive('A') $q$, 'כבר נרשם תשלום');
+select pg_temp.boss();
+select pg_temp.fin('A', '20');
+reset role;
+select pg_temp.is_money('final: after the deposit, the balance alone moves', 'A', 'approved open 300 75 balance=225/0/open deposit=75/75/fulfilled');
+select pg_temp.assert_rows('money: ...and the answer says it was updated', $q$ select 1 where quotes.money(pg_temp.am('A')) -> 'updated' = 'true' and quotes.money(pg_temp.am('B')) -> 'updated' = 'false' $q$, 1);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('extra: there is none while the balance is open',
+  $q$ select quotes.record_payment(pg_temp.am('A'), 'extra', 225, current_setting('rls.day')::date, 'bank') $q$, 'אין תוספת');
+select quotes.record_payment(pg_temp.am('A'), 'balance', 225, current_setting('rls.day')::date, 'bank');
+select quotes.set_closed(pg_temp.am('A'), true);
+reset role;
+select pg_temp.is_money('final: paid and closed', 'A', 'paid closed 300 300 balance=225/225/fulfilled deposit=75/75/fulfilled');
+
+-- after closing: the same price, more, less
+savepoint am3;
+select pg_temp.boss();
+select pg_temp.fin('A', '21', '{"qty":20}');
+reset role;
+select pg_temp.is_money('closed: only the participants changed, it stays closed', 'A', 'paid closed 300 300 balance=225/225/fulfilled deposit=75/75/fulfilled');
+rollback to savepoint am3;
+select pg_temp.boss();
+select pg_temp.fin('A', '25');
+reset role;
+select pg_temp.is_money('closed: a higher price opens it, with an extra charge', 'A', 'approved open 350 300 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/0/open');
+select pg_temp.is_step('...which is the next step', 'deposit us extra', 'A');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('extra: only in full', $q$ select quotes.record_payment(pg_temp.am('A'), 'extra', 49, current_setting('rls.day')::date, 'bank') $q$, 'במלואה');
+select pg_temp.assert_raises('extra: finance''s own screen cannot record it',
+  $q$ select finance.record_payment((select id from finance.expected where source_ref = pg_temp.am('A') || ':extra')) $q$, 'נרשם במסך ההצעה');
+select quotes.record_payment(pg_temp.am('A'), 'extra', 50, current_setting('rls.day')::date, 'cash');
+reset role;
+select pg_temp.is_money('extra: recorded, the quote is paid again', 'A', 'paid open 350 350 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/50/fulfilled');
+select pg_temp.assert_num('extra: ...and the books hold it all', pg_temp.am_booked('A'), 350);
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('extra: the balance under it is not taken back first', $q$ select quotes.void_payment((select (p ->> 'id')::uuid
+  from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'balance')) $q$, 'בטלו קודם');
+savepoint am4;
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'extra'));
+reset role;
+select pg_temp.is_money('extra: taken back, it waits again', 'A', 'approved open 350 300 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/0/open');
+select pg_temp.assert_num('extra: ...and left the books', pg_temp.am_booked('A'), 300);
+rollback to savepoint am4;
+reset role;
+-- a second extra on top of the first
+savepoint am5;
+select pg_temp.boss();
+select pg_temp.fin('A', '30');
+select quotes.record_payment(pg_temp.am('A'), 'extra', 50, current_setting('rls.day')::date, 'cash');
+reset role;
+select pg_temp.is_money('extra: a second one adds to the first', 'A', 'paid open 400 400 balance=225/225/fulfilled deposit=75/75/fulfilled extra=100/100/fulfilled');
+rollback to savepoint am5;
+-- less than what came in
+select pg_temp.boss();
+select quotes.set_closed(pg_temp.am('A'), true);
+select pg_temp.fin('A', '5', '{"qty":5,"disc":{"kind":"pct","value":50}}');
+reset role;
+select pg_temp.is_money('closed: a lower price opens it, with a refund to give', 'A', 'paid open 125 350 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/50/fulfilled');
+select pg_temp.is_step('...which is the next step', 'paid us refund', 'A');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('refund: not closed before it', $q$ select quotes.set_closed(pg_temp.am('A'), true) $q$, 'רשמו את ההחזר');
+select pg_temp.assert_raises('refund: only all of it', $q$ select quotes.record_payment(pg_temp.am('A'), 'refund', 224, current_setting('rls.day')::date, 'bank') $q$, 'ונרשם במלואו');
+select quotes.record_payment(pg_temp.am('A'), 'refund', 225, current_setting('rls.day')::date, 'bank', 'rls ref');
+select pg_temp.assert_raises('refund: not twice', $q$ select quotes.record_payment(pg_temp.am('A'), 'refund', 225, current_setting('rls.day')::date, 'bank') $q$, 'אין החזר');
+reset role;
+select pg_temp.assert_num('refund: the books hold what stayed', pg_temp.am_booked('A'), 125);
+savepoint am6;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'refund'));
+reset role;
+select pg_temp.is_money('refund: taken back, the quote is still paid', 'A', 'paid open 125 350 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/50/fulfilled');
+select pg_temp.assert_num('refund: ...and the books hold it all again', pg_temp.am_booked('A'), 350);
+rollback to savepoint am6;
+-- the refund taken back after the price rose again: still paid, and what is over is given back again
+savepoint am7;
+select pg_temp.boss();
+select pg_temp.fin('A', '10', '{"qty":10,"disc":{"kind":"pct","value":50}}');
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'refund'));
+reset role;
+select pg_temp.is_money('refund: taken back after a rise, the quote is paid', 'A', 'paid open 150 350 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/50/fulfilled');
+select pg_temp.is_step('...with the refund to give', 'paid us refund', 'A');
+select pg_temp.boss();
+select quotes.record_payment(pg_temp.am('A'), 'refund', 200, current_setting('rls.day')::date, 'bank');
+reset role;
+rollback to savepoint am7;
+savepoint am8;
+select pg_temp.boss();
+select quotes.request_amendment(q.id, 'final', q.updated_at, 'x', 'x', '10', '[{"price":0},{"price":0}]') from quotes.quotes q where q.id = pg_temp.am('A');
+select pg_temp.assert_raises('refund: a quote that came down to nothing is not declined before it',
+  $q$ update quotes.quotes set status = 'declined' where id = pg_temp.am('A') $q$, 'כל התשלום התקבל');
+select quotes.record_payment(pg_temp.am('A'), 'refund', 125, current_setting('rls.day')::date, 'bank');
+reset role;
+select pg_temp.assert_num('refund: ...and nothing is left in the books', pg_temp.am_booked('A'), 0);
+rollback to savepoint am8;
+-- declined while part was missing, a refund taken back, agreed again: it is paid, with money to give back
+savepoint am10;
+select pg_temp.boss();
+select pg_temp.fin('A', '10', '{"qty":10}');
+update quotes.quotes set status = 'declined' where id = pg_temp.am('A');
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'refund'));
+update quotes.quotes set status = 'approved' where id = pg_temp.am('A');
+reset role;
+select pg_temp.is_step('declined: agreed again with all of it received, it is paid', 'paid us refund', 'A');
+rollback to savepoint am10;
+-- the extra taken back while money is due back: its row is not fulfilled any more
+savepoint am9;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'refund'));
+select quotes.void_payment((select (p ->> 'id')::uuid from jsonb_array_elements(quotes.quote_money(pg_temp.am('A')) -> 'payments') p where p ->> 'kind' = 'extra'));
+reset role;
+select pg_temp.is_money('extra: taken back while a refund is due, nothing says it was paid', 'A', 'paid open 125 300 balance=225/225/fulfilled deposit=75/75/fulfilled extra=50/0/cancelled');
+rollback to savepoint am9;
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_ok('refund: then it is closed', $q$ select quotes.set_closed(pg_temp.am('A'), true) $q$);
+reset role;
+
+-- a price that comes down to the deposit already paid
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select quotes.record_payment(pg_temp.am('B'), 'deposit', 60, current_setting('rls.day')::date, 'bank');
+select pg_temp.boss();
+select quotes.request_amendment(q.id, 'final', q.updated_at, 'x', 'x', '10', '[{"price":0},{"price":60}]') from quotes.quotes q where q.id = pg_temp.am('B');
+reset role;
+select pg_temp.is_money('final: down to what was received, it is paid', 'B', 'paid open 60 60 balance=140/0/cancelled deposit=60/60/fulfilled');
+
+-- an old quote, paid by hand: only the difference is ever posted
+insert into quotes.quotes (created_by, quote_number, customer_name, event_date, guests, status, content, closed_at)
+select 'aaaaaaaa-0000-0000-0000-000000000001', 'RLS-AM-' || n, 'rls old', quotes.local_today() - 30, '10', st,
+       '{"items":[{"desc":"rls food","qty":"10","price":"10"},{"desc":"rls venue","qty":"1","price":"100 ליום"}],"tweaks":{"showVat":false}}', case st when 'paid' then now() end
+from (values ('OP', 'paid'), ('OD', 'draft'), ('OX', 'declined')) t(n, st);
+select pg_temp.boss();
+select pg_temp.assert_raises('old: a declined one is not updated', $q$ select pg_temp.fin('OX', '12') $q$, 'אינה פעילה');
+select pg_temp.assert_ok('old: a draft is, without a customer to have agreed', $q$ select pg_temp.fin('OD', '12', null, '') $q$);
+select pg_temp.assert_ok('old: ...and its deposit is waived', $q$ select pg_temp.waive('OD') $q$);
+select pg_temp.fin('OP', '12');
+reset role;
+select pg_temp.is_money('old: the draft has its new price, and no plan', 'OD', 'draft open 220 0');
+select pg_temp.assert_rows('old: ...a line that was not touched keeps its words', $q$ select 1 from quotes.quotes where id = pg_temp.am('OD') and content -> 'items' -> 1 ->> 'price' = '100 ליום' and deposit_pct = 0 $q$, 1);
+select pg_temp.is_money('old: paid by hand, only the difference is to come', 'OP', 'approved open 220 200 extra=20/0/open');
+select pg_temp.is_step('...as its next step', 'agreed us extra', 'OP');
+select pg_temp.become('aaaaaaaa-0000-0000-0000-000000000002');
+select pg_temp.assert_raises('old: ...and it is no longer marked paid by hand', $q$ update quotes.quotes set status = 'paid' where id = pg_temp.am('OP') $q$, 'כשכל הסכום נרשם');
+select pg_temp.assert_raises('old: ...nor paid as if it had a balance', $q$ select quotes.record_payment(pg_temp.am('OP'), 'balance', 20, current_setting('rls.day')::date, 'bank') $q$, 'payment kind');
+select quotes.record_payment(pg_temp.am('OP'), 'extra', 20, current_setting('rls.day')::date, 'bank');
+reset role;
+select pg_temp.is_money('old: recorded, it is paid', 'OP', 'paid open 220 220 extra=20/20/fulfilled');
+select pg_temp.assert_num('old: ...and the books got the difference alone', pg_temp.am_booked('OP'), 20);
+select pg_temp.boss();
+select pg_temp.fin('OP', '8');
+select quotes.record_payment(pg_temp.am('OP'), 'refund', 40, current_setting('rls.day')::date, 'bank');
+reset role;
+select pg_temp.is_money('old: a refund, down to under the first price', 'OP', 'paid open 180 180 extra=20/20/fulfilled');
+select pg_temp.assert_num('old: ...taken off the books', pg_temp.am_booked('OP'), -20);
+select pg_temp.boss();
+select pg_temp.fin('OP', '9');
+select pg_temp.assert_raises('old: ...and with money to come it is not put back to waiting',
+  $q$ update quotes.quotes set status = 'sent' where id = pg_temp.am('OP') $q$, 'שולמה ועודכנה');
+reset role;
+-- an old quote with a plan finance cancelled, and one whose price is not the sum of its lines
+insert into quotes.quotes (created_by, quote_number, customer_name, event_date, guests, status, content)
+select 'aaaaaaaa-0000-0000-0000-000000000001', 'RLS-AM-' || n, 'rls old', quotes.local_today() - 30, '10', st,
+       '{"items":[{"desc":"rls food","qty":"10","price":"10"},{"desc":"rls venue","qty":"1","price":"100"}],"tweaks":{"showVat":false}}'
+from (values ('OF', 'approved'), ('OS', 'paid'), ('ON', 'paid')) t(n, st);
+select set_config('levyam.finance_posting', 'on', true);
+insert into finance.expected (direction, category, amount, status, reason, source_module, source_ref)
+select 'in', 'events', 100, 'cancelled', k, 'quotes', pg_temp.am('OF') || ':' || k from unnest(array['deposit', 'balance']) k
+on conflict (source_module, source_ref) where source_module is not null do update set status = 'cancelled';
+select set_config('levyam.finance_posting', '', true);
+set local session_replication_role = replica;
+update quotes.quotes set final_price = 199 where id = pg_temp.am('OS');
+update quotes.quotes set final_price = null where id = pg_temp.am('ON');
+set local session_replication_role = origin;
+select pg_temp.boss();
+select pg_temp.fin('OF', '12');
+select pg_temp.fin('OS', '12', '{}');
+select pg_temp.fin('ON', '12', '{"qty":11}');
+reset role;
+select pg_temp.assert_rows('old: a plan finance cancelled is not opened again',
+  $q$ select 1 from finance.expected where source_ref like pg_temp.am('OF') || ':%' and status <> 'cancelled' $q$, 0);
+select pg_temp.assert_rows('old: participants alone leave its price, and the record says so',
+  $q$ select 1 from quotes.quotes q join quotes.amendments a on a.quote_id = q.id
+      where q.id = pg_temp.am('OS') and q.final_price = 199 and q.paid_before is null and q.guests = '12' and a.after -> 'total' = '199' $q$, 1);
+select pg_temp.is_money('old: one with no stored price was paid what its lines came to', 'ON', 'approved open 210 200 extra=10/0/open');
+-- a deposit given back whole, and a price again after it: the balance is asked for, not the deposit twice
+select pg_temp.boss();
+select quotes.request_amendment(q.id, 'final', q.updated_at, 'x', 'x', '10', '[{"price":0},{"price":0}]') from quotes.quotes q where q.id = pg_temp.am('B');
+select quotes.record_payment(pg_temp.am('B'), 'refund', 60, current_setting('rls.day')::date, 'bank');
+select quotes.request_amendment(q.id, 'final', q.updated_at, 'x', 'x', '10', '[{"price":0},{"price":100}]') from quotes.quotes q where q.id = pg_temp.am('B');
+reset role;
+select pg_temp.is_step('deposit: given back whole, it is not asked for again', 'signed us balance', 'B');
+select pg_temp.assert_rows('deposit: ...the balance is all of the price', $q$ select 1 from quotes.quotes q, quotes.next_step(q, true) s where q.id = pg_temp.am('B') and (s ->> 'amount')::numeric = 100 $q$, 1);
+rollback to savepoint quotes_updates;
 
 -- =====================================================================
 --  USER LIFECYCLE — delete & deactivate (plans/users-delete-deactivate.md)

@@ -134,7 +134,7 @@ function paymentIn(view: View, q: Quote): Payment | null {
   if (!isSignedView(view)) return null
   const { total, deposit } = computeTotals({ verticals: q.verticals, discountPct: q.discountPct, vatRate: q.vat, depositPct: q.depositPct })
   const got = view === 'paid' ? total : view === 'deposit' ? deposit : 0
-  return { deposit, depositDue: '17.02.2027', got, left: total - got }
+  return { deposit, depositDue: '17.02.2027', got, left: total - got, total, update: null, extra: false }
 }
 
 /** Where the demo's agreement stands in each view: Lev Yam approved first; from the contract on, both have. */

@@ -45,6 +45,8 @@ const q = (over: Partial<QuoteRow>): QuoteRow => ({
   content: {},
   lead_source_id: null,
   valid_until: null,
+  paid_before: null,
+  updated_at: '2026-01-01T00:00:00+00:00',
   ...over,
 })
 
@@ -392,6 +394,7 @@ export const permissionsFixture = [
   'quotes.contracts',
   'quotes.settings',
   'quotes.sign_alone',
+  'quotes.approve_changes',
   'users.view',
   'users.manage',
   'users.delete',
