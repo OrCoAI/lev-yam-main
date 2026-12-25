@@ -1,7 +1,7 @@
 # Quotes — the shared quote
 
-*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · PRs 0–1 live · everything left ships as **one PR** from branch
-`quotes-shared-quote`, built in gated stages with one owner check at the end
+*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · **live 2026-12-24** (#257), customer links off in
+production · shipped as **one PR**, built in gated stages with one owner check at the end
 ([ADR 0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)) · roadmap: a parallel track beside the Dec–Feb mandate, building since 2026-12-17 (ADR 0090)
 ([ADR 0082](../decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)) ·
 tier: A (ADR 0015) — `supabase/`, the quotes module, `scripts/assemble-site.sh`,
@@ -444,7 +444,37 @@ two phones and a PC browser — the owner logged in, the customer on the link.
 
 ## Close-out
 
-*(appended when done — CLAUDE.md "Roadmap item close-out")*
+**Closed 2026-12-24** — built and live (PR #257, merge `fb8344c`). The Outcome check decides whether it
+*worked*; its clock starts the day links are switched on in production.
+
+**What shipped.** All nine stages of the build sequence: the phone-first quote screen by vertical and the
+saved lists; versions; the contract built in the database; the customer's page at `/quote/` with comments,
+change requests, approval and signing; deposit, balance and expenses in the finance books with the profit of
+each quote; the calendar as the home, with the next step of every quote. Then two rounds of the owner's
+staging findings (ADRs 0098, 0099).
+
+**Applied to production, 2026-12-24, by hand.** A private copy of the touched tables was taken first
+(production has no automatic backups), and all files were run once inside a transaction that was rolled
+back. Then `62`, `64`–`68`, `50`, `71`, `63`, `72`; the function `quote-link`; `sharing_enabled` read as
+false; `73`; the grant audit (0 drift, and the column grants of `quotes.quotes` read by hand); the merge.
+Quotes, contracts, events and finance entries counted the same before and after. The 15 paid quotes of the
+old form were marked closed (ADR 0099). New permission: `quotes.sign_alone`, owner only.
+
+**Decided on the way:** ADRs 0095–0099.
+
+**Alignment.** VISION: one login and roles decide, real numbers tightly guarded, bilingual and phone-first —
+kept. ARCHITECTURE: permissions in the database, money through the finance spine, dates through the events
+spine, one Edge Function as the only outside door — kept; §1, §2 and §6b were updated in the PR. No drift.
+
+**Left out, on purpose.**
+- **Customer links are off in production** until the community-tiers ADR is written and the link is checked
+  against it (ADR 0095). Before that the lawyer sees the new cancellation sentence and the contract signed by
+  Lev Yam alone.
+- ~~`quotes.backfill_events()` on production~~ — run 2026-12-24 on the owner's word, after a rolled-back
+  rehearsal: 6 past events went from cancelled to confirmed (one also took its quote's current date and hours)
+  and 7 paid quotes got their event, all internal. Quotes, finance entries and planned money did not change.
+- The live pages were checked by request and by the deploy's own smoke check, not in a signed-in browser.
+- The open lines under "Prerequisites and checkpoints" and in the module log.
 
 ## Outcome check
 

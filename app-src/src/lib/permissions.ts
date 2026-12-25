@@ -27,6 +27,7 @@ export const PERM = {
   quotesManage: 'quotes.manage',     // create/edit quotes, statuses, notes, checklists
   quotesContracts: 'quotes.contracts', // generate contracts, mark sent/signed
   quotesSettings: 'quotes.settings', // owner signature, defaults, clause templates
+  quotesApproveChanges: 'quotes.approve_changes', // approve a final price and a waived deposit: the owner role only
   quotesSignAlone: 'quotes.sign_alone', // close a contract without the customer's signature: the owner role only
 } as const
 

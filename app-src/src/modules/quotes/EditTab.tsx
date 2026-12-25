@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react'
 import {
+  DEPOSIT_MIN,
   DESC_MAX,
   FACT_KEYS,
   MAX_LINES,
@@ -24,13 +25,12 @@ import {
   updateLine,
   vatPercent,
 } from './content'
-import type { FactKey, LineDraft, VLine, VerticalContent } from './content'
+import type { BadNumbers, FactKey, LineDraft, VLine, VerticalContent } from './content'
 import { InlineThread, type Talking } from './Conversation'
 import { useQT } from './i18n'
-import { Each, Minus, Nis } from './link/format'
+import { Each, LineSum, Minus, Nis, Off } from './link/format'
 import { IMG, PenIcon, Wave } from './link/icons'
-import { lineTotal } from './link/totals'
-import type { Totals } from './link/totals'
+import type { LineDisc, Totals } from './link/totals'
 import { VERTICALS } from './types'
 import { reveal, type Focus } from './reveal'
 import type { TalkThread } from './talk'
@@ -120,6 +120,23 @@ function FactForm({
   )
 }
 
+/** A line's own discount: how much, and whether that is a percent or shekels. */
+export function DiscInput({ value, kind, bad, onChange }: { value: string; kind: LineDisc['kind']; bad: boolean; onChange: (value: string, kind: LineDisc['kind']) => void }) {
+  const qt = useQT()
+  return (
+    <div className="qe-field" role="group" aria-label={qt.lineDisc}>
+      {qt.lineDiscOpt}
+      <span className="qe-disc">
+        <input value={value} inputMode="decimal" dir="ltr" placeholder="0" aria-label={qt.lineDisc} aria-invalid={bad} onChange={(e) => onChange(e.target.value, kind)} />
+        <select value={kind} aria-label={qt.lineDiscKind} onChange={(e) => onChange(value, e.target.value as LineDisc['kind'])}>
+          <option value="pct">%</option>
+          <option value="amount">₪</option>
+        </select>
+      </span>
+    </div>
+  )
+}
+
 function LineForm({
   line,
   onSave,
@@ -137,12 +154,14 @@ function LineForm({
   const [desc, setDesc] = useState(line?.desc ?? '')
   const [qty, setQty] = useState(String(line?.qty ?? 1))
   const [price, setPrice] = useState(line ? String(line.price) : '')
-  // which of the two numbers the last save could not read
-  const [bad, setBad] = useState({ qty: false, price: false })
+  const [disc, setDisc] = useState(line?.disc ? String(line.disc.value) : '')
+  const [discKind, setDiscKind] = useState<LineDisc['kind']>(line?.disc?.kind ?? 'pct')
+  // which of the numbers the last save could not read
+  const [bad, setBad] = useState<BadNumbers>({ qty: false, price: false, disc: false })
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    const draft = lineDraft({ name, desc, qty, price })
+    const draft = lineDraft({ name, desc, qty, price, disc, discKind })
     if ('bad' in draft) setBad(draft.bad)
     else onSave(draft)
   }
@@ -169,9 +188,23 @@ function LineForm({
           <input value={price} required inputMode="decimal" dir="ltr" aria-invalid={bad.price} onChange={(e) => setPrice(e.target.value)} />
         </label>
       </div>
+      <DiscInput
+        value={disc}
+        kind={discKind}
+        bad={bad.disc}
+        onChange={(value, kind) => {
+          setDisc(value)
+          setDiscKind(kind)
+        }}
+      />
       {(bad.qty || bad.price) && (
         <p className="qe-error" role="alert">
           {qt.lineBadNumber}
+        </p>
+      )}
+      {bad.disc && (
+        <p className="qe-error" role="alert">
+          {qt.lineBadDisc}
         </p>
       )}
       <div className="qe-row">
@@ -224,12 +257,20 @@ function Line({ line, onEdit, talk }: { line: VLine; onEdit?: () => void; talk?:
           {line.desc && <div className="qe-line-meta">{line.desc}</div>}
         </div>
         <div className="qe-line-total">
-          <Nis n={lineTotal(line)} />
+          <LineSum line={line} />
         </div>
       </div>
       <div className="qe-line-foot">
         <span className="qe-line-meta">
           <Each qty={line.qty} price={line.price} />
+          {line.disc && (
+            <>
+              {' · '}
+              <span className="line-off">
+                {qt.lineDisc} <Off d={line.disc} />
+              </span>
+            </>
+          )}
         </span>
         {onEdit && (
           <button type="button" className="qe-cbtn" onClick={onEdit}>
@@ -302,17 +343,21 @@ export function TextBlock({
 function PctInput({
   id,
   value,
+  min = 0,
   disabled,
   onCommit,
 }: {
   id: string
   value: number
+  /** the least that can be typed */
+  min?: number
   disabled: boolean
   onCommit: (n: number) => void
 }) {
   // null: nothing typed, the stored value shows
   const [text, setText] = useState<string | null>(null)
-  const typed = text === null ? value : text.trim() === '' ? 0 : parsePct(text)
+  const read = text === null ? value : text.trim() === '' ? 0 : parsePct(text)
+  const typed = read !== null && read !== value && read < min ? null : read
   const commit = () => {
     setText(null)
     if (typed !== null && typed !== value) onCommit(typed)
@@ -346,6 +391,7 @@ export default function EditTab({
   onContent,
   asks,
   focus,
+  onWaive,
 }: {
   row: QuoteRow
   content: VerticalContent
@@ -360,6 +406,8 @@ export default function EditTab({
   asks?: EditAsks
   /** the line to bring into view when the tab opens (a jump from its conversation) */
   focus: Focus | null
+  /** ask that no deposit be collected; none where that is not possible */
+  onWaive?: () => void
 }) {
   const qt = useQT()
   useEffect(() => {
@@ -565,12 +613,17 @@ export default function EditTab({
               <label className="lab" htmlFor="qe-deposit">
                 {qt.sumDeposit}
               </label>
-              <PctInput id="qe-deposit" value={content.depositPct} disabled={locked} onCommit={(n) => onContent(setDeposit(content, n))} />
+              <PctInput id="qe-deposit" value={content.depositPct} min={DEPOSIT_MIN} disabled={locked} onCommit={(n) => onContent(setDeposit(content, n))} />
             </span>
             <span className="val">
               <Nis n={totals.deposit} />
             </span>
           </div>
+          {onWaive && (
+            <button type="button" className="btn-ghost qe-sm qe-waive" onClick={onWaive}>
+              {qt.amWaive}
+            </button>
+          )}
           <div className="qe-sum-row">
             <span className="lab">{qt.sumBalance}</span>
             <span className="val">

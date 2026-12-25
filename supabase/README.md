@@ -54,8 +54,8 @@ own schema, RLS policies that call `core.has_permission('<module>.<action>')`.
   row (a label, a seed), an RLS policy, a column grant, or a file that never ran — so probe each
   such change with its own `select` (e.g. `pg_policies`, `information_schema.column_privileges`,
   the row itself). On staging the deploy's audit is advisory; the manual run above is the check.
-  **Order, where files redefine each other:** the quotes files go in as `62` → `64` → `65` → `66` → `67` → `68` →
-  `50_storage.sql` (the signed file's policies: the audit does not see policies) → `71` → `63` → `72` → `73`. Re-applying one of them alone brings back its older form of what a later one
+  **Order, where files redefine each other:** the quotes files go in as `62` → `64` → `65` → `66` → `67` → `68` → `69` →
+  `50_storage.sql` (`68`'s policies: the audit does not see policies) → `71` → `63` → `72` → `73`. Re-applying one of them alone brings back its older form of what a later one
   redefined, so the later ones follow it again. `73_quotes_lockdown.sql` is last always, and just before
   the client that needs it is deployed. **The way back:** `undo/73_quotes_lockdown_undo.sql` reopens the
   direct writes for a client reverted to the one before it (a file run by hand, never by a build); then

@@ -188,11 +188,19 @@ describe('a percent and a line, as typed', () => {
     for (const bad of ['', '100.01', '150', '-1', '1.234', 'abc']) expect(parsePct(bad)).toBeNull()
   })
   it('a line form gives the line to store, trimmed', () => {
-    expect(lineDraft({ name: ' מתחם ', desc: ' יום ', qty: '2', price: '1,250.50' })).toEqual({ name: 'מתחם', desc: 'יום', qty: 2, price: 1250.5 })
+    expect(lineDraft({ name: ' מתחם ', desc: ' יום ', qty: '2', price: '1,250.50', disc: '', discKind: 'pct' })).toEqual({ name: 'מתחם', desc: 'יום', qty: 2, price: 1250.5 })
   })
   it('or says which number cannot be read', () => {
-    expect(lineDraft({ name: 'a', desc: '', qty: 'x', price: '10' })).toEqual({ bad: { qty: true, price: false } })
-    expect(lineDraft({ name: 'a', desc: '', qty: '1', price: '' })).toEqual({ bad: { qty: false, price: true } })
+    expect(lineDraft({ name: 'a', desc: '', qty: 'x', price: '10', disc: '', discKind: 'pct' })).toEqual({ bad: { qty: true, price: false, disc: false } })
+    expect(lineDraft({ name: 'a', desc: '', qty: '1', price: '', disc: '', discKind: 'pct' })).toEqual({ bad: { qty: false, price: true, disc: false } })
+  })
+  it('a line’s own discount: a percent or an amount, none when empty or 0, never more than the line', () => {
+    const f = { name: 'a', desc: '', qty: '2', price: '50' }
+    expect(lineDraft({ ...f, disc: '10', discKind: 'pct' })).toMatchObject({ disc: { kind: 'pct', value: 10 } })
+    expect(lineDraft({ ...f, disc: '100', discKind: 'amount' })).toMatchObject({ disc: { kind: 'amount', value: 100 } })
+    for (const disc of ['', ' ', '0']) expect(lineDraft({ ...f, disc, discKind: 'pct' })).not.toHaveProperty('disc')
+    for (const [disc, discKind] of [['101', 'pct'], ['100.01', 'amount'], ['x', 'pct'], ['-1', 'amount']] as const)
+      expect(lineDraft({ ...f, disc, discKind })).toEqual({ bad: { qty: false, price: false, disc: true } })
   })
 })
 
@@ -306,27 +314,49 @@ describe('strictNum, the mirror of quotes.strict_num', () => {
 describe('statusesFor', () => {
   it('a closed quote keeps its status until it is opened again', () => {
     const old = { content: {}, status: 'paid' as const, final_price: 5000 }
-    expect(statusesFor({ ...old, closed_at: '2026-12-24T10:00:00Z' }, none)).toEqual(['paid'])
-    expect(statusesFor({ ...old, closed_at: null }, none).length).toBeGreaterThan(1)
+    expect(statusesFor({ ...old, closed_at: '2026-12-24T10:00:00Z', paid_before: null }, none)).toEqual(['paid'])
+    expect(statusesFor({ ...old, closed_at: null, paid_before: null }, none).length).toBeGreaterThan(1)
   })
 
   const none = { signed: false, published: false, agreed: false }
   const lines = { items: [{ qty: '1', price: '10' }] }
   it('an old quote that kept only its totals does not go back to an empty draft', () => {
-    expect(statusesFor({ content: {}, status: 'sent', final_price: 5000, closed_at: null }, none)).not.toContain('draft')
+    expect(statusesFor({ content: {}, status: 'sent', final_price: 5000, closed_at: null, paid_before: null }, none)).not.toContain('draft')
   })
   it('one that nothing was ever written in does, and so does an old one with lines', () => {
-    expect(statusesFor({ content: {}, status: 'sent', final_price: null, closed_at: null }, none)).toContain('draft')
-    expect(statusesFor({ content: lines, status: 'sent', final_price: 10, closed_at: null }, none)).toContain('draft')
+    expect(statusesFor({ content: {}, status: 'sent', final_price: null, closed_at: null, paid_before: null }, none)).toContain('draft')
+    expect(statusesFor({ content: lines, status: 'sent', final_price: 10, closed_at: null, paid_before: null }, none)).toContain('draft')
   })
   it('a published quote is no draft again, and a signed one neither waits nor expires', () => {
-    const q = { content: { layout: 'verticals', items: [] }, status: 'approved', final_price: 100, closed_at: null } as const
+    const q = { content: { layout: 'verticals', items: [] }, status: 'approved', final_price: 100, closed_at: null, paid_before: null } as const
     expect(statusesFor(q, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
     expect(statusesFor(q, { signed: true, published: true, agreed: true })).toEqual(['approved', 'declined'])
   })
   it('a published quote is agreed by both approvals and expires by its date, never by hand', () => {
-    const q = { content: { layout: 'verticals', items: [] }, status: 'sent', final_price: 100, closed_at: null } as const
+    const q = { content: { layout: 'verticals', items: [] }, status: 'sent', final_price: 100, closed_at: null, paid_before: null } as const
     expect(statusesFor(q, { signed: false, published: true, agreed: false })).toEqual(['sent', 'declined'])
     expect(statusesFor({ ...q, status: 'declined' }, { signed: false, published: true, agreed: true })).toEqual(['approved', 'declined'])
+  })
+  it('an old quote updated after it was paid follows its payments', () => {
+    const q = { content: lines, status: 'approved', final_price: 220, closed_at: null } as const
+    expect(statusesFor({ ...q, paid_before: null }, none)).toContain('paid')
+    expect(statusesFor({ ...q, paid_before: 200 }, none)).not.toContain('paid')
+  })
+})
+
+describe('a line’s own discount in a stored body', () => {
+  const body = (disc: unknown) => ({ layout: 'verticals', items: [{ id: 'l', vertical: 'food', name: 'a', desc: '', qty: 2, price: 50, disc }] })
+  const defaults = readDefaults({})
+  it('is read, and goes when the line is saved without one', () => {
+    const b = openBody(body({ kind: 'amount', value: 30 }), defaults)
+    if (b.kind !== 'vertical') throw new Error('not opened')
+    expect(totalsOf(b.content).subtotal).toBe(70)
+    const none = updateLine(b.content, 'l', { name: 'a', desc: '', qty: 2, price: 50 })
+    expect(none.items[0]).not.toHaveProperty('disc')
+    expect(totalsOf(none).subtotal).toBe(100)
+  })
+  it('one the screen cannot show is not opened for editing', () => {
+    for (const d of [{ kind: 'amount', value: 101 }, { kind: 'pct', value: 101 }, { kind: 'pct' }, { kind: 'x', value: 1 }, 5, { kind: 'pct', value: 1.234 }])
+      expect(openBody(body(d), defaults).kind).toBe('unreadable')
   })
 })

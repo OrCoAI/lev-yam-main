@@ -11,7 +11,8 @@ import type { FormEvent } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { useI18n } from '../../lib/i18n'
 import { PERM, useCan } from '../../lib/permissions'
-import { generateContract, getBoard, getContractByQuote, getContractStale, getOwnerSignature, getSignature, getSignBlocker, saveContractText, setContractStatus } from './api'
+import AddendumSheet, { addenda } from './AddendumSheet'
+import { generateContract, getAmendments, getBoard, getContractByQuote, getContractStale, getOwnerSignature, getSignature, getSignBlocker, saveContractText, setContractStatus } from './api'
 import type { BuildMode } from './api'
 import { STAFF_ASK_MS } from './board'
 import ClauseList, { clauseId } from './ClauseList'
@@ -33,7 +34,7 @@ import { ChevIcon, IMG, PenIcon } from './link/icons'
 import QuoteSheet from './QuoteSheet'
 import { reveal } from './reveal'
 import SaveLine from './SaveLine'
-import type { ContractRow, ContractStatus, SettableStatus, Stage, SignatureRow } from './types'
+import type { Amendment, ContractRow, ContractStatus, SettableStatus, Stage, SignatureRow } from './types'
 import { usePaperPage } from './usePaperPage'
 import { useSaveQueue } from './useSaveQueue'
 import './quotes.css'
@@ -186,6 +187,17 @@ function Contract({ quoteId }: { quoteId: string }) {
       clearTimeout(again)
     }
   }, [signedId, canContracts])
+
+  // what was agreed after the signing, printed after the contract
+  const [updates, setUpdates] = useState<Amendment[]>([])
+  useEffect(() => {
+    if (!signedId) return
+    let alive = true
+    getAmendments(quoteId).then((a) => alive && setUpdates(addenda(a.list)), (e: Error) => alive && alert(e.message))
+    return () => {
+      alive = false
+    }
+  }, [quoteId, signedId])
 
   // undefined until it is read (a failed read is tried again): the card and the print wait rather than say there is none
   const record = !signedId ? null : !canContracts ? null : read?.id === signedId ? read.record : undefined
@@ -341,6 +353,12 @@ function Contract({ quoteId }: { quoteId: string }) {
           <section className="cs-appx">
             <h2 className="qe-h cs-appx-h">{qt.ctAppendix}</h2>
             <AppendixSheet appendix={d.appendix} />
+          </section>
+        )}
+        {signed && updates.length > 0 && (
+          <section className="cs-appx">
+            <h2 className="qe-h cs-appx-h">{qt.adAppendix}</h2>
+            <AddendumSheet list={updates} row={row} />
           </section>
         )}
       </div>

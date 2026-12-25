@@ -435,7 +435,7 @@ re-checked against step 2's tiers design before it is switched on
 ([ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)): the mandate's
 deadline does not move, and in a week both need the owner the mandate step goes first.*
 
-- [ ] **The shared quote** — the quote becomes a working document shared with the customer by a private
+- [x] **The shared quote** *(live 2026-12-24, #257; customer links off)* — the quote becomes a working document shared with the customer by a private
       link: built from three verticals (מקום / אוכל / תוכן), commented on by the customer, approved by both
       sides, then turned into a contract generated from it and signed on the link; the calendar is the
       module's home; every approved quote carries its expenses per vertical in the finance books and shows
@@ -446,8 +446,14 @@ deadline does not move, and in a week both need the owner the mandate step goes 
       ([ADR 0091](decisions/0091-a-signed-quote-is-paid-in-two-recorded-payments-and-every-quote-names-its-next-step.md))
   - [x] PR 1 — the customer page at `/quote/` with made-up data — #242, live 2026-12-21 after three review
         rounds on staging
-  - [ ] Everything left (the old PRs 2–11) — **one PR**, built in gated stages on `quotes-shared-quote`, one
-        owner check at the end (ADR 0095, 2026-12-21); progress is the stage table in the plan's build sequence
+  - [x] Everything left (the old PRs 2–11) — **one PR** (ADR 0095) — #257, live 2026-12-24; close-out in the plan
+- [ ] **Final price, waived deposit, line discounts** *(kickoff 2026-12-25)* — a signed quote is updated at the end (participants, price)
+      with the owner's approval, a deposit can be waived, a line has its own discount:
+      [plans/quotes-final-price.md](plans/quotes-final-price.md), [ADR 0100](decisions/0100-a-signed-quote-changes-only-by-an-owner-approved-update-kept-beside-the-contract.md)
+- [ ] **Switch customer links on in production** — waits for the community-tiers ADR (mandate step 2): check the
+      link against it, the lawyer sees the cancellation sentence and the contract signed by Lev Yam alone, then
+      `sharing_enabled` on and the outcome-check date (+28 days) written in the plan
+- [x] **Past quotes in the calendar** — 13 past events corrected on production 2026-12-24 (the plan's close-out)
 
 ## Parked until a trigger *(deferred)*
 

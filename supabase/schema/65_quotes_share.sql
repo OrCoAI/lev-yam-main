@@ -179,6 +179,9 @@ as $$
                'desc',     quotes.jstr(e -> 'desc'),
                'qty',      quotes.strict_amount(e -> 'qty', 2),
                'price',    quotes.strict_amount(e -> 'price', 2))
+               -- only on a line that has one: a version published before it still reads as the same (67)
+               || case when jsonb_typeof(e -> 'disc') = 'object' then jsonb_build_object('disc', jsonb_build_object(
+                    'kind', e -> 'disc' ->> 'kind', 'value', quotes.strict_amount(e -> 'disc' -> 'value', 2))) else '{}' end
              order by ord)
       from jsonb_array_elements(q.content -> 'items') with ordinality as x(e, ord)), '[]'::jsonb),
     'terms',    quotes.jstr(q.content -> 'terms'),

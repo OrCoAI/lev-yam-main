@@ -10,8 +10,8 @@ import type { Payment, View } from './types'
 /** The view of a signed quote: the deposit is due, the balance is left, or all of it was received. */
 export const signedView = (p: Payment): View => (p.left <= 0 ? 'paid' : p.got > 0 || p.deposit <= 0 ? 'deposit' : 'signed')
 
-/** The quote has a deposit to pay; one without goes straight to its one payment. */
-export const hasDeposit = (tot: Totals): boolean => tot.deposit > 0
+/** There is a deposit to pay: as the quote says until the signing, then as the payment does (it may have been waived since). */
+export const hasDeposit = (tot: Totals, p: Payment | null): boolean => (p ? p.deposit : tot.deposit) > 0
 
 const STEPS: { view: View; label: DictKey }[] = [
   { view: 'quote', label: 'step1' },
@@ -24,7 +24,7 @@ const STEPS: { view: View; label: DictKey }[] = [
  *  on: past the last once all is paid; an expired quote is back at the first. */
 export function useSteps(): { labels: DictKey[]; now: number } {
   const { s, tot } = useLink()
-  const steps = STEPS.filter((x) => x.view !== 'signed' || hasDeposit(tot))
+  const steps = STEPS.filter((x) => x.view !== 'signed' || hasDeposit(tot, s.payment))
   return {
     labels: steps.map((x) => x.label),
     now: s.view === 'paid' ? steps.length : Math.max(0, steps.findIndex((x) => x.view === s.view)),
@@ -56,8 +56,8 @@ export function usePayLines(): PayLine[] {
   const { s, q, tot } = useLink()
   const day = s.payment?.depositDue
   const due = day ? <> · {tn('until', { d: <Num>{day}</Num> })}</> : null
-  const balance = { key: 'balance', label: `${t(hasDeposit(tot) ? 'balanceLab' : 'step4')} · ${t('onDay')}`, n: tot.balance }
-  return hasDeposit(tot) ? [{ key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })}{due}</>, n: tot.deposit }, balance] : [balance]
+  const balance = { key: 'balance', label: `${t(tot.deposit > 0 ? 'balanceLab' : 'step4')} · ${t('onDay')}`, n: tot.balance }
+  return tot.deposit > 0 ? [{ key: 'deposit', label: <>{t('depositLab', { p: q.depositPct })}{due}</>, n: tot.deposit }, balance] : [balance]
 }
 
 interface Due {
@@ -78,20 +78,23 @@ export function useDue(): Due {
   const { s, q, tot } = useLink()
   const lines = usePayLines()
   const vatWord = useVatWord()
-  const total: PayLine = { key: 'total', label: `${t('contractTotal')} · ${vatWord}`, n: tot.total }
   const p = s.payment
+  const now = p?.total ?? tot.total
+  const total: PayLine = { key: 'total', label: `${t(p?.update ? 'updatedTotal' : 'contractTotal')} · ${vatWord}`, n: now }
   if (p && s.view === 'paid') {
     return { label: t('sPaid'), amount: p.got, sub: vatWord, dockLabel: t('sPaid'), rows: [] }
   }
   if (p && s.view === 'deposit') {
     const d = <Num>{dmy(q.date)}</Num>
-    const some = hasDeposit(tot)
+    const some = hasDeposit(tot, p) || p.got > 0
+    // the amount grew after all was received: it is not what the event day was to bring
+    const late = p.extra
     return {
       label: t(some ? 'balanceNow' : 'total'),
       amount: p.left,
-      sub: q.date ? tn('untilEvent', { d }) : null,
-      dockLabel: q.date ? tn(some ? 'dockBalance' : 'dockFull', { d }) : t(some ? 'balanceNow' : 'total'),
-      rows: some ? [total, { key: 'got', label: t('depositGot'), n: p.got }] : [],
+      sub: q.date && !late ? tn('untilEvent', { d }) : null,
+      dockLabel: q.date && !late ? tn(some ? 'dockBalance' : 'dockFull', { d }) : t(some ? 'balanceNow' : 'total'),
+      rows: some ? [total, { key: 'got', label: t(p.got === p.deposit ? 'depositGot' : 'gotSoFar'), n: p.got }] : [],
     }
   }
   if (p && s.view === 'signed') {
@@ -101,7 +104,7 @@ export function useDue(): Due {
       amount: p.deposit,
       sub: p.depositDue ? tn('until', { d }) : null,
       dockLabel: p.depositDue ? tn('dockDeposit', { d }) : t('depositNow'),
-      rows: [total, ...lines.slice(-1)],
+      rows: [total, { key: 'balance', label: `${t('balanceLab')} · ${t('onDay')}`, n: p.left - p.deposit }],
     }
   }
   return {

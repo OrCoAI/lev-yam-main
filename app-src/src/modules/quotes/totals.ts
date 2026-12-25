@@ -7,6 +7,8 @@
 import {
   add,
   fromNumber,
+  lineAgorot,
+  lineOff,
   mul,
   parseDec,
   roundHalfUp,
@@ -18,7 +20,7 @@ import {
   verticalTotalsAgorot,
   ZERO,
 } from './link/totals'
-import type { Dec } from './link/totals'
+import type { Dec, DecDisc } from './link/totals'
 
 /** quotes.num: a value read as the old quote page read it — strings and numbers only, else 0 */
 export function num(v: unknown): Dec {
@@ -51,6 +53,24 @@ export function strictAmount(v: unknown, places: number): Dec {
 const truthy = (v: unknown, dflt: boolean): boolean => (v === undefined ? dflt : Boolean(v))
 
 export const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/** A line's own discount, as strictly as quotes.line_off reads it; `gross` is the line before it, in shekels. */
+export function readDisc(d: unknown, gross: Dec): DecDisc | null {
+  if (d === undefined || d === null) return null
+  if (!isObject(d) || (d.kind !== 'pct' && d.kind !== 'amount') || Object.keys(d).length !== 2)
+    throw new Error('ההנחה על השורה אינה תקינה / خصم السطر غير صالح')
+  const value = strictAmount(d.value, 2)
+  const most = d.kind === 'pct' ? fromNumber(100) : gross.n < 0n ? ZERO : gross
+  if (value.n < 0n || sub(most, value).n < 0n)
+    throw new Error('הנחה על שורה היא עד 100 אחוז, או עד מחיר השורה / خصم السطر حتى 100 بالمئة، أو حتى سعر السطر')
+  return { kind: d.kind, value }
+}
+
+/** What a line of an old flat quote comes to after its own discount, exact. */
+export function flatLineNet(i: { qty?: unknown; price?: unknown; disc?: unknown }): Dec {
+  const gross = mul(num(i.qty), num(i.price))
+  return sub(gross, lineOff(readDisc(i.disc, gross), gross))
+}
 
 /** Whether a quote body's total includes VAT, as the totals rule reads the switch: on unless
  *  `tweaks.showVat` is there and falsy. */
@@ -98,11 +118,14 @@ export function contentTotals(content: unknown): ContentTotals | null {
   const rates = { discountPct: toNumber(discountPct), vatRate: toNumber(vatRate), depositPct: toNumber(depositPct) }
 
   if (verticals) {
-    const lines = items.map((i) => ({
-      key: typeof i.vertical === 'string' ? i.vertical : '', // as the SQL: a non-string vertical is ''
-      qty: strictAmount(i.qty, 2),
-      price: strictAmount(i.price, 2),
-    }))
+    const lines = items.map((i) => {
+      const line = { qty: strictAmount(i.qty, 2), price: strictAmount(i.price, 2), disc: null }
+      return {
+        ...line,
+        key: typeof i.vertical === 'string' ? i.vertical : '', // as the SQL: a non-string vertical is ''
+        disc: readDisc(i.disc, shift(lineAgorot(line).gross, -2)),
+      }
+    })
     const t = verticalTotalsAgorot(lines, discountPct, showVat ? vatRate : ZERO, depositPct)
     return {
       layout: 'verticals',
@@ -119,7 +142,7 @@ export function contentTotals(content: unknown): ContentTotals | null {
   }
 
   // the old page's math: exact sums, the total to the whole shekel, the deposit to the agora
-  const subtotal = items.reduce<Dec>((s, i) => add(s, mul(num(i.qty), num(i.price))), ZERO)
+  const subtotal = items.reduce<Dec>((s, i) => add(s, flatLineNet(i)), ZERO)
   const discount = shift(mul(subtotal, discountPct), -2)
   const net = sub(subtotal, discount)
   const vat = showVat ? mul(net, vatRate) : ZERO

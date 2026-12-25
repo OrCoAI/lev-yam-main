@@ -12,7 +12,7 @@ import { ResolveButton, ThreadBody, type Run, type Talking } from './Conversatio
 import { DbError } from './DbError'
 import { factValue, requestValue } from './factview'
 import { useQT } from './i18n'
-import { Each } from './link/format'
+import { Each, Off } from './link/format'
 import { ChatIcon } from './link/icons'
 import { reveal, type Focus } from './reveal'
 import { firstWaiting, REQUESTS, type TalkThread } from './talk'
@@ -164,6 +164,7 @@ function About({ t, quoteId, content, clauses, onLine }: { t: TalkThread; quoteI
       <>
         <p className="qe-hint">
           <Each qty={line.qty} price={line.price} />
+          {line.disc && <> · {qt.lineDisc} <Off d={line.disc} /></>}
           {line.desc && <> · {line.desc}</>}
         </p>
         <button type="button" className="qe-to" onClick={() => onLine(line.id)}>

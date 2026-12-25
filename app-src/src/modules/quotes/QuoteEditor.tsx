@@ -11,7 +11,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { PERM, useCan } from '../../lib/permissions'
-import { getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, setClosed, updateQuote, type OwnerTalk } from './api'
+import { getAmendments, getBoard, getContractByQuote, getOpenToken, getQuote, getSettings, getTalk, listAllLeadSources, listCatalog, setClosed, updateQuote, type OwnerTalk } from './api'
+import AmendCard from './AmendCard'
 import { canGo, doorsOf, stageOfStatus, STAFF_ASK_MS, type Place } from './board'
 import { FACT_COL, hasLines, openBody, readDefaults, statusesFor, totalsOf } from './content'
 import type { QuoteDefaults } from './content'
@@ -26,6 +27,7 @@ import NextCard, { GapAlert, Track } from './NextCard'
 import { Num } from './link/format'
 import { ChevIcon } from './link/icons'
 import { usePoll } from './link/usePoll'
+import PaymentsCard from './PaymentsCard'
 import QuoteSheet from './QuoteSheet'
 import { StagePill, TurnPill } from './StagePills'
 import ShareTab from './ShareTab'
@@ -33,11 +35,11 @@ import { useMoney } from './useMoney'
 import { whyIn } from './link/store'
 import { useI18n } from '../../lib/i18n'
 import { useTalking } from './Conversation'
-import type { Focus } from './reveal'
+import { reveal, type Focus } from './reveal'
 import { REQUESTS, threadsOf, waitingCount } from './talk'
 import TalkTab from './TalkTab'
 import SaveLine from './SaveLine'
-import type { CatalogItem, ContractRow, LeadSource, NextStep, QuoteRow, QuoteStatus } from './types'
+import type { AmendKind, Amendments, CatalogItem, ContractRow, LeadSource, NextStep, QuoteRow, QuoteStatus } from './types'
 import './quotes.css'
 import './quote-doc.css' // the page rules of a printed document, the old sheet's and the new one's
 import './quote-editor.css'
@@ -60,7 +62,7 @@ const same = <T,>(was: T, now: T): T => (JSON.stringify(was) === JSON.stringify(
 
 type Tab = 'edit' | 'talk' | 'share' | 'doc' | 'money'
 /** where a place is on this screen: the payments are on the sharing tab */
-const tabOf = (place: Exclude<Place, 'contract'>): Tab => (place === 'pay' ? 'share' : place)
+const tabOf = (place: Exclude<Place, 'contract' | 'change'>): Tab => (place === 'pay' ? 'share' : place)
 
 /** One screen per quote: a jump from one quote straight to another starts afresh, so nothing
  *  typed on the first (a change still waiting to be saved) can be written to the second. */
@@ -76,12 +78,13 @@ function Editor({ id }: { id: string }) {
   const canContracts = useCan(PERM.quotesContracts)
   const canSeeMoney = useCan(PERM.financeView)
   const mayWriteMoney = useCan(PERM.financeManage) && canManage && canSeeMoney
+  const canApprove = useCan(PERM.quotesApproveChanges)
   const [row, setRow] = useState<QuoteRow | null>(null)
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState(false)
   const navigate = useNavigate()
   // the table's status menu opens the quote where the stage picked there is recorded
-  const from = useLocation().state as { place?: Exclude<Place, 'contract'> } | null
+  const from = useLocation().state as { place?: Exclude<Place, 'contract' | 'change'> } | null
   const [tab, setTab] = useState<Tab>(() => (from?.place ? tabOf(from.place) : 'edit'))
   const [talk, setTalk] = useState<OwnerTalk | null>(null)
   // the conversation could not be read: the tab says so and offers to try again
@@ -135,7 +138,9 @@ function Editor({ id }: { id: string }) {
   const [next, setNext] = useState<NextStep | null>(null)
   // the board answered once, or failed to
   const [asked, setAsked] = useState(false)
-  const showsMoney = canSeeMoney && (tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed'))
+  // an old quote updated after it was paid: its payments are on the screen itself, it has no tabs
+  const oldMoney = row !== null && row.paid_before !== null
+  const showsMoney = canSeeMoney && (oldMoney || tab === 'money' || (tab === 'share' && loaded?.contract?.status === 'signed'))
   const books = useMoney(id, showsMoney ? `${tab} ${next?.rev ?? ''}` : null)
 
   usePaperPage(row?.quote_number)
@@ -196,9 +201,24 @@ function Editor({ id }: { id: string }) {
     return () => clearTimeout(wait)
   }, [settled, row, contract, talk, books.money, today, ask])
 
+  // the updates asked for and approved, read again whenever the board's mark moves
+  const [amend, setAmend] = useState<Amendments | null>(null)
+  const [amending, setAmending] = useState<AmendKind | null>(null)
+  const rev = next?.rev
+  useEffect(() => {
+    if (!asked) return
+    let alive = true
+    getAmendments(id).then(
+      (a) => alive && setAmend((was) => (was ? same(was, a) : a)),
+      () => alive && setAmend(null),
+    )
+    return () => {
+      alive = false
+    }
+  }, [id, asked, rev])
+
   // the open link, to remind the customer with while the step is theirs
   const wantsToken = canRemind && next?.who === 'customer' && next.version !== null
-  const rev = next?.rev
   useEffect(() => {
     if (!wantsToken) return
     let alive = true
@@ -245,7 +265,7 @@ function Editor({ id }: { id: string }) {
   const inStore = !saving.pending && !kept
   const may = { manage: canManage, contracts: canContracts, money: canSeeMoney }
   const can = (place: Place) =>
-    canGo(place, may) && (place === 'contract' || vertical)
+    canGo(place, may) && (place === 'contract' || place === 'change' || vertical || (place === 'pay' && oldMoney))
   const doors = next ? doorsOf(next, vertical, may) : []
   const gap = vertical ? (next?.gap ?? null) : null
   // the alert says it, with the same button: the step's card would only repeat it
@@ -255,6 +275,8 @@ function Editor({ id }: { id: string }) {
     setFocus(at)
   }
   const go = (place: Exclude<Place, 'contract'>) => {
+    if (place === 'change') return reveal('qe-amend')
+    if (!vertical) return reveal('qe-pay')
     // to the conversation: the message that waits, not the top of the tab
     jump(tabOf(place), place === 'talk' ? { to: null } : null)
     if (place !== 'talk') tabsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })
@@ -338,6 +360,24 @@ function Editor({ id }: { id: string }) {
 
       {next && gap && <GapAlert gap={gap} next={next} onGo={can('share') ? () => go('share') : undefined} />}
       {next && !said && <NextCard row={row} next={next} can={can} onGo={go} token={wantsToken ? token : null} onClose={canManage && inStore ? close : undefined} />}
+      {amend && (
+        <AmendCard
+          row={row}
+          amend={amend}
+          asking={amending}
+          onAsk={setAmending}
+          old={body.kind === 'flat'}
+          signed={loaded.contract?.status === 'signed'}
+          canManage={canManage}
+          canApprove={canApprove}
+          ready={inStore}
+          onChanged={(now) => {
+            edits.current++
+            setAmend(now)
+            void ask().catch(() => undefined)
+          }}
+        />
+      )}
       {next && totals && <Track next={next} hasDeposit={totals.deposit > 0} />}
 
       {body.kind === 'vertical' && totals ? (
@@ -390,6 +430,15 @@ function Editor({ id }: { id: string }) {
                     : undefined
                 }
                 focus={focus}
+                onWaive={
+                  lockNote === '' && inStore && amend?.waive === null && !amend.list.some((a) => a.state === 'pending')
+                    ? () => {
+                        setAmending('waive_deposit')
+                        // the form opens above, in the card of updates
+                        requestAnimationFrame(() => reveal('qe-amend'))
+                      }
+                    : undefined
+                }
               />
               {notes}
             </>
@@ -457,6 +506,11 @@ function Editor({ id }: { id: string }) {
           <div className="qe-note">
             {body.kind === 'unreadable' ? qt.edUnreadable : hasLines(row.content) ? qt.edOldQuote : qt.edOldTotals(ILS(row.final_price ?? 0))}
           </div>
+          {oldMoney && canSeeMoney && (
+            <div id="qe-pay">
+              <PaymentsCard row={row} books={books} canWrite={canWriteMoney} ready={inStore} onChanged={() => ask().catch(() => undefined)} />
+            </div>
+          )}
           {body.kind === 'flat' && hasLines(row.content) && paper(<FlatSheet row={row} />)}
           {notes}
         </>
