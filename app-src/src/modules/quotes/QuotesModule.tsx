@@ -117,22 +117,22 @@ export default function QuotesModule() {
     edits.current++
     setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...p } : q)) })
   }
-  // The write either succeeded with exactly this value or threw (api.ts asserts the affected-row
-  // count), so the row is patched here; its next step is the database's to say again.
-  const change = (p: Promise<unknown>, id: string, fields: Partial<QuoteRow>) =>
+  // The write answers with the row as it is stored (a quote agreed again with all of it received comes
+  // back paid, 71); its next step is the database's to say again.
+  const change = (p: Promise<QuoteRow>, id: string) =>
     p
-      .then(() => getBoard(id))
-      .then((b) => {
+      .then(async (row) => ({ row, b: await getBoard(id) }))
+      .then(({ row, b }) => {
         edits.current++
-        setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...fields } : q)), board: { ...d.board, ...b } })
+        setData((d) => d && { ...d, quotes: d.quotes.map((q) => (q.id === id ? { ...q, ...row } : q)), board: { ...d.board, ...b } })
       })
       .catch((e: Error) => {
         alert(e.message)
         load()
       })
   const on: RowActions = {
-    status: (id, status) => void change(setQuoteStatus(id, status), id, { status }),
-    archive: (q) => void change(setQuoteArchived(q.id, !q.archived), q.id, { archived: !q.archived }),
+    status: (id, status) => void change(setQuoteStatus(id, status), id),
+    archive: (q) => void change(setQuoteArchived(q.id, !q.archived), q.id),
     notes: (id, notes) =>
       setQuoteNotes(id, notes).then(
         () => {

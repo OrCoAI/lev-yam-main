@@ -33,6 +33,11 @@ describe('whatChanged', () => {
     )
     expect(note({}, { totals: totals({ discountPct: 10 }) })).toBe('ההנחה הוסרה.')
   })
+  it('a line’s own discount: given, changed, taken off', () => {
+    const pct = (value: number) => ({ disc: { kind: 'pct' as const, value } })
+    expect(note({ lines: [line('a', pct(10)), line('b', { disc: { kind: 'amount', value: 5 } })] })).toBe('שורה a: הנחה 10%. שורה b: הנחה 5 ₪.')
+    expect(note({ lines: [line('a', pct(20)), line('b')] }, { lines: [line('a', pct(10)), line('b', pct(5))] })).toBe('שורה a: הנחה 20% (במקום 10%). שורה b: ההנחה הוסרה.')
+  })
   it('names: said to have changed, the old one never quoted', () => {
     expect(note({ customer: 'אחר', contact: 'אחרת' })).toBe('שם הלקוח עודכן. איש הקשר עודכן.')
   })

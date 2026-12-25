@@ -518,12 +518,14 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise
       if (!quote || !t || !t.byVertical) return json({ message: 'ההצעה לא נמצאה' }, 400)
       return json({
         open: ['approved', 'paid'].includes(String(quote.status)), total: t.total, got: 0, left: t.total,
-        deposit: Math.round(t.total * t.depositPct) / 100, depositDue: null, payments: [], expenses: [],
+        deposit: Math.round(t.total * t.depositPct) / 100, depositDue: null, before: null, updated: false, payments: [], expenses: [],
         profit: Object.entries(t.byVertical).map(([vertical, n]) => ({ vertical, income: n * (1 - t.discountPct / 100), expense: 0 })),
       })
     }
     if (['void_payment', 'add_expense', 'void_expense', 'attach_expense'].includes(rpc[1]) || (rpc[1] === 'record_payment' && req.headers.get('Content-Profile') === 'quotes'))
       return json({ message: 'רישום כספים אינו זמין בתצוגה המקדימה / تسجيل الأموال غير متاح في المعاينة' }, 400)
+    // 69_quotes_amendments.sql: nothing can be asked in the preview; the local stack is where it is checked
+    if (rpc[1] === 'quote_amendments') return json({ final: '—', waive: '—', list: [] })
     if (rpc[1] === 'attachable_expenses') return json([])
     if (rpc[1] === 'record_payment') {
       // mirror finance.record_payment: post the entry + fulfill the expectation

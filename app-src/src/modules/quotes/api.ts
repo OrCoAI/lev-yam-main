@@ -7,6 +7,8 @@ import { newContent, readDefaults } from './content'
 import type { QuoteDefaults } from './content'
 import type { Clause, Fact, Template } from './contract'
 import type {
+  AmendKind,
+  Amendments,
   ApprovalRow,
   AttachableExpense,
   CatalogItem,
@@ -16,6 +18,7 @@ import type {
   ContractRow,
   SettableStatus,
   LeadSource,
+  LinePatch,
   LinkAction,
   NextStep,
   PaymentKind,
@@ -387,32 +390,54 @@ export const listAllLeadSources = () => listRows<LeadSource>('lead_sources', tru
 export const addLeadSource = (label: string, sort: number) => insertRow<LeadSource>('lead_sources', { label, sort })
 export const archiveLeadSource = (id: string) => archiveRow('lead_sources', id)
 
-// ── the money (71_quotes_money.sql): every door checks the quotes and finance permissions itself, and
-//    a write answers with the money as it then stands ──
-
-async function moneyDoor<T = QuoteMoney>(name: string, args: Record<string, unknown>): Promise<T> {
+async function door<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const { data, error } = await quotes().rpc(name, args)
   if (error) throw new Error(error.message)
   return data as T
 }
 
-export const getMoney = (quoteId: string) => moneyDoor('quote_money', { p_quote: quoteId })
+// ── what the owner approves (69_quotes_amendments.sql): every answer is the quote's requests as they then stand ──
+
+export const getAmendments = (quoteId: string) => door<Amendments>('quote_amendments', { p_quote: quoteId })
+/** Asked by a manager it waits for the owner; asked by the owner it is done. */
+export const requestAmendment = (
+  q: Pick<QuoteRow, 'id' | 'updated_at'>,
+  kind: AmendKind,
+  reason: string,
+  more: { customerOk?: string; guests?: string | null; lines?: LinePatch[] } = {},
+) =>
+  door<Amendments>('request_amendment', {
+    p_quote: q.id,
+    p_kind: kind,
+    p_seen: q.updated_at,
+    p_reason: reason,
+    p_customer_ok: more.customerOk ?? '',
+    p_guests: more.guests ?? null,
+    p_lines: more.lines ?? null,
+  })
+export const decideAmendment = (id: string, approve: boolean, note = '') => door<Amendments>('decide_amendment', { p_id: id, p_approve: approve, p_note: note })
+export const withdrawAmendment = (id: string) => door<Amendments>('withdraw_amendment', { p_id: id })
+
+// ── the money (71_quotes_money.sql): every door checks the quotes and finance permissions itself, and
+//    a write answers with the money as it then stands ──
+
+export const getMoney = (quoteId: string) => door<QuoteMoney>('quote_money', { p_quote: quoteId })
 export const recordPayment = (quoteId: string, kind: PaymentKind, amount: number, day: string, method: FinancePaymentMethod, reference: string) =>
-  moneyDoor('record_payment', { p_quote: quoteId, p_kind: kind, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
+  door<QuoteMoney>('record_payment', { p_quote: quoteId, p_kind: kind, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
 /** what was recorded by mistake, taken back and recorded again as given */
 export const correctPayment = (id: string, amount: number, day: string, method: FinancePaymentMethod, reference: string) =>
-  moneyDoor('correct_payment', { p_payment: id, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
+  door<QuoteMoney>('correct_payment', { p_payment: id, p_amount: amount, p_day: day, p_method: method, p_reference: reference })
 /** Lev Yam says everything is done, or opens the quote again */
-export const setClosed = (quoteId: string, closed: boolean) => moneyDoor<QuoteRow>('set_closed', { p_quote: quoteId, p_closed: closed })
-export const voidPayment = (id: string) => moneyDoor('void_payment', { p_payment: id })
+export const setClosed = (quoteId: string, closed: boolean) => door<QuoteRow>('set_closed', { p_quote: quoteId, p_closed: closed })
+export const voidPayment = (id: string) => door<QuoteMoney>('void_payment', { p_payment: id })
 /** `id` is the form's own: a second send of the same form posts nothing */
 export const addExpense = (quoteId: string, id: string, vertical: Vertical, what: string, amount: number, day: string, method: FinancePaymentMethod, supplier: string) =>
-  moneyDoor('add_expense', { p_quote: quoteId, p_id: id, p_vertical: vertical, p_what: what, p_amount: amount, p_day: day, p_method: method, p_supplier: supplier })
-export const voidExpense = (id: string) => moneyDoor('void_expense', { p_expense: id })
+  door<QuoteMoney>('add_expense', { p_quote: quoteId, p_id: id, p_vertical: vertical, p_what: what, p_amount: amount, p_day: day, p_method: method, p_supplier: supplier })
+export const voidExpense = (id: string) => door<QuoteMoney>('void_expense', { p_expense: id })
 export const attachExpense = (quoteId: string, vertical: Vertical, entryId: string) =>
-  moneyDoor('attach_expense', { p_quote: quoteId, p_vertical: vertical, p_entry: entryId })
+  door<QuoteMoney>('attach_expense', { p_quote: quoteId, p_vertical: vertical, p_entry: entryId })
 /** the newest 60 expenses in finance that no quote holds and no other event claims */
-export const listAttachable = (quoteId: string) => moneyDoor<AttachableExpense[]>('attachable_expenses', { p_quote: quoteId })
+export const listAttachable = (quoteId: string) => door<AttachableExpense[]>('attachable_expenses', { p_quote: quoteId })
 
 // ---------------------------------------------------------------------
 //  Signing (68_quotes_signing.sql, the quotes-docs policies of 50_storage.sql)

@@ -89,7 +89,7 @@ begin
     v_status := 'confirmed';               -- archiving history never cancels a confirmed event
     update finance.expected set status = 'open'
     where source_module = 'quotes'
-      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance')
+      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance', q.id::text || ':extra')
       and status = 'cancelled' and let_go;
   elsif q.status = 'sent' and not q.archived then
     v_status := 'tentative';               -- decision 2026-07-09: pipeline visible, internal
@@ -142,7 +142,7 @@ begin
     delete from events.events where source_module = 'quotes' and source_id = old.id;
     update finance.expected set status = 'cancelled'
     where source_module = 'quotes'
-      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance')
+      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance', old.id::text || ':extra')
       and status = 'open';
     return old;
   end if;
@@ -152,7 +152,7 @@ begin
     perform set_config('levyam.quote_lets_go', 'on', true);
     update finance.expected set status = 'cancelled'
     where source_module = 'quotes'
-      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance')
+      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance', new.id::text || ':extra')
       and status = 'open';
     perform set_config('levyam.quote_lets_go', '', true);
   end if;
@@ -258,6 +258,9 @@ begin
   end if;
   if new.status in ('draft', 'sent', 'expired') and quotes.is_signed(new.id) then
     raise exception 'ההסכם של ההצעה נחתם — אפשר לסמן אותה כסוכמה או כנדחתה / وُقّعت اتفاقية العرض — يمكن تعليمه كمتفق عليه أو كمرفوض';
+  end if;
+  if new.status in ('draft', 'sent', 'expired') and new.paid_before is not null then
+    raise exception 'ההצעה שולמה ועודכנה — אפשר לסמן אותה כסוכמה או כנדחתה / دُفع العرض وحُدّث — يمكن تعليمه كمتفق عليه أو كمرفوض';
   end if;
   if new.status = 'draft' and quotes.latest_version(new.id) is not null then
     raise exception 'ההצעה כבר פורסמה ללקוח ולא חוזרת לטיוטה — אפשר לסמן אותה כנשלחה / نُشر العرض للزبون ولا يعود مسودة — يمكن تعليمه كمُرسَل';

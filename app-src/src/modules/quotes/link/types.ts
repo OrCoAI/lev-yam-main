@@ -1,6 +1,8 @@
 // Shapes of the customer's page of a shared quote (plan: docs/plans/quotes-shared-document.md).
 // Whatever loads a quote fills these shapes; the made-up one in demo.ts is one such source.
 
+import type { LineDisc } from './totals'
+
 export type Lang = 'he' | 'ar'
 
 /** The page's six states. Signed, the payment decides: `signed` = the deposit is due, `deposit` = it was
@@ -27,6 +29,8 @@ export interface QuoteLine {
   desc: string
   qty: number
   price: number
+  /** the line's own discount, when it has one */
+  disc?: LineDisc
 }
 
 export interface QuoteVertical {
@@ -146,6 +150,12 @@ export interface Payment {
   depositDue: string
   got: number
   left: number
+  /** the total as it stands now; the quote's own total is the one that was signed. Null: not said */
+  total: number | null
+  /** the last update agreed after the signing: its day (dd.mm.yyyy) and the participants since */
+  update: { d: string; guests: string } | null
+  /** what is left was added by an update after all was received */
+  extra: boolean
 }
 
 export interface SignDraft {

@@ -126,6 +126,17 @@ describe('readLink', () => {
     expect(readLink(a)).toBeNull()
   })
 
+  it('a line keeps its own discount, never above the line', () => {
+    const a = answer()
+    const line = a.doc.lines[0] as Record<string, unknown>
+    line.disc = { kind: 'pct', value: 10 }
+    expect(readLink(a)!.state.quote.verticals.flatMap((v) => v.lines).filter((l) => l.disc)).toEqual([expect.objectContaining({ disc: { kind: 'pct', value: 10 } })])
+    for (const d of [null, 1, { kind: 'x', value: 1 }, { kind: 'pct', value: 101 }, { kind: 'amount', value: 1e9 }, { kind: 'pct', value: '1' }]) {
+      line.disc = d
+      expect(readLink(a)).toBeNull()
+    }
+  })
+
   const broken: [string, (a: Answer) => void][] = [
     ['an unknown state', (a) => { a.state = 'draft' }],
     ['version 0', (a) => { a.version = 0 }],
@@ -225,7 +236,9 @@ describe('readLink', () => {
       return readLink(a)!.state
     }
     expect(view({}).view).toBe('signed')
-    expect(view({}).payment).toEqual({ deposit: 177, depositDue: '30.12.2026', got: 0, left: 590 })
+    expect(view({}).payment).toEqual({ deposit: 177, depositDue: '30.12.2026', got: 0, left: 590, total: null, update: null, extra: false })
+    // an update agreed since: the total as it stands, and its day
+    expect(view({ total: 700, update: { d: '02.01.2027', guests: '45' }, extra: true }).payment).toMatchObject({ total: 700, update: { d: '02.01.2027', guests: '45' }, extra: true })
     expect(view({ deposit: 100, got: 100, left: 490 }).view).toBe('deposit')
     expect(view({ got: 590, left: 0 }).view).toBe('paid')
     // no deposit in the quote: straight to the one payment
@@ -245,6 +258,7 @@ describe('readLink', () => {
     ['an amount left below zero', (a) => signedWith(a, payment({ left: -1 }))],
     ['an amount received as text', (a) => signedWith(a, payment({ got: '0' }))],
     ['a due date out of shape', (a) => signedWith(a, payment({ depositDue: '30.12.2026' }))],
+    ['an update with no day', (a) => signedWith(a, payment({ update: { guests: '45' } }))],
     ['no payment key at all', (a) => { delete (a as Record<string, unknown>).payment }],
     ['a contract with no clauses', (a) => { a.contract = { ...contract(), clauses: [] } }],
     ['two clauses with one id', (a) => { const c = contract(); c.clauses[1].id = 'k1'; a.contract = c }],

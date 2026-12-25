@@ -4,7 +4,7 @@
 // mirror and the customer page's computeTotals to them.
 import { describe, expect, it } from 'vitest'
 import { computeTotals } from './link/totals'
-import type { Totals } from './link/totals'
+import type { LineDisc, Totals } from './link/totals'
 import { contentTotals, num } from './totals'
 
 interface Vector {
@@ -32,12 +32,12 @@ describe('the shared vectors', () => {
     const vertical = VECTORS.filter((v) => v.content.layout === 'verticals')
     expect(vertical.length).toBeGreaterThan(0)
     for (const v of vertical) {
-      const items = v.content.items as { vertical?: unknown; qty: string | number; price: string | number }[]
+      const items = v.content.items as { vertical?: unknown; qty: string | number; price: string | number; disc?: LineDisc | null }[]
       const tweaks = v.content.tweaks as { showVat?: boolean }
       const t = computeTotals({
         verticals: items.map((i) => ({
           key: typeof i.vertical === 'string' ? i.vertical : '',
-          lines: [{ qty: Number(i.qty), price: Number(i.price) }],
+          lines: [{ qty: Number(i.qty), price: Number(i.price), ...(i.disc ? { disc: i.disc } : {}) }],
         })),
         discountPct: Number(v.content.discountPct ?? 0),
         vatRate: tweaks.showVat === false ? 0 : Number(v.content.vatRate),
@@ -49,6 +49,17 @@ describe('the shared vectors', () => {
       })
       expect(pick(t)).toEqual(pick(v.expect!))
     }
+  })
+})
+
+describe('a line’s own discount', () => {
+  const total = (layout: string | undefined, disc: unknown) => contentTotals({ layout, items: [{ vertical: 'food', qty: 1, price: 100, disc }], vatRate: 0 })
+  it('is refused, as the database refuses it, when it is not one or takes more than the line', () => {
+    for (const layout of ['verticals', undefined])
+      for (const d of [5, 'x', {}, { kind: 'pct' }, { kind: 'pct', value: 101 }, { kind: 'amount', value: 100.01 }, { kind: 'pct', value: -1 }, { kind: 'pct', value: 1, more: 1 }, { kind: 'pct', value: 1.234 }])
+        expect(() => total(layout, d)).toThrow()
+    expect(total('verticals', null)?.total).toBe(100)
+    expect(total(undefined, { kind: 'amount', value: 100 })?.total).toBe(0)
   })
 })
 

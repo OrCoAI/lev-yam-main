@@ -447,6 +447,9 @@ deadline does not move, and in a week both need the owner the mandate step goes 
   - [x] PR 1 — the customer page at `/quote/` with made-up data — #242, live 2026-12-21 after three review
         rounds on staging
   - [x] Everything left (the old PRs 2–11) — **one PR** (ADR 0095) — #257, live 2026-12-24; close-out in the plan
+- [ ] **Final price, waived deposit, line discounts** *(kickoff 2026-12-25)* — a signed quote is updated at the end (participants, price)
+      with the owner's approval, a deposit can be waived, a line has its own discount:
+      [plans/quotes-final-price.md](plans/quotes-final-price.md), [ADR 0100](decisions/0100-a-signed-quote-changes-only-by-an-owner-approved-update-kept-beside-the-contract.md)
 - [ ] **Switch customer links on in production** — waits for the community-tiers ADR (mandate step 2): check the
       link against it, the lawyer sees the cancellation sentence and the contract signed by Lev Yam alone, then
       `sharing_enabled` on and the outcome-check date (+28 days) written in the plan

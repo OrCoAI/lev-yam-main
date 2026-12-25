@@ -5,9 +5,9 @@
 // Document content is Hebrew (customer-facing).
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import { ILS, formatDate } from './format'
-import { WA_DISPLAY } from './link/format'
-import { mul, toNumber } from './link/totals'
-import { contentTotals, num } from './totals'
+import { Off, WA_DISPLAY } from './link/format'
+import { toNumber } from './link/totals'
+import { contentTotals, flatLineNet } from './totals'
 import type { QuoteContent, QuoteRow } from './types'
 import './quote-doc.css'
 
@@ -190,6 +190,11 @@ export default function FlatSheet({ row }: { row: FlatQuote }) {
                       <tr key={it.id}>
                         <td className="lq-td-desc">
                           <Text className="lq-desc" value={it.desc} />
+                          {it.disc && (
+                            <small className="line-off">
+                              הנחה <Off d={it.disc} />
+                            </small>
+                          )}
                         </td>
                         <td className="lq-col-amt">
                           <input className="lq-num" value={it.qty} readOnly />
@@ -197,7 +202,7 @@ export default function FlatSheet({ row }: { row: FlatQuote }) {
                         <td className="lq-col-amt">
                           <input className="lq-num" value={it.price} readOnly />
                         </td>
-                        <td className="lq-col-amt lq-col-tot">{ILS(toNumber(mul(num(it.qty), num(it.price))))}</td>
+                        <td className="lq-col-amt lq-col-tot">{ILS(toNumber(flatLineNet(it)))}</td>
                       </tr>
                     ))}
                   </tbody>

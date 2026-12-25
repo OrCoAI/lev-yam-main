@@ -5,8 +5,8 @@ import type { StepFacts } from './i18n'
 import { money } from './link/format'
 import type { NextStep, QuoteRow, QuoteStatus, Stage, StepKey } from './types'
 
-/** the quote screen's tabs, 'pay' for the payments on the sharing tab, and the contract's own page */
-export type Place = 'edit' | 'talk' | 'share' | 'money' | 'pay' | 'contract'
+/** the quote screen's tabs, 'pay' for the payments on the sharing tab, 'change' for the card of updates above them, and the contract's own page */
+export type Place = 'edit' | 'talk' | 'share' | 'money' | 'pay' | 'change' | 'contract'
 
 /** the steps a quote is closed at, or opened again */
 export const CLOSES: Partial<Record<StepKey, boolean>> = { close: true, expenses: true, done: false }
@@ -27,6 +27,9 @@ export const PLACE: Partial<Record<StepKey, Place>> = {
   sign_now: 'contract',
   deposit: 'pay',
   balance: 'pay',
+  extra: 'pay',
+  refund: 'pay',
+  approve_change: 'change',
   expenses: 'money',
 }
 

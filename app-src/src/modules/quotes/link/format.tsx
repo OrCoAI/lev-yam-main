@@ -1,5 +1,6 @@
 // Numbers, dates, hours, the phone and ₪ amounts sit in an LTR-isolated span inside the RTL page.
 import type { ReactNode } from 'react'
+import { lineGross, lineTotal, type LineDisc } from './totals'
 import type { Quote } from './types'
 
 /** The hours column is free text ('09:00–16:00'); the owner's editor writes it from two time
@@ -42,6 +43,25 @@ export function Minus({ n }: { n: number }) {
 /** How a line's amount is made: 2 × ₪100 */
 export function Each({ qty, price }: { qty: number; price: number }) {
   return <Num>{qty} × ₪{money(price)}</Num>
+}
+
+/** A line's own discount as it is said: 10% or ₪200 */
+export function Off({ d }: { d: LineDisc }) {
+  return d.kind === 'pct' ? <Num>{d.value}%</Num> : <Nis n={d.value} />
+}
+
+/** What a line comes to; with a discount of its own, what it was before it is struck through beside. */
+export function LineSum({ line }: { line: { qty: number; price: number; disc?: LineDisc } }) {
+  return (
+    <>
+      {line.disc && (
+        <s className="line-was">
+          <Nis n={lineGross(line)} />
+        </s>
+      )}
+      <Nis n={lineTotal(line)} />
+    </>
+  )
 }
 
 /** yyyy-mm-dd → dd.mm.yyyy */

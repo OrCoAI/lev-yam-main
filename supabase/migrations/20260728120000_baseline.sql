@@ -6992,6 +6992,8 @@ where key = 'events' and label = 'מה קורה';
 --    missing); an old quote's applies only while tweaks.showDiscount is on
 --    (default off) and is 10 when the key is missing. A missing vatRate is
 --    0.18, a missing depositPct 30.
+--    A line may carry a discount of its own (ADR 0100): "disc": {"kind": "pct" |
+--    "amount", "value": n}, taken off the line before the quote's own discount.
 --    Content with no items array is not a quote body yet: its totals are
 --    NULL. A body holds at most 500 lines.
 --    The rates are read at the precision their columns store (percents to
@@ -7156,6 +7158,29 @@ as $$
   select trim_scale(floor(x * power(10::numeric, places) + 0.5) / power(10::numeric, places))
 $$;
 
+-- What a line's own discount takes off `gross` (ADR 0100); 0 without one. A share is exact here: the
+-- vertical rule rounds it to the agora, the old quotes' rule does not. An amount is never more than the line.
+create or replace function quotes.line_off(d jsonb, gross numeric)
+returns numeric language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  n numeric;
+begin
+  if d is null or d = 'null'::jsonb then
+    return 0;
+  end if;
+  if jsonb_typeof(d) <> 'object' or coalesce(d ->> 'kind', '') not in ('pct', 'amount') or (d - 'kind' - 'value') <> '{}'::jsonb then
+    raise exception 'ההנחה על השורה אינה תקינה / خصم السطر غير صالح';
+  end if;
+  n := quotes.strict_amount(d -> 'value', 2);
+  if n < 0 or (d ->> 'kind' = 'pct' and n > 100) or (d ->> 'kind' = 'amount' and n > greatest(gross, 0)) then
+    raise exception 'הנחה על שורה היא עד 100 אחוז, או עד מחיר השורה / خصم السطر حتى 100 بالمئة، أو حتى سعر السطر';
+  end if;
+  return case d ->> 'kind' when 'pct' then gross * n * 0.01 else n end;
+end
+$$;
+
 -- The totals of a quote body, or NULL when it has no items array yet.
 -- Amounts are in shekels; the layout rules are in the header above.
 create or replace function quotes.compute_totals(content jsonb)
@@ -7221,9 +7246,10 @@ begin
       select k, sum(line) as s
       from (
         select case when jsonb_typeof(e -> 'vertical') = 'string' then e ->> 'vertical' else '' end as k,
-               quotes.round_half_up(
-                 quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as line
-        from jsonb_array_elements(items) as e
+               g - quotes.round_half_up(quotes.line_off(e -> 'disc', g * 0.01) * 100, 0) as line
+        from jsonb_array_elements(items) as e,
+             lateral (select quotes.round_half_up(
+               quotes.strict_amount(e -> 'qty', 2) * quotes.strict_amount(e -> 'price', 2) * 100, 0) as g) as gross
       ) as lines
       group by k
     ) as per_vertical;
@@ -7240,8 +7266,10 @@ begin
     deposit  := deposit * 0.01;
   else
     -- the old page's math: exact sums, the total to the whole shekel
-    select coalesce(sum(quotes.num(e -> 'qty') * quotes.num(e -> 'price')), 0)
-      into subtotal from jsonb_array_elements(items) as e;
+    select coalesce(sum(g - quotes.line_off(e -> 'disc', g)), 0)
+      into subtotal
+    from jsonb_array_elements(items) as e,
+         lateral (select quotes.num(e -> 'qty') * quotes.num(e -> 'price') as g) as gross;
     discount := subtotal * disc_pct * 0.01;
     net      := subtotal - discount;
     vat      := case when show_vat then net * vat_rate else 0 end;
@@ -7366,6 +7394,7 @@ revoke all on function quotes.strict_num(jsonb) from public, anon, authenticated
 revoke all on function quotes.strict_amount(jsonb, integer) from public, anon, authenticated;
 revoke all on function quotes.truthy(jsonb, boolean) from public, anon, authenticated;
 revoke all on function quotes.round_half_up(numeric, integer) from public, anon, authenticated;
+revoke all on function quotes.line_off(jsonb, numeric) from public, anon, authenticated;
 revoke all on function quotes.compute_totals(jsonb) from public, anon, authenticated;
 revoke all on function quotes.apply_totals() from public, anon, authenticated;
 
@@ -7486,7 +7515,7 @@ begin
     v_status := 'confirmed';               -- archiving history never cancels a confirmed event
     update finance.expected set status = 'open'
     where source_module = 'quotes'
-      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance')
+      and source_ref in (q.id::text || ':deposit', q.id::text || ':balance', q.id::text || ':extra')
       and status = 'cancelled' and let_go;
   elsif q.status = 'sent' and not q.archived then
     v_status := 'tentative';               -- decision 2026-07-09: pipeline visible, internal
@@ -7539,7 +7568,7 @@ begin
     delete from events.events where source_module = 'quotes' and source_id = old.id;
     update finance.expected set status = 'cancelled'
     where source_module = 'quotes'
-      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance')
+      and source_ref in (old.id::text || ':deposit', old.id::text || ':balance', old.id::text || ':extra')
       and status = 'open';
     return old;
   end if;
@@ -7549,7 +7578,7 @@ begin
     perform set_config('levyam.quote_lets_go', 'on', true);
     update finance.expected set status = 'cancelled'
     where source_module = 'quotes'
-      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance')
+      and source_ref in (new.id::text || ':deposit', new.id::text || ':balance', new.id::text || ':extra')
       and status = 'open';
     perform set_config('levyam.quote_lets_go', '', true);
   end if;
@@ -7655,6 +7684,9 @@ begin
   end if;
   if new.status in ('draft', 'sent', 'expired') and quotes.is_signed(new.id) then
     raise exception 'ההסכם של ההצעה נחתם — אפשר לסמן אותה כסוכמה או כנדחתה / وُقّعت اتفاقية العرض — يمكن تعليمه كمتفق عليه أو كمرفوض';
+  end if;
+  if new.status in ('draft', 'sent', 'expired') and new.paid_before is not null then
+    raise exception 'ההצעה שולמה ועודכנה — אפשר לסמן אותה כסוכמה או כנדחתה / دُفع العرض وحُدّث — يمكن تعليمه كمتفق عليه أو كمرفوض';
   end if;
   if new.status = 'draft' and quotes.latest_version(new.id) is not null then
     raise exception 'ההצעה כבר פורסמה ללקוח ולא חוזרת לטיוטה — אפשר לסמן אותה כנשלחה / نُشر العرض للزبون ولا يعود مسودة — يمكن تعليمه كمُرسَل';
@@ -8366,6 +8398,9 @@ as $$
                'desc',     quotes.jstr(e -> 'desc'),
                'qty',      quotes.strict_amount(e -> 'qty', 2),
                'price',    quotes.strict_amount(e -> 'price', 2))
+               -- only on a line that has one: a version published before it still reads as the same (67)
+               || case when jsonb_typeof(e -> 'disc') = 'object' then jsonb_build_object('disc', jsonb_build_object(
+                    'kind', e -> 'disc' ->> 'kind', 'value', quotes.strict_amount(e -> 'disc' -> 'value', 2))) else '{}' end
              order by ord)
       from jsonb_array_elements(q.content -> 'items') with ordinality as x(e, ord)), '[]'::jsonb),
     'terms',    quotes.jstr(q.content -> 'terms'),
@@ -10183,7 +10218,8 @@ begin
   if new.deposit_pct not between 0 and 100 then
     raise exception 'המקדמה היא בין 0 ל־100 אחוז / العربون بين 0 و100 بالمئة';
   end if;
-  if tg_op = 'UPDATE'
+  -- an update the owner approved (69, ADR 0100) is the one way past it
+  if tg_op = 'UPDATE' and coalesce(current_setting('levyam.quote_amend', true), '') <> 'on'
      and (old.status = 'paid'
           or exists (select 1 from quotes.contracts c where c.quote_id = old.id and c.status = 'signed')) then
     raise exception 'הצעה שנחתמה או שולמה אינה משתנה — שינוי הוא הצעה חדשה / العرض الموقّع أو المدفوع لا يتغير — التغيير عرض جديد';
@@ -10584,6 +10620,430 @@ revoke all on function quotes.link_sign(text, text, integer, text, text, text, j
 grant execute on function quotes.link_sign(text, text, integer, text, text, text, jsonb, text, text) to service_role;
 
 -- =====================================================================
+-- schema/69_quotes_amendments.sql
+-- =====================================================================
+-- =====================================================================
+--  69_quotes_amendments.sql — what the owner approves on a quote: the final
+--  participants and price of a signed one, and a deposit that is not collected
+--  (docs/plans/quotes-final-price.md; ADR 0100).
+--
+--  Run AFTER 68 and BEFORE 71, 63, 72 and 73, whose functions read the table and
+--  the column made here. Re-runnable.
+--
+--    * A REQUEST CHANGES NOTHING. Whoever edits quotes asks (quotes.manage); the
+--      quote changes when a holder of quotes.approve_changes — the owner role —
+--      approves. The owner's own request is approved as it is made. One waits at
+--      a time.
+--    * 'final': participants, and the quantity, price and discount of the lines
+--      that are there. A vertical quote from its signing on, paid and closed
+--      included; an old quote (read-only since ADR 0095) that was not declined
+--      and did not expire.
+--    * 'waive_deposit': the deposit becomes 0 and the balance is all of it, as
+--      long as no payment was recorded.
+--    * THE CONTRACT IS NOT TOUCHED. What was approved is kept here, before and
+--      after, with how the customer agreed: the addendum beside it.
+--    * THE MONEY FOLLOWS (71): the plan is laid out again; a paid quote with more
+--      to collect waits for payment again, and one with money to give back is
+--      not closed before the refund is recorded.
+--    * An old quote marked paid by hand has no payments behind it. Its first
+--      update keeps what it was paid for in paid_before, so only the difference
+--      is ever collected, given back or posted.
+-- =====================================================================
+
+alter table quotes.quotes add column if not exists paid_before numeric(12,2);
+
+create table if not exists quotes.amendments (
+  id            uuid primary key default gen_random_uuid(),
+  quote_id      uuid not null references quotes.quotes(id) on delete cascade,
+  kind          text not null check (kind in ('final', 'waive_deposit')),
+  state         text not null default 'pending' check (state in ('pending', 'approved', 'declined', 'withdrawn')),
+  reason        text not null,
+  -- how the customer agreed, in Lev Yam's words; '' where it is not asked
+  customer_ok   text not null default '',
+  after_signing boolean not null,
+  -- what the quote said and what it is to say, for the eye: participants, lines, total, deposit
+  before        jsonb not null,
+  after         jsonb not null,
+  -- the mark of what it was worked out from (quotes.amend_mark); of 'final', what is written
+  content       jsonb,
+  guests        text,
+  mark          text not null,
+  created_by    uuid default auth.uid() references auth.users(id),
+  created_at    timestamptz not null default clock_timestamp(),
+  decided_by    uuid references auth.users(id),
+  decided_at    timestamptz,
+  decision_note text not null default '',
+  check ((state = 'pending') = (decided_at is null))
+);
+create unique index if not exists quotes_amendments_pending_uniq on quotes.amendments (quote_id) where state = 'pending';
+create index if not exists quotes_amendments_quote_idx on quotes.amendments (quote_id);
+alter table quotes.amendments enable row level security;
+revoke all on quotes.amendments from public, anon, authenticated;
+
+-- A decided request is a record: it does not change, whoever writes.
+create or replace function quotes.amendment_stays()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'בקשה שהוכרעה אינה משתנה / طلب حُسم لا يتغيّر';
+end
+$$;
+drop trigger if exists quotes_amendments_stay on quotes.amendments;
+create trigger quotes_amendments_stay before update on quotes.amendments
+  for each row when (old.state <> 'pending') execute function quotes.amendment_stays();
+-- ...and an approved one is not deleted either, with its quote or alone: that quote is archived.
+create or replace function quotes.amendment_kept()
+returns trigger language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'להצעה הזאת יש עדכון שאושר — העבירו אותה לארכיון במקום למחוק / لهذا العرض تحديث تمت الموافقة عليه — انقلوه إلى الأرشيف بدل حذفه';
+end
+$$;
+drop trigger if exists quotes_amendments_kept on quotes.amendments;
+create trigger quotes_amendments_kept before delete on quotes.amendments
+  for each row when (old.state = 'approved') execute function quotes.amendment_kept();
+
+insert into core.permissions (key, module, action, label) values
+  ('quotes.approve_changes', 'quotes', 'approve_changes', 'אישור מחיר סופי וביטול מקדמה')
+on conflict (key) do nothing;
+insert into core.role_permissions (role_id, permission_id)
+select r.id, p.id from core.roles r join core.permissions p on p.key = 'quotes.approve_changes'
+where r.key = 'owner'
+on conflict do nothing;
+
+-- ---------------------------------------------------------------------
+--  1) What may be asked
+-- ---------------------------------------------------------------------
+-- Why this quote cannot take such a request, in both languages; null when it can.
+create or replace function quotes.amend_blocker(q quotes.quotes, p_kind text)
+returns text language plpgsql stable
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  booked boolean := exists (select 1 from finance.expected x where x.source_module = 'quotes' and x.paid_amount > 0
+                            and x.source_ref in (q.id || ':deposit', q.id || ':balance'));
+begin
+  return case
+    when q.archived or q.status in ('declined', 'expired') then
+      'ההצעה אינה פעילה / العرض غير فعّال'
+    when p_kind = 'final' and quotes.is_vertical(q.content) and not quotes.is_signed(q.id) then
+      'לפני החתימה משנים את ההצעה עצמה / قبل التوقيع يُعدَّل العرض نفسه'
+    -- written into a body with no lines, either would take the price an old quote was given away with it (62)
+    when coalesce(jsonb_typeof(q.content -> 'items') <> 'array' or q.content -> 'items' = '[]', true) then
+      'בהצעה הזאת אין שורות לעדכן / لا سطور للتحديث في هذا العرض'
+    -- an old quote's plan, part paid from the finance screen: only finance can say what is left of it
+    when p_kind = 'final' and not quotes.by_payments(q) and q.status <> 'paid' and booked then
+      'נרשם כבר תשלום להצעה הזאת בכספים / سُجّلت دفعة لهذا العرض في المالية'
+    when p_kind = 'waive_deposit' and quotes.planned_deposit(q) = 0 then
+      'בהצעה הזאת אין מקדמה / لا عربون في هذا العرض'
+    when p_kind = 'waive_deposit'
+         and (q.status = 'paid' or quotes.received(q.id) <> 0 or booked) then
+      'כבר נרשם תשלום — אין מקדמה לבטל / سُجّلت دفعة — لا عربون لإلغائه'
+  end;
+end
+$$;
+
+-- What a quote comes to; of an old one that kept no total (62), what its lines do.
+create or replace function quotes.price_of(q quotes.quotes)
+returns numeric language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select coalesce(q.final_price, (quotes.compute_totals(q.content) ->> 'total')::numeric, 0)
+$$;
+
+-- What a request was worked out from: approving is refused once it is not what the quote says any more.
+-- An old quote's status is set by hand and decides what counts as received; a shared one's follows its
+-- payments, and the plan follows them too. A waiver outlives an edit that moves neither price nor deposit.
+create or replace function quotes.amend_mark(q quotes.quotes, p_kind text)
+returns text language plpgsql stable
+set search_path = pg_catalog, quotes
+as $$
+begin
+  return md5(jsonb_build_array(
+    quotes.is_signed(q.id), case when not quotes.by_payments(q) then q.status end, q.final_price, quotes.planned_deposit(q),
+    case when p_kind = 'final' then q.content end, case when p_kind = 'final' then q.guests end)::text);
+end
+$$;
+
+-- A quote's participants, lines and totals, as a request shows them.
+create or replace function quotes.amend_view(content jsonb, p_guests text, p_total numeric, p_deposit numeric)
+returns jsonb language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select jsonb_build_object(
+    'guests',  coalesce(p_guests, ''),
+    'total',   coalesce(p_total, 0),
+    'deposit', coalesce(p_deposit, 0),
+    'lines',   coalesce((
+      select jsonb_agg(jsonb_build_object(
+               'name',  coalesce(nullif(btrim(quotes.jstr(e -> 'name')), ''), quotes.jstr(e -> 'desc')),
+               'qty',   quotes.num(e -> 'qty'),
+               'price', quotes.num(e -> 'price'),
+               'disc',  e -> 'disc') order by o)
+      from jsonb_array_elements(content -> 'items') with ordinality x(e, o)), '[]'))
+$$;
+
+-- The body with new quantities, prices and discounts: p_lines has one entry per line, in their order,
+-- and an entry names only what it changes ("disc": null takes a discount off).
+create or replace function quotes.amend_lines(content jsonb, p_lines jsonb)
+returns jsonb language plpgsql immutable
+set search_path = pg_catalog, quotes
+as $$
+declare
+  out_ jsonb;
+begin
+  if jsonb_typeof(p_lines) is distinct from 'array'
+     or jsonb_array_length(p_lines) <> jsonb_array_length(content -> 'items')
+     or exists (select 1 from jsonb_array_elements(p_lines) l
+                where jsonb_typeof(l) <> 'object' or (l - 'qty' - 'price' - 'disc') <> '{}'::jsonb) then
+    raise exception 'השורות אינן השורות של ההצעה — טענו אותה מחדש / السطور ليست سطور العرض — أعيدوا تحميله';
+  end if;
+  if exists (select 1 from jsonb_array_elements(p_lines) l, jsonb_each(l - 'disc') f
+             where quotes.strict_amount(f.value, 2) not between 0 and 9999999) then
+    raise exception 'כמות ומחיר אינם מתחת לאפס / الكمية والسعر ليسا أقل من صفر';
+  end if;
+  select jsonb_agg(case when l -> 'disc' = 'null'::jsonb then (e || l) - 'disc' else e || l end order by o)
+    into out_
+  from jsonb_array_elements(content -> 'items') with ordinality x(e, o)
+  join jsonb_array_elements(p_lines) with ordinality y(l, p) on p = o;
+  return jsonb_set(content, '{items}', out_);
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  2) An approved request, written into the quote. The caller holds its lock.
+-- ---------------------------------------------------------------------
+create or replace function quotes.apply_amendment(a quotes.amendments)
+returns void language plpgsql volatile
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  q       quotes.quotes;
+  problem text;
+  was     numeric;
+begin
+  select * into q from quotes.quotes where id = a.quote_id;
+  problem := quotes.amend_blocker(q, a.kind);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+  if a.mark <> quotes.amend_mark(q, a.kind) then
+    raise exception 'ההצעה השתנתה מאז הבקשה — דחו אותה ובקשו מחדש / تغيّر العرض منذ الطلب — ارفضوه واطلبوا من جديد';
+  end if;
+
+  was := quotes.price_of(q);
+  perform set_config('levyam.quote_amend', 'on', true);
+  if a.kind = 'final' then
+    -- what an old quote was paid for by hand counts as received from now on
+    update quotes.quotes
+    set content = a.content, guests = a.guests,
+        paid_before = case when q.status = 'paid' and not quotes.by_payments(q)
+                                and (a.after ->> 'total')::numeric <> was
+                           then was else q.paid_before end
+    where id = q.id returning * into q;
+  else
+    update quotes.quotes set content = jsonb_set(content, '{depositPct}', '0') where id = q.id returning * into q;
+  end if;
+  perform set_config('levyam.quote_amend', '', true);
+
+  if quotes.takes_payments(q) then
+    perform quotes.settle(q.id);
+  -- an old quote still to be paid by hand: its plan follows where it has one. What finance cancelled stays so
+  elsif q.status <> 'paid' and exists (select 1 from finance.expected x where x.source_module = 'quotes' and (x.status = 'open' or x.let_go)
+                                       and x.source_ref in (q.id || ':deposit', q.id || ':balance')) then
+    perform set_config('levyam.finance_posting', 'on', true);
+    perform quotes.lay_out_plan(q.id);
+    perform set_config('levyam.finance_posting', '', true);
+  end if;
+end
+$$;
+
+-- ---------------------------------------------------------------------
+--  3) The doors
+-- ---------------------------------------------------------------------
+-- The requests of a quote, the newest first, and what may be asked now.
+create or replace function quotes.quote_amendments(p_quote uuid)
+returns jsonb language plpgsql stable security definer
+set search_path = pg_catalog, quotes, core
+as $$
+begin
+  perform core.require('quotes.view');
+  return (
+    select jsonb_build_object(
+      'final', quotes.amend_blocker(q, 'final'),
+      'waive', quotes.amend_blocker(q, 'waive_deposit'),
+      'list',  coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'id', a.id, 'kind', a.kind, 'state', a.state, 'reason', a.reason, 'customerOk', a.customer_ok,
+                 'afterSigning', a.after_signing, 'before', a.before, 'after', a.after,
+                 'mine', a.created_by is not distinct from auth.uid(),
+                 'by', case when core.has_permission('quotes.approve_changes') then (select u.email from auth.users u where u.id = a.created_by) end,
+                 'at', a.created_at, 'decidedAt', a.decided_at, 'note', a.decision_note) order by a.created_at desc)
+        from quotes.amendments a where a.quote_id = q.id), '[]'))
+    from quotes.quotes q where q.id = p_quote);
+end
+$$;
+
+-- p_seen: the quote's updated_at as the screen read it. p_guests and p_lines are 'final''s alone.
+create or replace function quotes.request_amendment(p_quote uuid, p_kind text, p_seen timestamptz, p_reason text,
+                                                    p_customer_ok text default '', p_guests text default null, p_lines jsonb default null)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, core
+as $$
+declare
+  q       quotes.quotes;
+  a       quotes.amendments;
+  reason_ text := quotes.talk_trim(coalesce(p_reason, ''));
+  ok_     text := quotes.talk_trim(coalesce(p_customer_ok, ''));
+  guests_ text;
+  body    jsonb;
+  t       jsonb;
+  problem text;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  if p_kind is null or p_kind not in ('final', 'waive_deposit') then
+    raise exception 'amendment kind';
+  end if;
+  select * into q from quotes.quotes where id = p_quote for update;
+  if not found then
+    raise exception 'ההצעה לא נמצאה / لم يُعثر على العرض';
+  end if;
+  problem := quotes.amend_blocker(q, p_kind);
+  if problem is not null then
+    raise exception '%', problem;
+  end if;
+  if p_seen is distinct from q.updated_at then
+    raise exception 'ההצעה השתנתה בינתיים — בדקו אותה ושלחו שוב / تغيّر العرض في الأثناء — راجعوه وأرسلوا من جديد';
+  end if;
+  if exists (select 1 from quotes.amendments x where x.quote_id = q.id and x.state = 'pending') then
+    raise exception 'כבר יש בקשה שמחכה לאישור בהצעה הזאת / يوجد طلب ينتظر الموافقة في هذا العرض';
+  end if;
+  if quotes.talk_text_problem(reason_, 200, true) is not null then
+    raise exception 'כתבו את הסיבה בשורה אחת, עד 200 תווים / اكتبوا السبب بسطر واحد، حتى 200 حرف';
+  end if;
+
+  -- agreed to already, signed or by hand: the customer is asked about a change of it
+  if (quotes.is_signed(q.id) or (p_kind = 'final' and q.status in ('approved', 'paid')) or ok_ <> '') and quotes.talk_text_problem(ok_, 140, true) is not null then
+    raise exception 'כתבו בשורה אחת, עד 140 תווים, איך הלקוח הסכים / اكتبوا بسطر واحد، حتى 140 حرفًا، كيف وافق الزبون';
+  end if;
+
+  if p_kind = 'final' then
+    guests_ := coalesce(btrim(p_guests), q.guests);
+    if guests_ is distinct from q.guests and guests_ !~ '^[1-9][0-9]{0,3}$' then
+      raise exception 'מספר המשתתפים הוא מספר שלם / عدد المشاركين رقم صحيح';
+    end if;
+    body := quotes.amend_lines(q.content, p_lines);
+    if quotes.is_vertical(body) then
+      perform quotes.assert_vertical_body(body);
+    end if;
+    if (body, guests_) is not distinct from (q.content, q.guests) then
+      raise exception 'לא השתנה דבר / لم يتغيّر شيء';
+    end if;
+    t := quotes.compute_totals(body);
+    if (t ->> 'total')::numeric < 0 then
+      raise exception 'סה״כ ההצעה אינו יכול להיות מתחת לאפס / لا يمكن أن يكون مجموع العرض أقل من صفر';
+    end if;
+    if greatest((t ->> 'total')::numeric, (t ->> 'subtotal')::numeric) > 99999999 then
+      raise exception 'הסכום גבוה מדי — בדקו את הכמויות והמחירים / المبلغ مرتفع جدًا — راجعوا الكميات والأسعار';
+    end if;
+  else
+    body := jsonb_set(q.content, '{depositPct}', '0');
+    t := quotes.compute_totals(body);
+  end if;
+  -- lines that do not change leave the price the quote has, even where an old one's is not their sum (62)
+  if body is not distinct from q.content then
+    t := jsonb_build_object('total', quotes.price_of(q), 'deposit', quotes.planned_deposit(q));
+  end if;
+
+  insert into quotes.amendments (quote_id, kind, reason, customer_ok, after_signing, before, after, content, guests, mark)
+  values (q.id, p_kind, reason_, ok_, quotes.is_signed(q.id),
+          quotes.amend_view(q.content, q.guests, quotes.price_of(q), quotes.planned_deposit(q)),
+          quotes.amend_view(body, coalesce(guests_, q.guests), (t ->> 'total')::numeric, (t ->> 'deposit')::numeric),
+          case p_kind when 'final' then body end, guests_, quotes.amend_mark(q, p_kind))
+  returning * into a;
+  if core.has_permission('quotes.approve_changes') then
+    return quotes.decide_amendment(a.id, true, '');
+  end if;
+  return quotes.quote_amendments(q.id);
+end
+$$;
+
+create or replace function quotes.decide_amendment(p_id uuid, p_approve boolean, p_note text default '')
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, core
+as $$
+declare
+  a     quotes.amendments;
+  note_ text := quotes.talk_trim(coalesce(p_note, ''));
+begin
+  perform core.require('quotes.approve_changes');
+  perform core.require('quotes.view');
+  if p_approve is null then
+    raise exception 'approve';
+  end if;
+  if note_ <> '' and quotes.talk_text_problem(note_, 200, true) is not null then
+    raise exception 'ההערה היא שורה אחת, עד 200 תווים / الملاحظة سطر واحد، حتى 200 حرف';
+  end if;
+  -- the quote first, as every writer of it
+  perform 1 from quotes.quotes q where q.id = (select x.quote_id from quotes.amendments x where x.id = p_id) for update;
+  select * into a from quotes.amendments where id = p_id for update;
+  if not found or a.state <> 'pending' then
+    raise exception 'הבקשה כבר הוכרעה או בוטלה / الطلب حُسم أو أُلغي';
+  end if;
+  if p_approve then
+    perform quotes.apply_amendment(a);
+  end if;
+  update quotes.amendments
+  set state = case when p_approve then 'approved' else 'declined' end,
+      decided_by = auth.uid(), decided_at = clock_timestamp(), decision_note = note_
+  where id = a.id;
+  return quotes.quote_amendments(a.quote_id);
+end
+$$;
+
+create or replace function quotes.withdraw_amendment(p_id uuid)
+returns jsonb language plpgsql volatile security definer
+set search_path = pg_catalog, quotes, core
+as $$
+declare
+  v_quote uuid;
+begin
+  perform core.require('quotes.manage');
+  perform core.require('quotes.view');
+  perform 1 from quotes.quotes q where q.id = (select x.quote_id from quotes.amendments x where x.id = p_id) for update;
+  update quotes.amendments set state = 'withdrawn', decided_by = auth.uid(), decided_at = clock_timestamp()
+  where id = p_id and state = 'pending'
+    -- whoever asked takes it back; for anybody else's, the owner declines
+    and (created_by = auth.uid() or core.has_permission('quotes.approve_changes'))
+  returning quote_id into v_quote;
+  if v_quote is null then
+    raise exception 'הבקשה כבר הוכרעה או בוטלה / الطلب حُسم أو أُلغي';
+  end if;
+  return quotes.quote_amendments(v_quote);
+end
+$$;
+
+revoke all on function quotes.amendment_stays() from public, anon, authenticated;
+revoke all on function quotes.amendment_kept() from public, anon, authenticated;
+revoke all on function quotes.price_of(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.amend_mark(quotes.quotes, text) from public, anon, authenticated;
+revoke all on function quotes.amend_blocker(quotes.quotes, text) from public, anon, authenticated;
+revoke all on function quotes.amend_view(jsonb, text, numeric, numeric) from public, anon, authenticated;
+revoke all on function quotes.amend_lines(jsonb, jsonb) from public, anon, authenticated;
+revoke all on function quotes.apply_amendment(quotes.amendments) from public, anon, authenticated;
+revoke all on function quotes.quote_amendments(uuid) from public, anon, authenticated;
+revoke all on function quotes.request_amendment(uuid, text, timestamptz, text, text, text, jsonb) from public, anon, authenticated;
+revoke all on function quotes.decide_amendment(uuid, boolean, text) from public, anon, authenticated;
+revoke all on function quotes.withdraw_amendment(uuid) from public, anon, authenticated;
+grant execute on function quotes.quote_amendments(uuid) to authenticated;
+grant execute on function quotes.request_amendment(uuid, text, timestamptz, text, text, text, jsonb) to authenticated;
+grant execute on function quotes.decide_amendment(uuid, boolean, text) to authenticated;
+grant execute on function quotes.withdraw_amendment(uuid) to authenticated;
+
+-- =====================================================================
 -- schema/70_function_execute_hardening.sql
 -- =====================================================================
 -- =====================================================================
@@ -10669,6 +11129,9 @@ grant execute on function events.valid_image_paths(uuid, text[]) to authenticate
 --      recorded payments cover the total.
 --    * CLOSED BY HAND. A paid quote stays in the work until Lev Yam closes it
 --      (closed_at, ADR 0099); a closed one's status and money do not change.
+--    * AFTER AN APPROVED UPDATE (69, ADR 0100) the total can part from what was received: once the
+--      balance is recorded, what is missing is an 'extra' charge and what is over is a 'refund',
+--      stored and posted below zero. The one recorded last is taken back first.
 --    * EXPENSES. Their amounts live in finance.entries alone. An expense is
 --      posted there once, or an expense typed there is attached.
 --    * A VOID IS A REVERSAL in the period of what it reverses, never an edit;
@@ -10704,9 +11167,16 @@ create table if not exists quotes.payments (
   voided_at    timestamptz,
   voided_by    uuid references auth.users(id)
 );
--- a second deposit, or a second balance, is refused whoever writes
-create unique index if not exists quotes_payments_live_uniq
-  on quotes.payments (quote_id, kind) where voided_at is null;
+-- the time of the recording itself, so two in one transaction, or one that waited for the lock, keep their order
+alter table quotes.payments alter column created_at set default clock_timestamp();
+alter table quotes.payments drop constraint if exists payments_kind_check;
+alter table quotes.payments add constraint payments_kind_check check (kind in ('deposit', 'balance', 'extra', 'refund'));
+alter table quotes.payments drop constraint if exists payments_amount_check;
+alter table quotes.payments add constraint payments_amount_check check (amount <> 0 and (amount < 0) = (kind = 'refund'));
+-- a second deposit, or a second balance, is refused whoever writes; every update may leave its own extra or refund
+drop index if exists quotes.quotes_payments_live_uniq;
+create unique index if not exists quotes_payments_once_uniq
+  on quotes.payments (quote_id, kind) where voided_at is null and kind in ('deposit', 'balance');
 create index if not exists quotes_payments_quote_idx on quotes.payments (quote_id);
 
 create table if not exists quotes.expenses (
@@ -10780,12 +11250,41 @@ as $$
   select exists (select 1 from quotes.contracts c where c.quote_id = p_quote and c.status = 'signed')
 $$;
 
--- What was received: of one kind, or in all.
+-- Its status 'paid' follows the recorded payments: a vertical quote, or an old one since an update
+-- was approved on it (69). Any other old quote is marked paid by hand.
+create or replace function quotes.by_payments(q quotes.quotes)
+returns boolean language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.is_vertical(q.content) or q.paid_before is not null
+$$;
+
+-- Payments are recorded on it: such a quote once it is signed, or an old one that was updated.
+create or replace function quotes.takes_payments(q quotes.quotes)
+returns boolean language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select q.paid_before is not null or (quotes.is_vertical(q.content) and quotes.is_signed(q.id))
+$$;
+
+-- The last approved update of a signed quote's price (69); null when there was none.
+create or replace function quotes.updated_on(p_quote uuid)
+returns timestamptz language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select max(a.decided_at) from quotes.amendments a
+  where a.quote_id = p_quote and a.state = 'approved' and a.kind = 'final' and a.after_signing
+$$;
+
+-- What was received: of one kind, or in all — with what an old quote had been marked paid for by
+-- hand before its first update.
 create or replace function quotes.received(p_quote uuid, p_kind text default null)
 returns numeric language sql stable
 set search_path = pg_catalog, quotes
 as $$
-  select coalesce(sum(p.amount), 0) from quotes.payments p
+  select coalesce(sum(p.amount), 0)
+         + case when p_kind is null then coalesce((select q.paid_before from quotes.quotes q where q.id = p_quote), 0) else 0 end
+  from quotes.payments p
   where p.quote_id = p_quote and p.voided_at is null and (p_kind is null or p.kind = p_kind)
 $$;
 
@@ -10815,7 +11314,7 @@ as $$
 declare
   flag text := coalesce(current_setting('levyam.finance_posting', true), '');
   plan uuid[] := array(select x.id from finance.expected x
-                       where x.source_module = 'quotes' and x.source_ref in (p_quote || ':deposit', p_quote || ':balance'));
+                       where x.source_module = 'quotes' and x.source_ref in (p_quote || ':deposit', p_quote || ':balance', p_quote || ':extra'));
 begin
   perform set_config('levyam.finance_posting', 'on', true);
   -- a balance is due on the event's day, which the plan of a quote with no date could not say
@@ -10826,6 +11325,7 @@ begin
   update finance.entries n set event_id = p_event
   where n.source_module = 'quotes' and n.event_id is null
     and (n.source_ref like p_quote || ':expense:%'
+         or n.source_ref like p_quote || ':refund:%'
          or exists (select 1 from unnest(plan) e where n.source_ref like 'expected:' || e || '%'));
   with held as (
     update finance.entries n set event_id = p_event
@@ -10906,6 +11406,10 @@ declare
   dep   quotes.payments;
   bal   quotes.payments;
   due   numeric;
+  got   numeric;
+  owed  numeric;
+  extra numeric;
+  last  uuid;
   -- a payment taken back on a quote that was declined: nothing more is expected of it, unless it is
   -- approved again (63)
   held  boolean;
@@ -10916,31 +11420,79 @@ begin
   select * into dep from quotes.payments where quote_id = q.id and kind = 'deposit' and voided_at is null;
   select * into bal from quotes.payments where quote_id = q.id and kind = 'balance' and voided_at is null;
   due := coalesce(dep.amount, quotes.planned_deposit(q));
+  got := quotes.received(q.id);
+  owed := q.final_price - got;
+  extra := quotes.received(q.id, 'extra');
+  select p.entry_id into last from quotes.payments p
+  where p.quote_id = q.id and p.kind = 'extra' and p.voided_at is null order by p.created_at desc limit 1;
 
   for r in
     select k.kind, k.amount, k.day, k.paid, k.entry
     -- signing planned the deposit, with its day; only a balance can be missing here
     -- (a deposit of the whole amount, received short)
-    from (values ('deposit', due, null::date, dep.amount, dep.entry_id),
-                 ('balance', q.final_price - due, q.event_date, bal.amount, bal.entry_id)) as k(kind, amount, day, paid, entry)
+    -- until the balance is recorded it is whatever is left; from then on that is an extra charge, one row for
+    -- all of them. An old quote paid by hand (paid_before) has the extra alone.
+    from (values ('deposit', case when q.paid_before is null then due end, null::date, dep.amount, dep.entry_id),
+                 ('balance', case when q.paid_before is not null then null
+                                  when bal.id is not null then bal.amount
+                                  else owed - case when dep.id is null then due else 0 end end, q.event_date, bal.amount, bal.entry_id),
+                 ('extra', case when bal.id is not null or q.paid_before is not null then extra + greatest(owed, 0) end,
+                  quotes.local_today(), nullif(extra, 0), last)) as k(kind, amount, day, paid, entry)
   loop
     if r.amount > 0 then
       perform set_config('levyam.quote_lets_go', case when held then '' else 'on' end, true);
       insert into finance.expected as x
         (direction, category, amount, paid_amount, status, fulfilled_by, due_date, reason, event_id, source_module, source_ref)
-      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid is not null then 'fulfilled' when held then 'open' else 'cancelled' end, r.entry,
+      values ('in', 'events', r.amount, coalesce(r.paid, 0), case when r.paid >= r.amount then 'fulfilled' when held then 'open' else 'cancelled' end, r.entry,
               r.day, r.kind, quotes.event_of(q.id), 'quotes', q.id || ':' || r.kind)
       on conflict (source_module, source_ref) where source_module is not null do update
-      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by
+      set amount = excluded.amount, paid_amount = excluded.paid_amount, status = excluded.status, fulfilled_by = excluded.fulfilled_by,
+          -- an extra that was settled and is owed again is due from now
+          due_date = case when r.kind = 'extra' and x.status <> 'open' and excluded.status = 'open' then excluded.due_date else x.due_date end
       -- of a declined quote, a row finance cancelled itself stays its own
-      where held or x.status <> 'cancelled' or x.let_go;
+      -- and so is one of an old quote, whose plan is finance's to keep
+      where x.status <> 'cancelled' or x.let_go or (held and quotes.by_payments(q));
       perform set_config('levyam.quote_lets_go', '', true);
     else
       -- nothing left to expect: the deposit took it all. A row let go of is settled too, or it would come back
       update finance.expected set status = 'cancelled'
       where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and (status = 'open' or let_go);
+      -- ...and one whose payment was taken back while there was money to give back is not fulfilled any more.
+      -- (What an old quote's own plan was paid stays as finance has it.)
+      if r.paid is null and quotes.by_payments(q) and (q.paid_before is null or r.kind = 'extra') then
+        update finance.expected set status = 'cancelled', paid_amount = 0, fulfilled_by = null
+        where source_module = 'quotes' and source_ref = q.id || ':' || r.kind and status = 'fulfilled';
+      end if;
     end if;
   end loop;
+end
+$$;
+
+-- After a payment, a refund, one taken back, or an update: the plan, and a status that says whether all of
+-- the price came in. A closed quote opens when there is money to collect or to give back. The caller holds
+-- the quote's lock; one that is no longer agreed keeps its status.
+create or replace function quotes.settle(p_quote uuid, p_day date default null)
+returns void language plpgsql volatile
+set search_path = pg_catalog, quotes
+as $$
+declare
+  q   quotes.quotes;
+  got numeric := quotes.received(p_quote);
+begin
+  perform set_config('levyam.finance_posting', 'on', true);
+  perform quotes.lay_out_plan(p_quote);
+  perform set_config('levyam.finance_posting', '', true);
+  select * into q from quotes.quotes where id = p_quote;
+  if q.status not in ('approved', 'paid') then
+    return;
+  end if;
+  if got < q.final_price then
+    update quotes.quotes set status = 'approved', paid_date = null, closed_at = null, closed_by = null where id = q.id and status = 'paid';
+  elsif q.status = 'approved' then
+    update quotes.quotes set status = 'paid', paid_date = coalesce(p_day, quotes.local_today()) where id = q.id;
+  elsif got > q.final_price and q.closed_at is not null then
+    update quotes.quotes set closed_at = null, closed_by = null where id = q.id;
+  end if;
 end
 $$;
 
@@ -10959,8 +11511,8 @@ begin
   if exists (
     select 1
     from (values (old.source_module, old.source_ref), (new.source_module, new.source_ref)) e(module, ref)
-    join quotes.quotes q on e.module = 'quotes' and e.ref in (q.id || ':deposit', q.id || ':balance')
-    where quotes.is_vertical(q.content)
+    join quotes.quotes q on e.module = 'quotes' and e.ref in (q.id || ':deposit', q.id || ':balance', q.id || ':extra')
+    where quotes.by_payments(q)
       and (moved or new.paid_amount is distinct from quotes.received(q.id, split_part(e.ref, ':', 2)))
   ) then
     raise exception 'תשלום של הצעה נרשם במסך ההצעה, בלשונית שיתוף / دفعة العرض تُسجَّل في شاشة العرض، في تبويب المشاركة';
@@ -10982,16 +11534,24 @@ declare
   was_paid boolean := tg_op = 'UPDATE' and old.status = 'paid';
   covered  boolean;
 begin
-  if (new.status = 'paid') = was_paid
-     or not quotes.is_vertical(new.content) then
+  -- declined, a payment taken back or not, and agreed again: with all of it in the books it is paid, and
+  -- what is over is given back from there
+  if tg_op = 'UPDATE' and new.status = 'approved' and old.status not in ('approved', 'paid')
+     and quotes.takes_payments(new) and quotes.received(new.id) > 0 and quotes.received(new.id) >= new.final_price then
+    new.status := 'paid';
+    new.paid_date := quotes.local_today();
     return new;
   end if;
-  covered := quotes.is_signed(new.id) and coalesce(quotes.received(new.id) >= new.final_price, false);
+  if (new.status = 'paid') = was_paid
+     or not quotes.by_payments(new) then
+    return new;
+  end if;
+  covered := quotes.takes_payments(new) and coalesce(quotes.received(new.id) >= new.final_price, false);
   if new.status = 'paid' and not covered then
     raise exception 'הצעה מסומנת כשולמה כשכל הסכום נרשם — בלשונית שיתוף, תשלומים / يُعلَّم العرض مدفوعًا عندما يُسجَّل كامل المبلغ — في تبويب المشاركة، الدفعات';
   end if;
-  -- a quote that comes to 0 has no payment to take back
-  if was_paid and covered and new.final_price > 0 then
+  -- where nothing was received there is no payment to take back
+  if was_paid and covered and quotes.received(new.id) > 0 then
     raise exception 'כל התשלום התקבל — כדי לשנות, בטלו את רישום התשלום / استُلم كامل المبلغ — للتغيير، ألغوا تسجيل الدفعة';
   end if;
   return new;
@@ -11146,6 +11706,35 @@ as $$
   from finance.entries where source_module = 'quotes' and source_ref like 'expected:' || p_expected || '%'
 $$;
 
+-- Money given back, after an update left the total under what was received: the whole difference, once,
+-- under zero in the income it came from. The caller (record_payment) checked who asks and holds the lock.
+create or replace function quotes.record_refund(q quotes.quotes, p_over numeric, p_amount numeric, p_day date, p_method text, p_ref text)
+returns jsonb language plpgsql volatile
+set search_path = pg_catalog, quotes, finance
+as $$
+declare
+  entry uuid;
+  pay   uuid := gen_random_uuid();
+begin
+  if p_over <= 0 then
+    raise exception 'אין החזר לרשום בהצעה הזאת / لا مبلغ لإرجاعه في هذا العرض';
+  end if;
+  if p_amount <> p_over then
+    raise exception 'ההחזר הוא ₪% ונרשם במלואו / المبلغ المُرجع ₪% ويُسجَّل كاملًا', p_over, p_over;
+  end if;
+  perform set_config('levyam.finance_posting', 'on', true);
+  insert into finance.entries (kind, category, amount, payment_method, entry_date, note, source_module, source_ref, event_id)
+  values ('income', 'events', -p_amount, p_method, p_day,
+          concat_ws(' · ', 'החזר — ' || q.customer_name || ' (' || q.quote_number || ')', nullif(p_ref, '')),
+          'quotes', q.id || ':refund:' || pay, quotes.event_of(q.id))
+  returning id into entry;
+  insert into quotes.payments (id, quote_id, kind, amount, received_on, method, reference, entry_id)
+  values (pay, q.id, 'refund', -p_amount, p_day, p_method, p_ref, entry);
+  perform quotes.settle(q.id, p_day);
+  return quotes.money(q.id);
+end
+$$;
+
 -- Lev Yam records that a payment arrived. Needs all four permissions.
 create or replace function quotes.record_payment(p_quote uuid, p_kind text, p_amount numeric, p_day date,
                                                  p_method text, p_reference text default '')
@@ -11161,20 +11750,27 @@ declare
 begin
   perform quotes.require_money(true);
   select * into q from quotes.quotes where id = p_quote for update;
-  if not found or not quotes.is_vertical(q.content) or q.status not in ('approved', 'paid') or not quotes.is_signed(q.id) then
+  if not found or q.status not in ('approved', 'paid') or not quotes.takes_payments(q) then
     raise exception 'תשלום נרשם להצעה שמסומנת ״סוכמה״ ושההסכם שלה נחתם / تُسجَّل دفعة لعرض حالته «متفق عليه» ووُقّعت اتفاقيته';
   end if;
   perform quotes.check_money(p_amount, p_day, p_method);
   if ref <> '' and quotes.talk_text_problem(ref, 40, true) is not null then
     raise exception 'האסמכתה היא שורה אחת, עד 40 תווים / المرجع سطر واحد، حتى 40 حرفًا';
   end if;
-  if p_kind is null or p_kind not in ('deposit', 'balance') then
+  if p_kind is null or p_kind not in ('deposit', 'balance', 'extra', 'refund')
+     or (q.paid_before is not null and p_kind in ('deposit', 'balance')) then
     raise exception 'payment kind';
   end if;
-  if quotes.received(q.id, p_kind) > 0 then
+  if p_kind in ('deposit', 'balance') and quotes.received(q.id, p_kind) > 0 then
     raise exception 'התשלום הזה כבר נרשם / هذه الدفعة مسجّلة';
   end if;
   owed := q.final_price - quotes.received(q.id);
+  if p_kind = 'refund' then
+    return quotes.record_refund(q, -owed, p_amount, p_day, p_method, ref);
+  end if;
+  if p_kind = 'extra' and (owed <= 0 or (q.paid_before is null and quotes.received(q.id, 'balance') = 0)) then
+    raise exception 'אין תוספת לגבייה בהצעה הזאת / لا مبلغ إضافي للتحصيل في هذا العرض';
+  end if;
   if p_kind = 'deposit' and quotes.planned_deposit(q) = 0 then
     raise exception 'בהצעה הזאת אין מקדמה / لا عربون في هذا العرض';
   end if;
@@ -11184,7 +11780,7 @@ begin
   if p_amount > owed then
     raise exception 'הסכום גבוה ממה שנותר לגבייה (₪%) / المبلغ أعلى مما بقي للتحصيل (₪%)', owed, owed;
   end if;
-  if p_kind = 'balance' and p_amount <> owed then
+  if p_kind in ('balance', 'extra') and p_amount <> owed then
     raise exception 'היתרה היא ₪% ונרשמת רק כשהתקבלה במלואה / الباقي ₪% ويُسجَّل فقط عند استلامه كاملًا', owed, owed;
   end if;
 
@@ -11196,25 +11792,20 @@ begin
   perform set_config('levyam.finance_posting', 'on', true);
   insert into finance.entries (kind, category, amount, payment_method, entry_date, note, source_module, source_ref, event_id)
   values ('income', 'events', p_amount, p_method, p_day,
-          concat_ws(' · ', case p_kind when 'deposit' then 'מקדמה' else 'יתרה' end || ' — ' || q.customer_name || ' (' || q.quote_number || ')',
+          concat_ws(' · ', case p_kind when 'deposit' then 'מקדמה' when 'extra' then 'תוספת' else 'יתרה' end || ' — ' || q.customer_name || ' (' || q.quote_number || ')',
                     nullif(ref, '')),
           'quotes', quotes.payment_ref(x.id), x.event_id)
   returning id into entry;
   insert into quotes.payments (quote_id, kind, amount, received_on, method, reference, entry_id)
   values (q.id, p_kind, p_amount, p_day, p_method, ref, entry);
-  perform quotes.lay_out_plan(q.id);
-  perform set_config('levyam.finance_posting', '', true);
-
-  if quotes.received(q.id) >= q.final_price then
-    update quotes.quotes set status = 'paid', paid_date = p_day where id = q.id;
-  end if;
+  perform quotes.settle(q.id, p_day);
   return quotes.money(q.id);
 end
 $$;
 
 -- A payment recorded by mistake, taken back: the books get its reversal, the
--- plan expects it again, and a paid quote is waiting for payment again. The
--- balance goes first, as it was recorded last.
+-- plan expects it again, and a paid quote is waiting for payment again. The one
+-- recorded last goes first.
 create or replace function quotes.void_payment(p_payment uuid)
 returns jsonb language plpgsql volatile security definer
 set search_path = pg_catalog, quotes, finance
@@ -11229,19 +11820,16 @@ begin
   if not found or p.voided_at is not null then
     raise exception 'רישום התשלום לא נמצא או כבר בוטל / تسجيل الدفعة غير موجود أو أُلغي';
   end if;
-  if p.kind = 'deposit' and quotes.received(q.id, 'balance') > 0 then
-    raise exception 'בטלו קודם את רישום היתרה / ألغوا أولًا تسجيل الباقي';
+  if exists (select 1 from quotes.payments l where l.quote_id = q.id and l.voided_at is null and l.created_at > p.created_at) then
+    raise exception 'בטלו קודם את מה שנרשם אחריו / ألغوا أولًا ما سُجّل بعده';
   end if;
   update quotes.payments set voided_at = clock_timestamp(), voided_by = auth.uid() where id = p.id;
   perform set_config('levyam.finance_posting', 'on', true);
   perform quotes.reverse_entry(p.entry_id,
-    (select quotes.payment_ref(x.id) from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':' || p.kind),
+    case when p.kind = 'refund' then q.id || ':refund:' || p.id || ':void'
+         else (select quotes.payment_ref(x.id) from finance.expected x where x.source_module = 'quotes' and x.source_ref = q.id || ':' || p.kind) end,
     'ביטול רישום תשלום — ' || q.customer_name || ' (' || q.quote_number || ')');
-  perform quotes.lay_out_plan(q.id);
-  perform set_config('levyam.finance_posting', '', true);
-  if q.status = 'paid' then
-    update quotes.quotes set status = 'approved', paid_date = null where id = q.id;
-  end if;
+  perform quotes.settle(q.id);
   return quotes.money(q.id);
 end
 $$;
@@ -11259,7 +11847,7 @@ begin
   perform quotes.require_money(true);
   perform 1 from quotes.quotes where id = (select quote_id from quotes.payments where id = p_payment) for update;
   select * into p from quotes.payments where id = p_payment;
-  if found and p.voided_at is null and (p.amount, p.received_on, p.method, p.reference)
+  if found and p.voided_at is null and (abs(p.amount), p.received_on, p.method, p.reference)
        is not distinct from (p_amount, p_day, p_method, quotes.talk_trim(coalesce(p_reference, ''))) then
     return quotes.money(p.quote_id);     -- nothing to put right
   end if;
@@ -11292,6 +11880,9 @@ begin
   end if;
   if p_closed and (q.status <> 'paid' or q.archived or q.event_date > quotes.local_today()) then
     raise exception 'סוגרים הצעה אחרי שהאירוע התקיים והכול שולם / يُغلق العرض بعد إقامة الفعالية ودفع كامل المبلغ';
+  end if;
+  if p_closed and quotes.by_payments(q) and quotes.received(q.id) > q.final_price then
+    raise exception 'התקבל יותר מהמחיר הסופי — רשמו את ההחזר לפני הסגירה / استُلم أكثر من السعر النهائي — سجّلوا المبلغ المُرجع قبل الإغلاق';
   end if;
   update quotes.quotes set closed_at = case when p_closed then clock_timestamp() end,
                            closed_by = case when p_closed then auth.uid() end
@@ -11533,13 +12124,18 @@ as $$
   select jsonb_build_object(
     'open',    q.status in ('approved', 'paid'),
     'total',   coalesce(q.final_price, 0),
-    'got',     quotes.received(q.id),
-    'left',    coalesce(q.final_price, 0) - quotes.received(q.id),
+    'got',     r.got,
+    'left',    coalesce(q.final_price, 0) - r.got,
     'deposit', quotes.planned_deposit(q),
     'depositDue', quotes.deposit_due(q.id),
+    -- an old quote marked paid by hand before its first update (69); null for any other
+    'before',  q.paid_before,
+    -- the planned deposit is no longer what the recorded one is measured by
+    'updated', quotes.updated_on(q.id) is not null,
     'payments', coalesce((
       select jsonb_agg(jsonb_build_object('id', p.id, 'kind', p.kind, 'amount', p.amount, 'date', p.received_on,
-                                          'method', p.method, 'reference', p.reference) order by p.kind desc)
+                                          'method', p.method, 'reference', p.reference)
+                       order by p.created_at)
       from quotes.payments p where p.quote_id = q.id and p.voided_at is null), '[]'),
     'profit',  quotes.profit(q),
     'expenses', coalesce((
@@ -11551,7 +12147,8 @@ as $$
       from quotes.expenses x join finance.entries e on e.id = x.entry_id
       left join finance.categories c on c.kind = e.kind and c.key = e.category
       where x.quote_id = q.id), '[]'))
-  from quotes.quotes q where q.id = p_quote
+  from quotes.quotes q, lateral (select quotes.received(q.id) as got) r
+  where q.id = p_quote
 $$;
 
 create or replace function quotes.quote_money(p_quote uuid)
@@ -11573,12 +12170,21 @@ returns jsonb language sql stable
 set search_path = pg_catalog, quotes, finance
 as $$
   select jsonb_build_object(
-    'deposit',    coalesce(p.deposit, quotes.planned_deposit(q)),
+    -- recorded, and then given back whole: what is left is one payment
+    'deposit',    case when p.got = 0 and p.deposit is not null then 0 else coalesce(p.deposit, quotes.planned_deposit(q)) end,
     'depositDue', quotes.deposit_due(q.id),
     'got',        p.got,
-    'left',       coalesce(q.final_price, 0) - p.got)
-  from quotes.quotes q, lateral (
-    select coalesce(sum(y.amount), 0) as got, sum(y.amount) filter (where y.kind = 'deposit') as deposit
+    -- money still to be given back is said between the two sides, not here
+    'left',       greatest(coalesce(q.final_price, 0) - p.got, 0),
+    -- the total as it now stands, and the last approved update of it (69); null when there was none
+    'total',      coalesce(q.final_price, 0),
+    'update',     case when u.at is not null then
+                    jsonb_build_object('d', to_char(u.at at time zone 'Asia/Jerusalem', 'DD.MM.YYYY'), 'guests', q.guests) end,
+    -- what is left was added after all was received: it is not what the event's day was to bring
+    'extra',      p.whole and coalesce(q.final_price, 0) > p.got)
+  from quotes.quotes q, lateral (select quotes.updated_on(q.id) as at) u, lateral (
+    select coalesce(sum(y.amount), 0) as got, sum(y.amount) filter (where y.kind = 'deposit') as deposit,
+           coalesce(bool_or(y.kind = 'balance'), false) as whole
     from quotes.payments y where y.quote_id = q.id and y.voided_at is null) p
   -- as link_contract (68) shows the contract: the page has both or neither
   where q.id = p_quote and quotes.is_agreed(q.id)
@@ -11601,6 +12207,11 @@ $$;
 -- ---------------------------------------------------------------------
 revoke all on function quotes.is_vertical(jsonb) from public, anon, authenticated;
 revoke all on function quotes.is_old_form(jsonb, text) from public, anon, authenticated;
+revoke all on function quotes.by_payments(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.settle(uuid, date) from public, anon, authenticated;
+revoke all on function quotes.takes_payments(quotes.quotes) from public, anon, authenticated;
+revoke all on function quotes.updated_on(uuid) from public, anon, authenticated;
+revoke all on function quotes.record_refund(quotes.quotes, numeric, numeric, date, text, text) from public, anon, authenticated;
 revoke all on function quotes.is_signed(uuid) from public, anon, authenticated;
 revoke all on function quotes.received(uuid, text) from public, anon, authenticated;
 revoke all on function quotes.event_of(uuid) from public, anon, authenticated;
@@ -11668,6 +12279,7 @@ grant execute on function quotes.void_expense(uuid) to authenticated;
 --           later     nobody's now; it comes back by itself on a day
 --           done      nothing is left
 --           none      not active
+--           A request that waits for the owner's approval (69) goes before all of it.
 --    gap    the customer has another version than Lev Yam sees, or null:
 --           changed   it was changed since it was published (68)
 --           unseen    a new version was published and they have not opened it on their
@@ -11705,7 +12317,8 @@ as $$
     (select string_agg(concat_ws(',', t.anchor, t.resolved, t.handled_at), ';' order by t.anchor) from quotes.comment_threads t where t.quote_id = q.id),
     (select string_agg(concat_ws(',', r.id, r.status), ';' order by r.id) from quotes.change_requests r where r.quote_id = q.id),
     (select concat_ws(',', count(*), count(p.voided_at), max(p.created_at)) from quotes.payments p where p.quote_id = q.id),
-    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id)))
+    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id),
+    (select concat_ws(',', count(*), count(a.decided_at), max(a.created_at)) from quotes.amendments a where a.quote_id = q.id)))
 $$;
 
 -- p_money: the caller may see amounts received (finance.view).
@@ -11762,8 +12375,11 @@ begin
   elsif stage = 'declined' then
     who := 'none'; step := 'declined';
   elsif stage = 'paid' then
+    if got > q.final_price and quotes.by_payments(q) then
+      -- an approved update left the total under what was received (69)
+      step := 'refund'; amount := got - q.final_price;
     -- done only when Lev Yam closed it (71, ADR 0099)
-    if q.closed_at is not null then
+    elsif q.closed_at is not null then
       who := 'done'; step := 'done';
     else
       has_cost := old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null);
@@ -11774,6 +12390,10 @@ begin
         step := case when has_cost then 'close' else 'expenses' end;
       end if;
     end if;
+
+  elsif q.paid_before is not null then
+    -- an old quote, paid by hand and updated since: what the update added is still to come in
+    step := 'extra'; amount := q.final_price - got;
 
   elsif old_form then
     -- no payments are recorded on it: it is marked paid by hand after the event
@@ -11791,14 +12411,18 @@ begin
 
   elsif stage in ('signed', 'deposit') then
     dep := quotes.planned_deposit(q);
-    if dep > 0 and got = 0 then
+    -- (one that was recorded and then given back whole is not asked for again: what is left is the balance)
+    if dep > 0 and got = 0 and quotes.received(q.id, 'deposit') = 0 then
       step := 'deposit'; amount := dep;
       day := quotes.deposit_due(q.id);
       -- a plan made before 63 may be due after the event itself
       late := day < today or q.event_date < today;
+    elsif quotes.received(q.id, 'balance') > 0 then
+      step := 'extra'; amount := q.final_price - got;
     else
       -- the balance is Lev Yam's from the event day, and late from the day after
-      amount := q.final_price - got; day := q.event_date;
+      amount := q.final_price - got;
+      day := q.event_date;
       if q.event_date > today then
         who := 'later'; step := 'collect_later';
       else
@@ -11874,6 +12498,18 @@ begin
 end
 $$;
 
+-- A request that waits is the owner's to decide, and everybody else's to wait for: it takes the step's place.
+create or replace function quotes.waiting_step(p_next jsonb, p_waits boolean, p_approver boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select p_next || case when p_waits and p_next ->> 'who' <> 'none'
+    then jsonb_build_object('who', case when p_approver then 'us' else 'later' end,
+                            'step', case when p_approver then 'approve_change' else 'change_waits' end,
+                            'late', false, 'day', null, 'amount', null)
+    else '{}' end
+$$;
+
 -- Every quote, or one. Needs quotes.view.
 create or replace function quotes.board(p_quote uuid default null)
 returns jsonb language plpgsql stable security definer
@@ -11881,16 +12517,23 @@ set search_path = pg_catalog, quotes, core
 as $$
 declare
   money boolean;
+  boss  boolean;
 begin
   perform core.require('quotes.view');
+  boss := core.has_permission('quotes.approve_changes');
   money := core.has_permission('finance.view');
-  return coalesce((select jsonb_agg(quotes.next_step(q, money)) from quotes.quotes q where p_quote is null or q.id = p_quote), '[]');
+  return coalesce((
+    select jsonb_agg(quotes.waiting_step(quotes.next_step(q, money), a.id is not null, boss))
+    from quotes.quotes q
+    left join quotes.amendments a on a.quote_id = q.id and a.state = 'pending'     -- one at most (69)
+    where p_quote is null or q.id = p_quote), '[]');
 end
 $$;
 
 revoke all on function quotes.unseen(uuid) from public, anon, authenticated;
 revoke all on function quotes.rev(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.next_step(quotes.quotes, boolean) from public, anon, authenticated;
+revoke all on function quotes.waiting_step(jsonb, boolean, boolean) from public, anon, authenticated;
 revoke all on function quotes.board(uuid) from public, anon, authenticated;
 grant execute on function quotes.board(uuid) to authenticated;
 
@@ -12037,6 +12680,14 @@ begin
 end
 $$;
 
+-- The deposit percent a vertical body names, or the totals rule's own (62).
+create or replace function quotes.body_deposit(content jsonb)
+returns numeric language sql immutable
+set search_path = pg_catalog, quotes
+as $$
+  select quotes.num(coalesce(content -> 'depositPct', '30'))
+$$;
+
 create or replace function quotes.client_write()
 returns trigger language plpgsql security definer
 set search_path = pg_catalog, quotes
@@ -12066,12 +12717,44 @@ begin
   end if;
   if quotes.is_vertical(new.content) then
     perform quotes.assert_vertical_body(new.content);
+    -- no deposit is the owner's to approve (69, ADR 0100), unless new quotes start without one
+    if quotes.body_deposit(new.content) < 1
+       and (tg_op = 'INSERT' or not quotes.is_vertical(old.content) or quotes.body_deposit(old.content) >= 1)
+       and quotes.body_deposit((select s.quote_defaults from quotes.settings s where s.id)) >= 1 then
+      raise exception 'ביטול המקדמה הוא באישור בעלים — בכפתור ״ביטול מקדמה״ / إلغاء العربون بموافقة المالك — عبر زر «إلغاء العربون»';
+    end if;
+    -- a screen opened before a waiver was approved would put the deposit back with whatever else it saves:
+    -- after a waiver the deposit comes back only as a change of its own
+    if tg_op = 'UPDATE' and quotes.body_deposit(old.content) < 1 and quotes.body_deposit(new.content) >= 1
+       and new.content - 'depositPct' is distinct from old.content - 'depositPct'
+       and exists (select 1 from quotes.amendments a where a.quote_id = new.id and a.kind = 'waive_deposit' and a.state = 'approved') then
+      raise exception 'המקדמה בוטלה בינתיים — טענו את ההצעה מחדש / أُلغي العربون في الأثناء — أعيدوا تحميل العرض';
+    end if;
   elsif coalesce(new.content -> 'items', '[]') <> '[]' then
     raise exception 'הצעה חדשה נבנית במבנה החדש / يُبنى العرض الجديد بالشكل الجديد';
   end if;
   return new;
 end
 $$;
+-- ...and that new quotes start without one is the owner's to say too, or it would be a way around it.
+create or replace function quotes.settings_write()
+returns trigger language plpgsql security definer
+set search_path = pg_catalog, quotes, core
+as $$
+begin
+  if quotes.body_deposit(new.quote_defaults) < 1 and quotes.body_deposit(old.quote_defaults) >= 1 then
+    perform core.require('quotes.approve_changes');
+  end if;
+  return new;
+end
+$$;
+revoke all on function quotes.settings_write() from public, anon, authenticated;
+drop trigger if exists quotes_settings_client_write on quotes.settings;
+create trigger quotes_settings_client_write
+  before update on quotes.settings
+  for each row when (current_user = 'authenticated')
+  execute function quotes.settings_write();
+revoke all on function quotes.body_deposit(jsonb) from public, anon, authenticated;
 revoke all on function quotes.assert_vertical_body(jsonb) from public, anon, authenticated;
 revoke all on function quotes.client_write() from public, anon, authenticated;
 drop trigger if exists quotes_quotes_client_write on quotes.quotes;

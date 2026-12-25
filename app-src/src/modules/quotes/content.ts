@@ -4,10 +4,10 @@
 // Quantities and prices are stored as numbers: the database refuses anything else on a
 // vertical quote (quotes.strict_num, supabase/schema/62_quotes_catalog.sql).
 import { joinHours, splitHours } from './link/format'
-import { computeTotals, VAT_RATE } from './link/totals'
-import type { Totals } from './link/totals'
+import { computeTotals, fromNumber, lineGross, toNumber, VAT_RATE } from './link/totals'
+import type { LineDisc, Totals } from './link/totals'
 import { VERTICALS } from './link/types'
-import { isObject, isPlainNumber, showsVat } from './totals'
+import { isObject, isPlainNumber, readDisc as strictDisc, showsVat } from './totals'
 import { STATUSES } from './types'
 import type { CatalogItem, QuoteRow, QuoteStatus, Vertical } from './types'
 
@@ -18,6 +18,8 @@ export interface VLine {
   desc: string
   qty: number
   price: number
+  /** the line's own discount; absent when it has none */
+  disc?: LineDisc
   /** the saved-list item the line was picked from; a free line has none */
   catalog_id?: string
 }
@@ -90,6 +92,16 @@ export function newContent(d: QuoteDefaults): VerticalContent {
   }
 }
 
+/** A line's own discount as stored; null when it is not one, or takes more than the line. */
+function readDisc(v: unknown, line: { qty: number; price: number }): LineDisc | undefined | null {
+  try {
+    const d = strictDisc(v, fromNumber(lineGross(line)))
+    return d ? { kind: d.kind, value: toNumber(d.value) } : undefined
+  } catch {
+    return null
+  }
+}
+
 const isVerticalKey = (v: unknown): v is Vertical => (VERTICALS as readonly unknown[]).includes(v)
 
 /** A stored vertical body as the editor holds it, or null when the editor could not show it as it
@@ -104,6 +116,8 @@ function readVertical(c: Record<string, unknown>): VerticalContent | null {
     const qty = stored(it.qty, Number.NaN, 0, Infinity)
     const price = stored(it.price, Number.NaN, 0, Infinity)
     if (qty === null || price === null || Number.isNaN(qty + price)) return null
+    const disc = readDisc(it.disc, { qty, price })
+    if (disc === null) return null
     items.push({
       id: it.id,
       vertical: it.vertical,
@@ -111,6 +125,7 @@ function readVertical(c: Record<string, unknown>): VerticalContent | null {
       desc: text(it.desc),
       qty,
       price,
+      ...(disc ? { disc } : {}),
       ...(typeof it.catalog_id === 'string' ? { catalog_id: it.catalog_id } : {}),
     })
   }
@@ -157,15 +172,17 @@ export interface StatusFacts {
  *  back to waiting, nor a published one to a draft (quotes.status_fits, 63_quotes_spine.sql). A
  *  published quote is agreed only by both approvals, and an agreed one waits no more (67_quotes_agreement.sql);
  *  what makes a published quote expire is its validity date. */
-export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price' | 'closed_at'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
+export function statusesFor(q: Pick<QuoteRow, 'content' | 'status' | 'final_price' | 'closed_at' | 'paid_before'>, { signed, published, agreed }: StatusFacts): QuoteStatus[] {
   if (q.closed_at) return [q.status]
-  const byHand = !isVertical(q.content) || (q.final_price === 0 && signed)
+  // an old quote updated after it was paid has payments from then on (69_quotes_amendments.sql)
+  const byHand = (!isVertical(q.content) && q.paid_before === null) || (q.final_price === 0 && signed)
   if (q.status === 'paid' && !byHand) return ['paid']
   const totalsOnly = !isVertical(q.content) && !hasLines(q.content) && q.final_price !== null
+  const updated = q.paid_before !== null
   const refused: Record<QuoteStatus, boolean> = {
-    draft: signed || published || totalsOnly,
-    sent: signed || agreed,
-    expired: signed || published,
+    draft: signed || published || totalsOnly || updated,
+    sent: signed || agreed || updated,
+    expired: signed || published || updated,
     approved: published && !agreed && !signed,
     paid: !byHand,
     declined: false,
@@ -220,14 +237,30 @@ export interface LineDraft {
   desc: string
   qty: number
   price: number
+  disc?: LineDisc
 }
 
-/** A line as its form holds it — the line to store, or which of its two numbers cannot be read. */
-export function lineDraft(f: { name: string; desc: string; qty: string; price: string }): LineDraft | { bad: { qty: boolean; price: boolean } } {
+/** The three numbers of a line as typed. */
+export interface LineNumbers {
+  qty: string
+  price: string
+  disc: string
+  discKind: LineDisc['kind']
+}
+export type BadNumbers = Record<'qty' | 'price' | 'disc', boolean>
+
+/** A discount as typed; none is 0, and null is what cannot be read. */
+export const parseDisc = (f: Pick<LineNumbers, 'disc' | 'discKind'>): number | null =>
+  f.disc.trim() === '' ? 0 : f.discKind === 'pct' ? parsePct(f.disc) : parseAmount(f.disc, 2)
+
+/** A line as its form holds it — the line to store, or which of its numbers cannot be read. */
+export function lineDraft(f: LineNumbers & { name: string; desc: string }): LineDraft | { bad: BadNumbers } {
   const qty = parseAmount(f.qty, 2)
   const price = parseAmount(f.price, 2)
-  if (qty === null || price === null) return { bad: { qty: qty === null, price: price === null } }
-  return { name: f.name.trim(), desc: f.desc.trim(), qty, price }
+  const off = parseDisc(f)
+  const tooMuch = off !== null && f.discKind === 'amount' && qty !== null && price !== null && off > lineGross({ qty, price })
+  if (qty === null || price === null || off === null || tooMuch) return { bad: { qty: qty === null, price: price === null, disc: off === null || tooMuch } }
+  return { name: f.name.trim(), desc: f.desc.trim(), qty, price, ...(off > 0 ? { disc: { kind: f.discKind, value: off } } : {}) }
 }
 
 export const newLineId = (): string => crypto.randomUUID()
@@ -249,7 +282,12 @@ export function addLine(
 
 export const updateLine = (c: VerticalContent, id: string, draft: LineDraft): VerticalContent => ({
   ...c,
-  items: c.items.map((l) => (l.id === id ? { ...l, ...draft } : l)),
+  items: c.items.map((l) => {
+    if (l.id !== id) return l
+    // the form holds the whole of the discount: without one, the line has none
+    const { disc: _was, ...rest } = l
+    return { ...rest, ...draft }
+  }),
 })
 
 export const removeLine = (c: VerticalContent, id: string): VerticalContent => ({
@@ -258,6 +296,8 @@ export const removeLine = (c: VerticalContent, id: string): VerticalContent => (
 })
 
 export const setDiscount = (c: VerticalContent, n: number): VerticalContent => ({ ...c, discountPct: pct(n) })
+/** the least a deposit can be typed as: none at all is a waiver, which the owner approves (73_quotes_lockdown.sql) */
+export const DEPOSIT_MIN = 1
 export const setDeposit = (c: VerticalContent, n: number): VerticalContent => ({ ...c, depositPct: pct(n) })
 export const setVat = (c: VerticalContent, on: boolean): VerticalContent => ({ ...c, tweaks: { showVat: on } })
 
@@ -272,6 +312,9 @@ export function draftFromCatalog(item: Pick<CatalogItem, 'name' | 'description' 
 }
 
 export { joinHours, splitHours } from './link/format'
+
+/** a number of participants as typed: whole, 1 to 9999 */
+export const guestsOk = (typed: string): boolean => /^[1-9]\d{0,3}$/.test(typed.trim())
 
 /** The event details the quote screen shows and edits, in their order. */
 export const FACT_KEYS = ['customer', 'contact', 'phone', 'email', 'type', 'date', 'hours', 'guests', 'lead'] as const
@@ -312,7 +355,7 @@ export function factPatch(k: FactKey, a: string, b = ''): Partial<QuoteRow> | Fa
   }
   if (k === 'customer' && !v) return 'customerEmpty'
   // a whole number, so a line priced per person can start from it; empty = not known yet
-  if (k === 'guests' && v && !/^[1-9]\d{0,3}$/.test(v)) return 'guestsNumber'
+  if (k === 'guests' && v && !guestsOk(v)) return 'guestsNumber'
   // the two columns that are not text hold null when empty
   return { [FACT_COL[k]]: k === 'date' || k === 'lead' ? v || null : v }
 }

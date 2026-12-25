@@ -16,6 +16,7 @@
 --           later     nobody's now; it comes back by itself on a day
 --           done      nothing is left
 --           none      not active
+--           A request that waits for the owner's approval (69) goes before all of it.
 --    gap    the customer has another version than Lev Yam sees, or null:
 --           changed   it was changed since it was published (68)
 --           unseen    a new version was published and they have not opened it on their
@@ -53,7 +54,8 @@ as $$
     (select string_agg(concat_ws(',', t.anchor, t.resolved, t.handled_at), ';' order by t.anchor) from quotes.comment_threads t where t.quote_id = q.id),
     (select string_agg(concat_ws(',', r.id, r.status), ';' order by r.id) from quotes.change_requests r where r.quote_id = q.id),
     (select concat_ws(',', count(*), count(p.voided_at), max(p.created_at)) from quotes.payments p where p.quote_id = q.id),
-    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id)))
+    (select concat_ws(',', count(*), count(x.voided_at), max(x.created_at)) from quotes.expenses x where x.quote_id = q.id),
+    (select concat_ws(',', count(*), count(a.decided_at), max(a.created_at)) from quotes.amendments a where a.quote_id = q.id)))
 $$;
 
 -- p_money: the caller may see amounts received (finance.view).
@@ -110,8 +112,11 @@ begin
   elsif stage = 'declined' then
     who := 'none'; step := 'declined';
   elsif stage = 'paid' then
+    if got > q.final_price and quotes.by_payments(q) then
+      -- an approved update left the total under what was received (69)
+      step := 'refund'; amount := got - q.final_price;
     -- done only when Lev Yam closed it (71, ADR 0099)
-    if q.closed_at is not null then
+    elsif q.closed_at is not null then
       who := 'done'; step := 'done';
     else
       has_cost := old_form or exists (select 1 from quotes.expenses x where x.quote_id = q.id and x.voided_at is null);
@@ -122,6 +127,10 @@ begin
         step := case when has_cost then 'close' else 'expenses' end;
       end if;
     end if;
+
+  elsif q.paid_before is not null then
+    -- an old quote, paid by hand and updated since: what the update added is still to come in
+    step := 'extra'; amount := q.final_price - got;
 
   elsif old_form then
     -- no payments are recorded on it: it is marked paid by hand after the event
@@ -139,14 +148,18 @@ begin
 
   elsif stage in ('signed', 'deposit') then
     dep := quotes.planned_deposit(q);
-    if dep > 0 and got = 0 then
+    -- (one that was recorded and then given back whole is not asked for again: what is left is the balance)
+    if dep > 0 and got = 0 and quotes.received(q.id, 'deposit') = 0 then
       step := 'deposit'; amount := dep;
       day := quotes.deposit_due(q.id);
       -- a plan made before 63 may be due after the event itself
       late := day < today or q.event_date < today;
+    elsif quotes.received(q.id, 'balance') > 0 then
+      step := 'extra'; amount := q.final_price - got;
     else
       -- the balance is Lev Yam's from the event day, and late from the day after
-      amount := q.final_price - got; day := q.event_date;
+      amount := q.final_price - got;
+      day := q.event_date;
       if q.event_date > today then
         who := 'later'; step := 'collect_later';
       else
@@ -222,6 +235,18 @@ begin
 end
 $$;
 
+-- A request that waits is the owner's to decide, and everybody else's to wait for: it takes the step's place.
+create or replace function quotes.waiting_step(p_next jsonb, p_waits boolean, p_approver boolean)
+returns jsonb language sql stable
+set search_path = pg_catalog, quotes
+as $$
+  select p_next || case when p_waits and p_next ->> 'who' <> 'none'
+    then jsonb_build_object('who', case when p_approver then 'us' else 'later' end,
+                            'step', case when p_approver then 'approve_change' else 'change_waits' end,
+                            'late', false, 'day', null, 'amount', null)
+    else '{}' end
+$$;
+
 -- Every quote, or one. Needs quotes.view.
 create or replace function quotes.board(p_quote uuid default null)
 returns jsonb language plpgsql stable security definer
@@ -229,15 +254,22 @@ set search_path = pg_catalog, quotes, core
 as $$
 declare
   money boolean;
+  boss  boolean;
 begin
   perform core.require('quotes.view');
+  boss := core.has_permission('quotes.approve_changes');
   money := core.has_permission('finance.view');
-  return coalesce((select jsonb_agg(quotes.next_step(q, money)) from quotes.quotes q where p_quote is null or q.id = p_quote), '[]');
+  return coalesce((
+    select jsonb_agg(quotes.waiting_step(quotes.next_step(q, money), a.id is not null, boss))
+    from quotes.quotes q
+    left join quotes.amendments a on a.quote_id = q.id and a.state = 'pending'     -- one at most (69)
+    where p_quote is null or q.id = p_quote), '[]');
 end
 $$;
 
 revoke all on function quotes.unseen(uuid) from public, anon, authenticated;
 revoke all on function quotes.rev(quotes.quotes) from public, anon, authenticated;
 revoke all on function quotes.next_step(quotes.quotes, boolean) from public, anon, authenticated;
+revoke all on function quotes.waiting_step(jsonb, boolean, boolean) from public, anon, authenticated;
 revoke all on function quotes.board(uuid) from public, anon, authenticated;
 grant execute on function quotes.board(uuid) to authenticated;

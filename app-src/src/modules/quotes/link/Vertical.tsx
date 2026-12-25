@@ -1,29 +1,36 @@
 // One of the three verticals (מקום / אוכל / תוכן): a tinted title with its brand icon and sum,
 // then its lines, each with its own thread. `paper`: as the PDF prints it, the lines alone.
-import { Each, Nis } from './format'
+import { Fragment } from 'react'
+import { Each, LineSum, Nis, Off } from './format'
 import { useT } from './i18n'
 import { IMG } from './icons'
 import { lineAnchor, useLink } from './store'
 import { Thread, ThreadButton } from './Thread'
-import { lineTotal } from './totals'
 import type { QuoteLine, QuoteVertical } from './types'
 
 function Line({ line, paper }: { line: QuoteLine; paper: boolean }) {
-  const { t } = useT()
+  const { t, tn } = useT()
   const { s } = useLink()
-  const each = line.qty > 1 ? <Each qty={line.qty} price={line.price} /> : null
+  const meta = [
+    line.desc,
+    line.qty > 1 && <Each qty={line.qty} price={line.price} />,
+    line.disc && <span className="line-off">{tn('lineOff', { d: <Off d={line.disc} /> })}</span>,
+  ].filter(Boolean)
   const anchor = lineAnchor(line.id)
   return (
     <div className="line" id={paper ? undefined : `ln-${anchor}`}>
       <div className="line-top">
         <span className="line-name">{line.name}</span>
-        <span className="line-total"><Nis n={lineTotal(line)} /></span>
+        <span className="line-total"><LineSum line={line} /></span>
       </div>
-      {(line.desc || each) && (
+      {meta.length > 0 && (
         <div className="line-meta">
-          {line.desc}
-          {line.desc && each ? ' · ' : ''}
-          {each}
+          {meta.map((m, i) => (
+            <Fragment key={i}>
+              {i > 0 && ' · '}
+              {m}
+            </Fragment>
+          ))}
         </div>
       )}
       {!paper && <ThreadButton id={anchor} />}
