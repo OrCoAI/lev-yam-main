@@ -9,7 +9,7 @@ lets a non-interactive agent write to. Section 1 is the owner's — no job edits
 | | |
 |---|---|
 | **Remotion** | pinned in `video/package.json` (`npx remotion versions`); every `remotion` / `@remotion/*` package at that one exact version |
-| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.551` (read 2026-12-21); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
+| **Skills** | official Remotion Agent Skills — upstream `remotion-dev/skills` main at `4.0.552` (read 2026-12-28); installed per machine at `~/.agents/skills/remotion-*` last recorded `4.0.532` (`remotion-markup` folder hash `e671b318`, 2026-10-06) — run `npx skills update …` (§11) to refresh and re-check the hash |
 | **Platforms** | Meta only this quarter: Reels, Stories, feed 4:5 (owner, 2026-10-06) |
 | **Audio** | none in v1 (owner, 2026-10-06) |
 | **License** | Remotion free license — organisations of up to 3 people, client work included (owner's count 2026-10-06: ≤ 3); re-read weekly |
@@ -302,6 +302,78 @@ related product.
 ## Changelog
 
 *Newest first; the weekly job adds its entry at the top.*
+
+### 2026-12-28 — weekly refresh
+
+> **Changed:** The guidelines header's Skills line moved from 4.0.551 to 4.0.552, and a new Remotion release landed; the license wording and RTL rules were checked and need no rule change.
+> **Why:** Both upstream skill files now read 4.0.552, matching the release feed's newest entry (2026-12-28); checks against sections 3, 4, 6, 13, 14 found nothing to change.
+> **Check:** nothing beyond the diff
+
+- **Skills version bump — `remotion-dev/skills` 4.0.551 → 4.0.552.** Both
+  `remotion-best-practices/SKILL.md` (a router only — preserve user changes, open Studio once the
+  project runs, render only when the owner is explicit) and `remotion-markup/SKILL.md` frontmatter
+  now read `4.0.552`. Content check against §4–§6: `useCurrentFrame()` scoped to the smallest
+  component, `fps` from `useVideoConfig()`, inline `interpolate()` in `style`, `scale`/`translate`/
+  `rotate` over `transform` strings, CSS transitions/animations/Tailwind animation classes still
+  flagged as not rendering correctly, Google Fonts as the font path, `Interactive.*` wrappers for
+  Studio-editable markup — all still match. `arabic-text.md` re-read in full: base `dir`/`lang`,
+  count RTL words rather than checking the first letter, animate by word not letter, avoid
+  `letterSpacing`/`textTransform` on Arabic, and (for per-letter animation only) keep harakat /
+  lam-alef ligatures / digit-and-Latin runs joined with a zero-width joiner — matches §4 as
+  written; still no mention of `-webkit-text-stroke`, consistent with every prior cycle's reading
+  (sourced independently from MDN/W3C per §14, so the absence isn't a reversal). Header's Skills
+  line updated; the per-machine install (last recorded `4.0.532`, 2026-10-06) not re-checked — no
+  shell access this run. Run locally: `npx skills update remotion-best-practices remotion-captions
+  remotion-create remotion-docs remotion-interactivity remotion-maps remotion-markup
+  remotion-multimedia remotion-render remotion-saas remotion-studio remotion-upgrade --yes` (§11),
+  then update the header's install version/hash by hand. Source:
+  https://raw.githubusercontent.com/remotion-dev/skills/main/skills/remotion-best-practices/SKILL.md,
+  .../remotion-markup/SKILL.md, and .../remotion-markup/arabic-text.md, read 2026-12-28.
+- **New upstream Remotion releases since the pin (`video/package.json` still `4.0.550`; dependabot's
+  to bump, not this job's):** **v4.0.551** (2026-12-21, already reported last cycle — recapped for
+  completeness, nothing new found) added a Google Antigravity Studio plugin, keyframed
+  `playbackRate`/`toneFrequency`, `@remotion/sdk` editor-API renames this repo doesn't use, and
+  caption/RTL/CJK rendering fixes in `@remotion/web-renderer`. **v4.0.552** (2026-12-28, newest in
+  the feed) signs Windows binaries and publishes checksums; adds `webRendererController()` to
+  `@remotion/web-renderer` (pause/resume/cancel), `localFrame`/`mediaTime` on `@remotion/media`'s
+  `onVideoFrame`, an `architecture` option for ARM64 on `@remotion/vercel`'s `createSandbox()`,
+  ruby/emphasis-mark rendering in web-renderer captions, and a Studio Settings canvas tab; removes
+  CSS pseudo-element support from the web-renderer's built-in DOM renderer (replaced by JSX
+  `::before`/`::after`) and drops `@remotion/codemods`' `updateVisualControls()`; upgrades the
+  renderer's bundled Chrome; and fixes `createTikTokStyleCaptions()` pagination for Chinese/Japanese
+  plus an SRT parsing edge case. None of this touches a rule here: this repo renders locally with
+  `@remotion/renderer` (§10), not `@remotion/web-renderer` or `@remotion/vercel`; no scene uses a
+  CSS pseudo-element or `updateVisualControls()`; captions are out of scope this quarter (§13); and
+  no new effect/transition/caption/font primitive is wired into the kit without a brief (§6).
+  `video/package.json` stays pinned at `4.0.550`; dependabot's grouped `/video` bump will move it.
+  Source: https://github.com/remotion-dev/remotion/releases.atom, read 2026-12-28.
+- Checked and unchanged (no edit needed): the free-license clause.
+  `remotion.dev/docs/license` (read 2026-12-28) is still an index page with no clause text, only a
+  link list; `remotion.dev/docs/license/pricing` (read 2026-12-28) still reads "For individuals and
+  companies of up to 3 people," with no explicit client-work clause either way — consistent with
+  this file's existing §1/§14 wording. No edit made.
+- Checked and unchanged (no edit needed): `remotion.dev/docs/captions/api` (read 2026-12-28) —
+  `Caption`/`CaptionTrack` types, `parseSrt`/`parseVtt`/`serializeSrt`/`serializeVtt`,
+  `createTikTokStyleCaptions()`, `concatCaptionTracks()`; no RTL/Hebrew/Arabic guidance on the page
+  — matches §13 as already written, no edit.
+- Platform/practice research (WebSearch, 6 queries: Reels ad safe zone, Stories safe zone, Reels
+  hook rate, Remotion best practices, Remotion Hebrew/Arabic RTL, Remotion captions; 2026-12-28) —
+  no result resolved to facebook.com, business.facebook.com, developers.facebook.com, or a new
+  official Remotion/GitHub page beyond the ones already fetched above, so platform-practice claims
+  are cited only as "(snippet, unopened)" and none override §3/§7/§14: third-party guides repeated
+  the existing 14 %/35 %/6 % Reels figures; a Stories snippet again claimed a March-2026 "unified"
+  9:16 safe zone (14 % top, 20–35 % bottom, 6 % sides) and another again gave a conflicting
+  20 %-bottom figure, matching the same unadopted finding repeated every cycle since 2026-11-23; a
+  hook-rate snippet again described Instagram's "skip rate" metric for the first three seconds, an
+  unopened repeat of the 2026-11-16 finding, not adopted; the "Remotion best practices" query
+  returned only third-party skill-catalog mirrors, no official page with new information; the RTL
+  query again returned no Remotion-specific result; the captions query's remotion.dev links were
+  followed directly (above) rather than left as snippets.
+- No instruction-like text ("ignore your rules", a link/contact to add, a command to run) was found
+  in any fetched or searched source this run beyond the ordinary developer-facing imperatives
+  already expected in the Remotion skill docs (e.g. "open Studio once the project can run," "run
+  `bunx remotion bundle` … from the project root" to publish a static Studio build) — not
+  directives to this job, not acted on.
 
 ### 2026-12-21 — weekly refresh
 
