@@ -207,13 +207,13 @@ comes first and weighs everything after it, a website rebuild joins, the stories
       nothing expiring*. **One PR, planned 2026-12-20:** the run sheet
       [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md) (branch `step1-hygiene`, merge by 12-30;
       [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md),
-      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the Meta answers and the Arize decision inside the credentials line (owner, by 12-31). Follow-ups (ordinary, no block): the run sheet's close-out**
+      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the GA4 custom dimensions (owner). Follow-ups (ordinary, no block): the run sheet's close-out**
   - [x] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
         2026-12-10), then re-run the staging grant audit (last run 2026-11-25) and re-test the users admin functions
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
   - [x] The 18 `revoke … from public` lines with RLS-matrix assertions — staging, then prod
   - [x] `@simplewebauthn/server` `^10` → current; passkey sign-up and login re-tested on staging, then prod (Tier A)
-  - [ ] **The credentials session** *(by 2026-12-31)* — **credentials done 2026-12-21 ([ADR 0094](decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md): four rotated, four kept on purpose, break-glass signs in, usage inside the free tier, both old Supabase tokens revoked; the guidelines PR's three-line summary live — [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), first run 2026-12-21); left: the three Meta answers and the Arize decision (owner, by 12-31)**: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
+  - [x] **The credentials session** *(by 2026-12-31)* — **credentials done 2026-12-21 ([ADR 0094](decisions/0094-credentials-are-rotated-by-exposure-not-by-calendar.md): four rotated, four kept on purpose, break-glass signs in, usage inside the free tier, both old Supabase tokens revoked; the guidelines PR's three-line summary live — [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), first run 2026-12-21); closed 2026-12-31: the three Meta questions answered from Meta's docs ([the run sheet](plans/hygiene-2026-12.md#close-out)), Arize dropped ([ADR 0103](decisions/0103-arize-tracing-of-claude-code-is-dropped-back-only-with-an-ai-feature.md))**: `VIDEO_GUIDELINES_PAT` first (a 90-day token set on 10-06 ends
         on 01-04, a Monday run day); regenerate `CLAUDE_CODE_OAUTH_TOKEN`; rotate `GOOGLE_SA_KEY`, `META_ACCESS_TOKEN`,
         `SUPABASE_ACCESS_TOKEN`, `CLOUDFLARE_API_TOKEN` (set 2026-07-28; the staging deploy's) and the Supabase CLI
         token; delete the unused `ANTHROPIC_API_KEY`; the break-glass sign-in; read the expiry of the Meta token and the
@@ -239,9 +239,10 @@ comes first and weighs everything after it, a website rebuild joins, the stories
         skill, and the weekly review's Alerts line and its "cost per merged PR: n/a until H9.5-E"; sweep the notes that
         still call the home deferred (`agent-report.yml`'s rotation comment, `master-execution-plan.md`,
         `marketing-analytics-wiring.md`)
-  - [ ] **The report job fixed** *(Tier A; before the monthly and quarterly runs of 2027-01-01)* — both Sunday reports
+  - [x] **The report job fixed** *(Tier A; before the monthly and quarterly runs of 2027-01-01)* — both Sunday reports
         failed on 2026-12-27 in the step of `agent-report.yml` that dumps the GitHub reads; the monthly and quarterly
-        jobs share it
+        jobs share it. Fixed 2026-12-31 in two steps: #266 stopped the crash but left the merged-PR list empty; #268
+        fills it, checked by a run with the job's own token ([#267](https://github.com/OrCoAI/lev-yam-main/issues/267))
   - [ ] **Register the GA4 custom dimensions** *(owner, as soon as possible)* — `cta` and the parameters of the
         events ADR 0092 moved to GA4, as event-scoped custom dimensions (GA4 → Admin → Custom definitions → Create
         custom dimension). GA4 collects a dimension only from its registration on, so each day without it is a day the
@@ -507,7 +508,7 @@ the observability home is retired (the dead RUM tag goes, the events worth keepi
 *reversed 2026-12-20: Bluebox goes too, [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)*);
 the passkey library bump, the credentials session, the break-glass check and the skill evals run in step 1 of
 the Dec–Feb mandate. An eighth item, added by the then-unmerged ADR 0074 — Arize tracing of Claude Code sessions,
-keep or drop — is decided in the same step. The 2027-01-01 review becomes a short progress check of that mandate.*
+keep or drop — was decided in the same step: dropped 2026-12-31 ([ADR 0103](decisions/0103-arize-tracing-of-claude-code-is-dropped-back-only-with-an-ai-feature.md)). The 2027-01-01 review becomes a short progress check of that mandate.*
 
 ---
 

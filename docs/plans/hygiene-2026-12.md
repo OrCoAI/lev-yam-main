@@ -325,8 +325,16 @@ The owner has the summary (the session of 2026-12-21).
     ([ADR 0064](../decisions/0064-video-is-made-with-remotion-in-the-repo-guidelines-are-the-leash-refreshed-weekly-by-pr.md),
     amended), built the same day (Tier A).
   - `ANTHROPIC_API_KEY` is kept, unused; its use needs the owner's yes, since it bills.
-- **Still open inside the credentials line:** the three Meta console answers and the Arize decision (owner's
-  actions 3 and 4, by 12-31). The owner confirmed both old Supabase tokens revoked on 2026-12-21.
+- The owner confirmed both old Supabase tokens revoked on 2026-12-21.
+- **The three Meta questions (action 3), answered 2026-12-31** from Meta's developer docs, for step 4's Gate 1:
+  - `ads_management` and `ads_read` are needed when the Page role was granted through Business Manager, with
+    Facebook Login. Whether that holds for a system user token is not stated. The "Instagram Login" route lists no
+    ads permission, so step 4 weighs it.
+  - The app has to be live in effect: content made in development mode is seen only by people with a role on the app.
+    The publishing pages do not say it themselves, so the first post is the test.
+  - A system user token can be made to never expire, unless Meta requires this business to use 60-day tokens; the
+    error at creation says so.
+- **Arize (action 4), dropped 2026-12-31:** [ADR 0103](../decisions/0103-arize-tracing-of-claude-code-is-dropped-back-only-with-an-ai-feature.md).
 - **Still open outside it:** the GA4 custom dimensions (owner's action 5), on the roadmap as its own line under
   step 1 since 2026-12-21.
 - **The refresh summary shipped:** [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), merged 2026-12-21. Its
