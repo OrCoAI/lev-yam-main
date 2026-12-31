@@ -324,25 +324,34 @@ jobs:
           since=$(date -u -d "$PR_DAYS days ago" +%F)
           # GraphQL, not `gh pr list --json commits,reviews`: that asks for every commit's authors
           # only to count them, and GitHub refuses it (over 500,000 possible nodes, 2026-12-27).
+          # The PR list, not `search`: under this job's token a search answers with nothing and no
+          # error (2026-12-31). So jq cuts the window, and an empty list means a failed read.
           # An app's login gets gh's own `app/` prefix, the form `gh pr list` writes below.
+          # Dependabot's bodies are release notes, up to 65 KB each, and the agent could not read the
+          # file: only their start is kept, where a tier declared by hand stands.
           # `-F` lets gh fill {owner}/{repo} from the checkout, so a local copy of this step works too.
-          gh api graphql --paginate \
-            -F q="repo:{owner}/{repo} is:pr is:merged merged:>=$since" \
-            -f query='query($q: String!, $endCursor: String) {
-              search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
-                pageInfo { hasNextPage endCursor }
-                nodes { ... on PullRequest {
-                  number title body createdAt mergedAt url
-                  author { __typename login }
-                  commits { totalCount }
-                  reviews(states: CHANGES_REQUESTED) { totalCount }
-                } }
+          gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' \
+            -f query='query($owner: String!, $repo: String!, $endCursor: String) {
+              repository(owner: $owner, name: $repo) {
+                pullRequests(states: MERGED, first: 100, after: $endCursor,
+                             orderBy: {field: CREATED_AT, direction: DESC}) {
+                  pageInfo { hasNextPage endCursor }
+                  nodes {
+                    number title body createdAt mergedAt url
+                    author { __typename login }
+                    commits { totalCount }
+                    reviews(states: CHANGES_REQUESTED) { totalCount }
+                  }
+                }
               }
             }' \
-            --jq '.data.search.nodes[] | {number, title, body, createdAt, mergedAt,
+            --jq '.data.repository.pullRequests.nodes[] | {number, title, createdAt, mergedAt,
                    author: (if .author.__typename == "Bot" then "app/" + .author.login else .author.login end), url,
+                   body: .body[0:(if .author.login == "dependabot" then 500 else 10000 end)],
                    commits: .commits.totalCount, changes_requested: .reviews.totalCount}' \
-            | jq -s . > .reports/github/prs-merged.json
+            | jq -s --arg since "$since" 'if length == 0 then error("GitHub returned no merged PR at all")
+                   else map(select(.mergedAt >= $since)) end' > .reports/github/prs-merged.json
+          echo "merged PRs since $since: $(jq length .reports/github/prs-merged.json)"
           gh pr list --state open --limit 100 --json number,title,createdAt,isDraft,author,url \
             --jq '[.[] | {number, title, createdAt, isDraft, author: .author.login, url}]' \
             > .reports/github/prs-open.json
