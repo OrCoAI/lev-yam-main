@@ -322,12 +322,27 @@ jobs:
           set -euo pipefail
           mkdir -p .reports/github
           since=$(date -u -d "$PR_DAYS days ago" +%F)
-          gh pr list --state merged --search "merged:>=$since" --limit 400 \
-            --json number,title,body,createdAt,mergedAt,author,url,commits,reviews \
-            --jq '[.[] | {number, title, body, createdAt, mergedAt, author: .author.login, url,
-                   commits: (.commits | length),
-                   changes_requested: ([.reviews[] | select(.state == "CHANGES_REQUESTED")] | length)}]' \
-            > .reports/github/prs-merged.json
+          # GraphQL, not `gh pr list --json commits,reviews`: that asks for every commit's authors
+          # only to count them, and GitHub refuses it (over 500,000 possible nodes, 2026-12-27).
+          # An app's login gets gh's own `app/` prefix, the form `gh pr list` writes below.
+          # `-F` lets gh fill {owner}/{repo} from the checkout, so a local copy of this step works too.
+          gh api graphql --paginate \
+            -F q="repo:{owner}/{repo} is:pr is:merged merged:>=$since" \
+            -f query='query($q: String!, $endCursor: String) {
+              search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
+                pageInfo { hasNextPage endCursor }
+                nodes { ... on PullRequest {
+                  number title body createdAt mergedAt url
+                  author { __typename login }
+                  commits { totalCount }
+                  reviews(states: CHANGES_REQUESTED) { totalCount }
+                } }
+              }
+            }' \
+            --jq '.data.search.nodes[] | {number, title, body, createdAt, mergedAt,
+                   author: (if .author.__typename == "Bot" then "app/" + .author.login else .author.login end), url,
+                   commits: .commits.totalCount, changes_requested: .reviews.totalCount}' \
+            | jq -s . > .reports/github/prs-merged.json
           gh pr list --state open --limit 100 --json number,title,createdAt,isDraft,author,url \
             --jq '[.[] | {number, title, createdAt, isDraft, author: .author.login, url}]' \
             > .reports/github/prs-open.json
