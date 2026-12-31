@@ -30,7 +30,7 @@ close-out and the decision log; this file keeps the link, not the story
 **After the mandate:** nothing is written here yet. The later phases that stood in this file until 2026-12-10 —
 the internal half of bookings & events, and Phases 3–6 — were removed at the owner's instruction
 ([ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)); what follows the mandate is
-written at step 7's session. A "Phase 3" … "Phase 6" or "Phase 2 bookings" in an older plan, ADR or
+written at step 7's short review. A "Phase 3" … "Phase 6" or "Phase 2 bookings" in an older plan, ADR or
 ARCHITECTURE line means that removed text (last in this file at commit `ceab174`).
 
 ---
@@ -84,7 +84,7 @@ ARCHITECTURE line means that removed text (last in this file at commit `ceab174`
 ADRs 0065–0067; closed at the early quarterly review ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
 What was built worked; what needed the owner's hands every week stalled. One line per item; each plan's outcome
 check holds the verdict. Two lines stay unticked because their plans have no close-out yet, and the indented
-unticked lines are open work that waits for a step of Phase 2b — by the Blocks rule all of them are parked here,
+unticked lines are open work that waits for a step of Phase 2b, or for the stories to resume — by the Blocks rule all of them are parked here,
 not current.*
 
 - [x] **Analytics wiring** — [plans/marketing-analytics-wiring.md](plans/marketing-analytics-wiring.md), PR #73 — outcome **worked**;
@@ -112,9 +112,9 @@ not current.*
       is proven (the rerun on #193 lists the two reels of 2026-11-11); its reaction and comment counts are refused
       by design. Carried: Google's numbers and the gaps in Meta's → step 5; `gh` off the report agents → step 1
 - [ ] **4. Story pages** — [plans/stories-authoring-tool.md](plans/stories-authoring-tool.md) — 5 of 16 pairs, none since
-      2026-10-06; no close-out; its outcome check is **open by the owner's choice** and is settled at step 3's
-      kickoff. Open `FACTS.md` gaps: a typical weekend's events, the Israel Trail segment, Nimer's fishing calendar
-      (backlog topics 8, 14, 15). Waiting for step 3:
+      2026-10-06; no close-out; its outcome check is **open by the owner's choice** and is settled when the
+      stories resume (paused 2026-12-31, "Parked until a trigger"). Open `FACTS.md` gaps: a typical weekend's events, the Israel Trail segment, Nimer's fishing calendar
+      (backlog topics 8, 14, 15). Waiting for the same:
   - [ ] **CTA sharpening** — the sticky WhatsApp bar on stories (reuse יוזמות' `.hp-sticky`), each page's prefilled
         message checked → *click-through rate per page*
   - [ ] **Content automation** — `@claude` drafts a pair from a brief issue; on hold (owner, 2026-10-07)
@@ -138,36 +138,37 @@ not current.*
 
 ## Phase 2b — the Dec 2026 – Feb 2027 mandate (early quarterly review, 2026-12-10)
 
-*The mandate and the owner's words behind it: [ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md);
-finalized the same day, after a review of this block, by
-[ADR 0087](decisions/0087-mandate-finalized-everything-by-2027-02-28-dated-overlapping-calendar-tier-1-built.md). The review's
-record: [plans/quarterly-review-2026-12-early.md](plans/quarterly-review-2026-12-early.md). The numbered lines are
-**steps** (a *block* is a `## ` section — the Blocks rule). **Everything finishes by 2027-02-28** (owner, 2026-12-10):
-every step carries its own dates, the steps overlap, and each ships a first version. "Finished" means live and closed
-out; the outcome checks of steps 2b, 4, 5, 6, 8 and 9 fall in March. **The number is the rank:** when two steps need
-the owner in the same week the lower number goes first, and the mandate goes before the parallel tracks — quotes
-(building since 2026-12-17, [ADR 0090](decisions/0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)), and the roadmap board
-([ADR 0089](decisions/0089-roadmap-board-is-a-read-only-parallel-track-step-0-last-lines-move-out.md)). Steps 2, 2b, 3,
-4, 5, 6, 8 and 9 are each their own initiative through `feature-spec`, with an Outcome metric and a check date; steps 0, 1 and 7 are not initiatives. One
-spec per session: overlapping steps run in separate sessions. The weekly content pack is **paused** until step 4 is
-live. Step 2's design may reorder the steps after it, inside the same deadline. Positioning, carried from ADR 0046 and
-not revisited at this review: **"Focus on private and business events — we want a lot of focus on the venue and what it
-gives to people."** The 2027-01-01 quarterly run is a progress check; the next full review is due 2027-04-01. **The
-price of this calendar** (Claude's estimate, ADR 0087): about twice the pace of Q4, four to five hours of the owner's
-time every week, and no empty week.*
+*The mandate: [ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md) and
+[ADR 0087](decisions/0087-mandate-finalized-everything-by-2027-02-28-dated-overlapping-calendar-tier-1-built.md),
+**replanned by the owner on 2026-12-31** ([ADR 0102](decisions/0102-mandate-replanned-business-plan-first-website-rebuild-in-stories-paused.md)): the business plan
+comes first and weighs everything after it, a website rebuild joins, the stories pause.*
+
+- **The deadline stands:** everything is live and closed out by **2027-02-28**. The outcome checks fall in March;
+  the next full quarterly review is due 2027-04-01, and the 2027-01-01 run is a progress check.
+- **The order of the table is the rank.** The step numbers are names: they were kept so that older plans and ADRs still
+  point at the right step. When two steps need the owner in the same week, the higher row goes first; the mandate goes
+  before the parallel tracks (ADRs 0089, 0090).
+- **The business plan weighs the work.** From its approval every step names the part of the plan it serves, and a step
+  that serves it more gets more effort. Work that serves none of it gets one line from Claude: *"off track, because …"*.
+  The owner decides what happens then. Until the approval the positioning of ADR 0046 holds: **"Focus on private and
+  business events — we want a lot of focus on the venue and what it gives to people."**
+- Steps 2, 4, 5, 6, 8, 9 and 11 are initiatives: each goes through `feature-spec`, with an Outcome metric and a check
+  date. One spec per session, so overlapping steps run in separate sessions.
+- The weekly content pack stays **paused** until step 4's first phase is live.
 
 | Dates | Step |
 |---|---|
-| 2026-12-10 → 12-16 | 0 Close the quarter |
-| 2026-12-14 → 12-31 | 1 Hygiene — all of it before 2027-01-01 |
-| 2026-12-20 → 2027-01-09 | 2 Community tiers, the design |
-| 2027-01-03 → 01-16 | 3 Stories, rethought, and the Arabic sign-off rule |
-| 2027-01-03 → 02-06 | 4 Auto-publishing + daily stories — Gate 1 by 01-09, live by 02-06 |
-| 2027-01-10 → 02-27 | 2b Tier 1, built |
-| 2027-01-24 → 02-13 | 5 Every channel connected and measured |
-| 2027-02-01 → 02-20 | 6 AI search |
-| 2027-02-08 → 02-27 | 8 Venue rental · 9 Google Ads (paid path proven by 02-20) |
-| 2027-02-22 → 02-26 | 7 The 2027 milestones session |
+| 2026-12-10 → 12-17 | 0 Close the quarter ✅ |
+| → 2026-12-31 | 1 Hygiene |
+| 2026-12-31 → 2027-01-15 | 10 Business plan |
+| 2026-12-31 → 2027-01-15 | 2 Community tiers, the design only |
+| 2026-12-31 → 2027-01-15 | 5 Every channel connected and measured |
+| 2026-12-31 → 2027-01-15 | 6 AI search |
+| 2027-01-15 → 02-28 | 11 Website rebuild — business and rental pages by 02-14, tiers work by 02-28 |
+| 2027-01-15 → 02-28 | 4 Auto-publishing — phase 1 to 02-01, phase 2 to 02-15, phase 3 to 02-28 |
+| 2027-02-15 → 02-28 | 8 Venue rental |
+| 2027-02-15 → 02-28 | 9 Paid ads — planned from 02-15, one small campaign live from 02-22 |
+| 2027-02-22 → 02-28 | 7 Short review |
 
 - [x] **0. Close the quarter** *(2026-12-10 → 12-16)* — the run sheet, with what each task needs and the owner's
       actions (action 1 dropped 2026-12-13): [plans/close-the-quarter-2026-12.md](plans/close-the-quarter-2026-12.md) → *a clean board*.
@@ -238,6 +239,9 @@ time every week, and no empty week.*
         skill, and the weekly review's Alerts line and its "cost per merged PR: n/a until H9.5-E"; sweep the notes that
         still call the home deferred (`agent-report.yml`'s rotation comment, `master-execution-plan.md`,
         `marketing-analytics-wiring.md`)
+  - [ ] **The report job fixed** *(Tier A; before the monthly and quarterly runs of 2027-01-01)* — both Sunday reports
+        failed on 2026-12-27 in the step of `agent-report.yml` that dumps the GitHub reads; the monthly and quarterly
+        jobs share it
   - [ ] **Register the GA4 custom dimensions** *(owner, as soon as possible)* — `cta` and the parameters of the
         events ADR 0092 moved to GA4, as event-scoped custom dimensions (GA4 → Admin → Custom definitions → Create
         custom dimension). GA4 collects a dimension only from its registration on, so each day without it is a day the
@@ -286,8 +290,7 @@ time every week, and no empty week.*
         per-channel overdue, stale idea cards, "drafted, never marked posted") — step 0's last done-when condition,
         moved here when step 0 closed on 2026-12-17 (ADR 0089). If the report still flags one, this line becomes the
         fix to #235's `paused` switch
-- [ ] **2. Community tiers — the design** *(2026-12-20 → 2027-01-09; the kickoff session with the owner is in
-      December, beside step 1)* — three tiers, all in the platform: **followers** (marketing; a very easy sign-in),
+- [ ] **2. Community tiers — the design only** *(2026-12-31 → 2027-01-15)* — three tiers, all in the platform: **followers** (marketing; a very easy sign-in),
       **deeper involvement**, **community leaders** (the Create circle, earlier than the removed Phase 3 planned —
       [ADR 0078](decisions/0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md)). The owner's words,
       which the design answers in full: *"after payment link should direct people to our website and suggest them to
@@ -300,30 +303,17 @@ time every week, and no empty week.*
       VISION's "membership by invitation" and `disable_signup`, which the grant audit asserts (this file's own lines
       that said the same — Phase 3 "created by team invitation only", Phase 6 "open the membership door" — were
       removed on 2026-12-10, [ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md);
-      the conflict stands without them) → *a designed ladder and the build plan of step 2b; every step after this one
-      re-checked against it*
-- [ ] **2b. Tier 1, built** *(2027-01-10 → 02-27; owner, 2026-12-10: "Build tier 1 too")* — the follower sign-in, the
-      post-payment link, and the privacy page with consent wording, HE + AR (step 9 needs the page too). Its plan comes
-      from step 2. It touches sign-up and `supabase/` (Tier A: staging, then prod with the owner's go-ahead), and the
-      auth emails beside the invite are still stock English ([modules/users.md](modules/users.md)). Its rank among
-      steps 4–9 is set by step 2's design → *followers signed in from the link; the metric and its check date are named
-      at its kickoff*
-- [ ] **3. Stories, rethought** *(2027-01-03 → 01-16)* — the owner rethinks the story pages as an initiative of its
-      own: what they are for, their pace, whether they continue (5 of 16 pairs, none since 2026-10-06, almost no
-      traffic). **Its kickoff decides the Arabic sign-off rule** (a second reader, or Hebrew first — P5, ADR 0078;
-      owner, 2026-12-10: decided here, at the first step that needs it, and it then holds for step 4 — a pair cannot
-      merge without that sign-off). It also settles the open outcome check of
-      [plans/stories-authoring-tool.md](plans/stories-authoring-tool.md) and writes that plan's close-out (item 4 above
-      is ticked only then); answers the 90-day fact re-check, due on four pairs from 2026-12-24 and on the fifth from
-      2027-01-04; and decides the three parked sub-items, the `FACTS.md` gaps above (with two more: public transport,
-      boat sizes) and the tool's leftovers (the FAQ ↔ JSON-LD check, the uncommitted page builder, the hero image's
-      missing size) → *a stories plan the owner can keep, with its own metric*
-- [ ] **4. Auto-publishing + daily Instagram stories** *(2027-01-03 → 02-06: the reworked draft through Gate 1 by
-      01-09, live by 02-06)* — the 1b draft (branch `social-publishing-draft`: plan + ADR 0077, **Gate 1 open**): the
+      the conflict stands without them) → *a designed ladder, and the list of website work it needs, which step 11 builds*
+- [ ] **4. Auto-publishing + daily Instagram stories** *(2027-01-15 → 02-28, in three phases; the reworked
+      draft passes Gate 1 before 01-15)* — **phase 1** *(to 02-01)*: approved posts go out by themselves · **phase 2**
+      *(to 02-15)*: the daily story card and the built reels · **phase 3** *(to 02-28)*: approved comment replies. What
+      each phase holds is confirmed at the kickoff. Publishing without the owner's approval is outside the mandate: the
+      draft asks for four weeks of approved publishing first, so March at the earliest. The 1b draft (branch `social-publishing-draft`: plan + ADR 0077, **Gate 1 open**): the
       owner approves each piece, a fixed job with no AI publishes it to Instagram and Facebook, then approved comment
       replies; full control is earned one post type at a time (its draft metric: ≥ 90% of approved pieces out within
       24 hours of plan, 0 wrong posts). Added by this mandate: a **daily story card advertising upcoming initiatives**,
-      built from the יוזמות feed, and **the built reels unblocked**. The Arabic sign-off rule comes from step 3. **It
+      built from the יוזמות feed, and **the built reels unblocked**. **The owner approves
+      every Arabic text** (decided 2026-12-31, ADR 0102). **It
       starts from the beginning** (owner, 2026-12-10): the earlier posting numbers are not carried or re-argued — the
       records say no reel went out, Instagram and Facebook each show two (2026-11-11) — so publishing and recording
       become one act, and the count starts at the first piece this step publishes. Open questions for its kickoff: does
@@ -355,7 +345,8 @@ time every week, and no empty week.*
         Tier-A amendment
   - [ ] **The closed block's lines that wait here:** the render smoke in `ci.yml`, the Meta safe-zone re-layout, and
         the weekend copy's Arabic pass with the `/app/events` weekend hours (**blocks the first post**)
-- [ ] **5. Every channel connected and measured** *(2027-01-24 → 02-13)* — **connect Google Business** (the `GBP_*`
+- [ ] **5. Every channel connected and measured** *(2026-12-31 → 2027-01-15; Google's numbers follow when its
+      approval arrives)* — **connect Google Business** (the `GBP_*`
       secrets have never been set; the access request, below, is filed first) and run its loop: posts, photos, review
       replies — and, checked first against Google's current rules, Q&A and `AggregateRating` on the site (both may be
       moot: the Q&A API may be retired, and a business's own rating markup may earn no stars) → *GBP calls and
@@ -376,9 +367,10 @@ time every week, and no empty week.*
       every network, every week*
   - [ ] **The Google Business Profile API access request filed** (owner; moved here from step 0 on 2026-12-17; the
         steps are the owner's setup under "Delivery" in [plans/marketing-weekly-report.md](plans/marketing-weekly-report.md):
-        a dedicated Manager account, a Cloud project, the request) — "Google's approval has no known duration", and this
-        step needs it on 2027-01-24. The click path was given to the owner on 2026-12-17
-- [ ] **6. AI search** *(2027-02-01 → 02-20)* — the same facts everywhere (site, GBP, socials), `facts.txt` / `llms.txt`
+        a dedicated Manager account, a Cloud project, the request) — "Google's approval has no known duration", so its
+        numbers may come after 01-15. The click path was given to the owner on 2026-12-17; on 2026-12-31 the owner was not
+        sure it had been sent — **check first**
+- [ ] **6. AI search** *(2026-12-31 → 2027-01-15; what changes pages goes into step 11)* — the same facts everywhere (site, GBP, socials), `facts.txt` / `llms.txt`
       expansion, answer-first FAQ, the AI-citation check (the manual check of ADR 0052 until a paid source is decided);
       the search half of the old item 3 — internal links between pages, the local queries the stories do not cover;
       backlinks (tourism, food / travel, Arab-society media; the owner's outreach, Claude drafts). **Its kickoff takes
@@ -388,28 +380,48 @@ time every week, and no empty week.*
       around. Signals already in the reports: `chatgpt.com` referrals two months running, and local queries sitting at
       positions 4–10 → *citations and referrals from AI answers; local-pack impressions, direction requests; referring
       domains*
-- [ ] **7. The 2027 milestones** *(the week of 2027-02-22, fixed — owner, 2026-12-10; it does not wait for step 6)* — a
-      session with the owner that sets the year's milestones and writes what follows the mandate (the later phases were
-      removed from this file on 2026-12-10,
-      [ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)). It
-      decides where the unpicked candidates and the internal bookings half (reservations and a staff calendar on the
-      events spine) go, what the quotes track's state means for the year, and what becomes of anything in this block that is not
-      finished. It also places what the block's review found without a home: the Futura licence decision; the site's
+  - [ ] **The 90-day fact re-check of the five live story pairs** (moved from the stories, paused) — due on four of them
+        since 2026-12-24, on the fifth from 2027-01-04
+- [ ] **7. Short review** *(2027-02-22 → 02-28)* — replaces the 2027 milestones session (owner, 2026-12-31). What
+      worked, what is not finished and where it goes, what the quotes track's state means for the year, and what follows
+      the mandate, read against the business plan
+      ([ADR 0086](decisions/0086-roadmap-later-phases-removed-what-follows-the-mandate-is-written-at-step-7.md)): the
+      unpicked candidates and the internal bookings half (reservations and a staff calendar on the events spine) too.
+      It also places what the block's review found without a home: the Futura licence decision; the site's
       proof section and one URL per language (out of scope in
       `plans/site-redesign-business-first.md`); the pre-drafting routine and the
       channel-spec refresh job (`plans/content-media-foundation.md`); the monthly
       feedback digest's inputs (it has never had one); and ADR 0042's "revisit at a quarterly review"
-- [ ] **8. Venue rental — a stand-alone subject** *(2027-02-08 → 02-27)* — its own strategy, offer (no prices in the
+- [ ] **8. Venue rental — a stand-alone subject** *(2027-02-15 → 02-28)* — the offer itself is settled in
+      the business plan and its page is ready by 02-14 (step 11); this step is its own strategy, offer (no prices in the
       repo) and marketing, separate from business events. `FACTS.md` already describes renting the whole place — a
       day, a weekend or longer, for a workshop, a retreat or a private event — so the kickoff says whether private
       events are this offer or their own. Its counter is the planner's events, moved to GA4 in step 1 → *rental
       inquiries*
-- [ ] **9. Google Ads programme** *(2027-02-08 → 02-27: the paid path proven by 02-20, the first campaign defined and
-      live by 02-27)* — prove the paid path end to end first (UTM on every ad URL, the campaign landing in GA4 as
-      `Paid Search` / `Paid Social`, Meta Pixel `Contact` firing, `whatsapp_click` attributable by `page_slug` *and*
-      source), then defined campaigns. Its kickoff also decides the home of the Meta paid track, which ADR 0068 left to
-      this step. It needs step 5's UTM, step 1's renamed `source` parameter and step 2b's privacy page → *cost per
-      WhatsApp conversation*
+- [ ] **9. Paid ads** *(2027-02-15 → 02-28)* — the plan from 02-15, then **one small live campaign from 02-22, only if
+      its landing page is ready** (owner, 2026-12-31). The paid path is proven end to end first: UTM on every ad URL, the
+      campaign landing in GA4 as `Paid Search` / `Paid Social`, Meta Pixel `Contact` firing, `whatsapp_click`
+      attributable by `page_slug` *and* source. The kickoff picks Google or Meta for the first campaign and decides the
+      home of the Meta paid track, which ADR 0068 left to this step; the budget is the owner's. It needs step 5's UTM and
+      step 11's landing and privacy pages → *cost per WhatsApp conversation*
+- [ ] **10. Business plan** *(2026-12-31 → 2027-01-15, the first of the four)* — what the business is today, written for
+      the owner and for Claude, from an interview with the owner. The full plan is **private, outside this repo**
+      (numbers, prices and customers never enter it). A short public summary without numbers lives in `docs/`, so that
+      every session and report can weigh work against it. It also settles who the website, the rental and the ads
+      speak to → *an approved plan; every open step below it names what it serves*
+  - [ ] The interview, the private plan, the owner's approval
+  - [ ] The public summary; every open step gets its "serves" line; VISION checked against it, a conflict raised
+  - [ ] The weighing rule wired into CLAUDE.md, `product-context`, `session-start` and the weekly review (Tier A)
+- [ ] **11. Website rebuild** *(2027-01-15 → 02-28)* — the scope is set on 01-15 from the business plan and the tiers
+      design (owner, 2026-12-31), a new look included or not. It starts by finding out why `/business/` brought no
+      WhatsApp click in the 22 days after the last redesign (item 1a). If time runs short, the first line below goes
+      first → *the metric is named at its kickoff*
+  - [ ] **Business and rental pages** — by 2027-02-14, before the ads need them
+  - [ ] **The tiers work** (was step 2b) — the follower sign-in, the post-payment link, and the privacy page with
+        consent wording, HE + AR, by 02-28 — **the privacy page by 02-21**, since the ads (step 9) need it. It touches sign-up and `supabase/` (Tier A), and the auth emails beside the
+        invite are still stock English ([modules/users.md](modules/users.md))
+  - [ ] **The page changes from step 6**, and at the kickoff: which follow-ups of 1a (above), the proof section and one
+        URL per language belong in it
 
 ## The roadmap board *(parallel track; owner, 2026-12-17)*
 
@@ -458,6 +470,13 @@ deadline does not move, and in a week both need the owner the mandate step goes 
 ## Parked until a trigger *(deferred)*
 
 *Each line names what un-parks it. None is current work.*
+
+- [ ] **Stories, rethought** (was mandate step 3; paused by the owner 2026-12-31, ADR 0102) — trigger: the owner resumes
+      them. The five live pairs stay online. What waits: what the pages are for, their pace and whether they continue;
+      the open outcome check and the close-out of
+      [plans/stories-authoring-tool.md](plans/stories-authoring-tool.md) (Q4 item 4 is ticked only then); that item's
+      three parked sub-items; the `FACTS.md` gaps (with public transport and boat sizes); the tool's leftovers (the FAQ ↔
+      JSON-LD check, the uncommitted page builder, the hero image's missing size)
 
 - [ ] **Put prod and staging on the migration pipeline** — trigger: the three prerequisites, in order:
       (1) a real schema diff proving the tier matches the baseline, (2) `supabase migration repair

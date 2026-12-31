@@ -132,3 +132,4 @@ implementation choices stay in their plan files; an ADR is for a decision that c
 - [0099 — A paid quote is closed by hand; a recorded payment can be corrected in one step](0099-a-paid-quote-is-closed-by-hand-and-a-recorded-payment-can-be-corrected.md) — 2026-12-24
 - [0100 — A signed quote changes only by an owner-approved update, kept beside the contract; waiving the deposit goes the same way; a line can carry its own discount](0100-a-signed-quote-changes-only-by-an-owner-approved-update-kept-beside-the-contract.md) — 2026-12-25
 - [0101 — Customer links stay on in production, for now, before the community-tiers decision](0101-customer-links-stay-on-in-production-before-the-community-tiers-decision.md) — 2026-12-25
+- [0102 — The mandate is replanned: the business plan comes first and weighs the work, a website rebuild joins, the stories pause](0102-mandate-replanned-business-plan-first-website-rebuild-in-stories-paused.md) — 2026-12-31

@@ -5,6 +5,7 @@
   (its "whatever is not reached by 2027-02-28 moves to March", its one-step-at-a-time order, step 7's "right after
   step 6", and the Arabic rule's home) and [0078](0078-early-review-2026-12-vision-holds-where-we-are-today-rewritten.md)
   (the Arabic sign-off rule is decided at the stories' kickoff, not auto-publishing's)
+- **Amended 2026-12-31 by [0102](0102-mandate-replanned-business-plan-first-website-rebuild-in-stories-paused.md):** a new calendar; the table's order is the rank; step 2b folds into the website rebuild; the milestones session becomes a short review. The 2027-02-28 deadline stands
 - **Decided by:** owner (2026-12-10, at the review of the mandate's block, by closed questions)
 - **Source:** the session of 2026-12-10; [plans/quarterly-review-2026-12-early.md](../plans/quarterly-review-2026-12-early.md),
   "The block review"
