@@ -1,7 +1,7 @@
 # 0095 — The rest of the shared quote ships as one PR, built in gated stages, with one owner check at the end
 
 - **Date:** 2026-12-21
-- **Status:** accepted — amends [0090](0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md)
+- **Status:** accepted — amends [0090](0090-quotes-track-builds-now-beside-the-mandate-not-from-march.md) · amended by [0101](0101-customer-links-stay-on-in-production-before-the-community-tiers-decision.md) (links are on in production)
   (decision 1's "one PR at a time, each through the full gate and staging" and decision 4's prerequisites)
   and, for this track only, the order of [0008](0008-ui-confirmed-on-localhost-before-gate.md) (the owner's
   localhost look) and of [0012](0012-staging-verification-mandatory-before-main.md) (one staging sign-off

@@ -1,7 +1,7 @@
 # Quotes — the shared quote
 
-*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · **live 2026-12-24** (#257), customer links off in
-production · shipped as **one PR**, built in gated stages with one owner check at the end
+*Kickoff 2026-12-10 · **Gate 1 approved 2026-12-10** · **live 2026-12-24** (#257), customer links on in
+production since 2026-12-24 ([ADR 0101](../decisions/0101-customer-links-stay-on-in-production-before-the-community-tiers-decision.md)) · shipped as **one PR**, built in gated stages with one owner check at the end
 ([ADR 0095](../decisions/0095-the-rest-of-the-shared-quote-ships-as-one-pr-one-owner-check-at-the-end.md)) · roadmap: a parallel track beside the Dec–Feb mandate, building since 2026-12-17 (ADR 0090)
 ([ADR 0082](../decisions/0082-quotes-shared-quote-runs-as-a-parallel-track-beside-the-dec-feb-mandate.md)) ·
 tier: A (ADR 0015) — `supabase/`, the quotes module, `scripts/assemble-site.sh`,
@@ -38,7 +38,7 @@ Every approved quote carries its expenses per vertical, so the venue can see wha
 | Source | The query under this table, over `quotes.quotes`, `quote_versions`, `share_links`, `contract_signatures` and `approvals` |
 | Baseline (today) | 0 and 0 on 2026-12-10 — no quote was ever shared by link, and the app never writes the signer columns |
 | Target | (1) every new quote; (2) at least 1 contract, with no PDF round trip. Closed by the owner's fallback (approval by phone, paper signature) is counted separately, not as a miss |
-| Check date | The day sharing is switched on in production + 28 days (ADR 0095) — the date is written here that day; `marketing-report` lists it when due |
+| Check date | 2027-01-21 (sharing on since 2026-12-24, ADR 0101); `marketing-report` lists it when due |
 | Verdict owner | owner |
 
 The query — `since` is the day sharing was switched on in production, and the counts leave no customer's name:
@@ -250,7 +250,7 @@ Documents that change on the way: `docs/ARCHITECTURE.md` §1 / §2 / §6b, `docs
 | When | What | Who |
 |---|---|---|
 | ~~Before the first staging apply~~ | ~~The staging database password reset~~ — done in the hygiene step (2026-12-21) | — |
-| Before sharing is switched on in production | A re-check against the community-tiers design (mandate step 2), which plans a customer-facing link of its own and decides how people sign in. The link is built now and stays off in production (`settings.sharing_enabled = false`) until that ADR is written (ADR 0095); if it identifies customers differently, that is raised before the switch. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
+| Before sharing is switched on in production *(now owed while it is on, ADR 0101)* | A re-check against the community-tiers design (mandate step 2), which plans a customer-facing link of its own and decides how people sign in. The link is built now and stays off in production (`settings.sharing_enabled = false`) until that ADR is written (ADR 0095); if it identifies customers differently, that is raised before the switch. The signed and closed states of the customer page are where a tier's "next step" would go | Claude raises, owner decides |
 | ~~Before signing reaches production~~ | ~~A lawyer's word on the drawn signature, on storing ID numbers and on the privacy line shown before signing~~ — the owner has it (2026-12-21, ADR 0095) | — |
 | At the first link-signed contract | PITR revisited ([ADR 0002](../decisions/0002-pitr-deferred-until-20-signed-contracts.md)) | owner |
 
@@ -467,7 +467,8 @@ kept. ARCHITECTURE: permissions in the database, money through the finance spine
 spine, one Edge Function as the only outside door — kept; §1, §2 and §6b were updated in the PR. No drift.
 
 **Left out, on purpose.**
-- **Customer links are off in production** until the community-tiers ADR is written and the link is checked
+- *(Superseded by ADR 0101: links are on since 2026-12-24, the two checks are still owed, and the outcome check is
+  2027-01-21.)* **Customer links are off in production** until the community-tiers ADR is written and the link is checked
   against it (ADR 0095). Before that the lawyer sees the new cancellation sentence and the contract signed by
   Lev Yam alone.
 - ~~`quotes.backfill_events()` on production~~ — run 2026-12-24 on the owner's word, after a rolled-back

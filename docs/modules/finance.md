@@ -31,8 +31,7 @@ touching schema, permissions, or the events/finance spine graduates to a `docs/p
 
 ## Done
 
-- **2026-12-25 — an updated quote's extra charge and refund reach the books from the quote screen** (on the branch
-  `quotes-final-price`, `69_quotes_amendments.sql`, `71_quotes_money.sql`). An extra is an expectation of its own
+- **2026-12-25 — an updated quote's extra charge and refund reach the books from the quote screen** (live, #260; `69_quotes_amendments.sql`, `71_quotes_money.sql`). An extra is an expectation of its own
   (`<quote>:extra`), recorded on the quote like the deposit and the balance; a refund is a posted entry that
   lowers the event's income (`<quote>:refund:…`), taken back by a reversal.
 - 2026-12-23 (on the shared-quote branch) — the quotes module's own "waiting for payment" status (`isWaitingPayment`) is gone: a quote's next step and its money come from the database (`quotes.next_step`, `quotes.quote_money`), which read `finance.expected`.

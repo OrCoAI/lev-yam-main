@@ -1,6 +1,6 @@
 # Quotes — final price, waived deposit, line discounts
 
-*Kickoff 2026-12-25 · branch `quotes-final-price` · lane: Quotes (parallel track; the mandate goes first in any week both
+*Kickoff 2026-12-25 · **live 2026-12-25** (#260) · lane: Quotes (parallel track; the mandate goes first in any week both
 need the owner, ADR 0090) · tier: A (`supabase/`, the quotes module, the customer page)*
 
 ## Why
@@ -18,7 +18,7 @@ quote, the calendar and the books then disagree. Decision: [ADR 0100](../decisio
 | Source | SQL over `quotes.quotes`, `quotes.payments`, `quotes.amendments`, `finance.entries` |
 | Baseline (today) | Not possible: a signed quote's price cannot change (2026-12-25) |
 | Target | All of them, and at least one approved update in real use |
-| Check date | ship + 28 days (written here on the day it ships) |
+| Check date | 2027-01-22 (shipped 2026-12-25) |
 | Verdict owner | owner |
 
 ## Scope
@@ -50,7 +50,7 @@ quote, the calendar and the books then disagree. Decision: [ADR 0100](../decisio
 
 ## Explicitly out of scope
 
-- The customer approving an update on the link — links are off in production; the record is by hand (owner).
+- The customer approving an update on the link — the record is by hand (owner).
 - Changing date, hours or customer of a signed quote — not asked for.
 - A limit or an approval on discounts — not asked for.
 - Phone or e-mail notifications — the to-do list carries it.
@@ -105,7 +105,7 @@ and production on the owner's go-ahead.
 
 - Non-blocking, asked 2026-12-25: a waiver approved on a draft stays when its price rises later (as built), or is tied to the
   approved price.
-- Non-blocking, before customer links go on: the lawyer's view of an update agreed without a new signature.
+- Non-blocking, owed while customer links are on (ADR 0101): the lawyer's view of an update agreed without a new signature.
 
 ## Decisions made on the way
 
@@ -117,7 +117,25 @@ from; one function (`quotes.settle`) lays out the plan and sets the status after
 quote's plan rows that finance cancelled stay cancelled. Checked with 1,200 random steps beside the matrix.
 
 ## Close-out
-*(appended when done)*
+
+**Shipped 2026-12-25, #260.** The whole scope: a discount per line, waiving the deposit, the final update of a signed,
+paid or closed quote (old-form ones included), the owner's approval, and the extra charge or refund in the books.
+
+**Applied.** Files 62, 64–69, 71, 63, 72, 73, in that order, on staging and then on production, each after a rolled-back
+rehearsal. Counts, prices, planned money, finance entries and contracts were the same before and after; the grant
+audit reads 0 drift on both. One new table (`quotes.amendments`), one new permission (`quotes.approve_changes`, owner
+only). `quote-link` did not change.
+
+**Checked.** Staging: a manager asked, the owner approved, the customer page followed by itself. Production: the routes,
+the deployed code and the open links, by request; not in a signed-in browser.
+
+**Decided on the way.** ADR 0100; and ADR 0101 — customer links were found switched on in production and stay on for now.
+
+**Alignment.** VISION: real numbers, tightly guarded — kept. ARCHITECTURE: permission in the database, money through the
+finance spine, bilingual and phone-first — kept. The one conflict, links on against ADR 0095, was raised and resolved in
+ADR 0101.
+
+**Left out.** The two open questions above.
 
 ## Outcome check
 *(appended on the check date)*
