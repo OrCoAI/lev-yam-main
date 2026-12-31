@@ -335,8 +335,11 @@ The owner has the summary (the session of 2026-12-21).
   - A system user token can be made to never expire, unless Meta requires this business to use 60-day tokens; the
     error at creation says so.
 - **Arize (action 4), dropped 2026-12-31:** [ADR 0103](../decisions/0103-arize-tracing-of-claude-code-is-dropped-back-only-with-an-ai-feature.md).
-- **Still open outside it:** the GA4 custom dimensions (owner's action 5), on the roadmap as its own line under
-  step 1 since 2026-12-21.
+- **The GA4 custom dimensions (action 5), registered 2026-12-31** by the owner with a one-off Admin API script, all
+  event-scoped: `cta`, `lang`, `from`, `to`, `via`, `planner`, `path`, `group`, `option`, `selected`, `intent`,
+  `service`, `question`, `target`, `pillar`, `action`. Reports can group by them from that day on, not before.
+- **The report job, found broken on 2026-12-27, fixed 2026-12-31:** #266 and #268.
+- **Step 1 closed 2026-12-31.**
 - **The refresh summary shipped:** [#253](https://github.com/OrCoAI/lev-yam-main/pull/253), merged 2026-12-21. Its
   acceptance run rebuilt the rolling PR #251 with the block at the top, and #251 was merged the same day.
 
