@@ -22,8 +22,8 @@ that step, with `GH_TOKEN` unset — the local `gh` login reads; on macOS its `d
 ## 1. PRs merged in the window, with tier and timings
 From `prs-merged.json`, the PRs whose `mergedAt` date is after `SINCE`. The tier is the PR
 body's `**Tier:** A|B|C` line (`(?m)^\s*\*\*Tier:?\*\*:?\s*([ABC])`); none → `?`. Dependabot's
-PRs (`author` = `app/dependabot`) carry no line: their tier is C for npm and A for
-GitHub Actions (CLAUDE.md "Risk tiers"). Both merge with no human checkpoint (ADR 0039, ADR 0085), so
+PRs (`author` = `app/dependabot`) carry a line only when the owner declared one, and it wins;
+without it their tier is C for npm and A for GitHub Actions (CLAUDE.md "Risk tiers"). Both merge with no human checkpoint (ADR 0039, ADR 0085), so
 both go in the report's no-checkpoint list. Time-to-merge = `mergedAt - createdAt`; median per tier.
 
 ## 2. Drift + rework + the Gate-2 queue

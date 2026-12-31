@@ -18,6 +18,7 @@
   overlapping steps — "whatever is not reached moves to March" and the one-at-a-time order no longer hold; tier 1
   is built in the window (step 2b); the mandate goes before the quotes track; step 7's session is fixed in the
   week of 2027-02-22; the Arabic sign-off rule is decided at step 3's kickoff, not step 4's
+- **Amended 2026-12-31 by [0102](0102-mandate-replanned-business-plan-first-website-rebuild-in-stories-paused.md):** the steps are replanned — a business plan first, a website rebuild added, the stories paused
 - **Decided by:** owner (early quarterly review, agenda items 4–5, and the completeness pass the same day)
 - **Source:** the review session, 2026-12-10 — the brainstorm (25 candidates, 8 of them the owner's), the
   owner's converge picks, and the owner's answers at the completeness pass;
