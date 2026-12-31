@@ -67,8 +67,8 @@ is a later decision, not a launch requirement.
 - **Not live:** Google Business is not connected; no member of the community has an account, so the
   Create circle is empty; bookings still live in WhatsApp; the Dynatrace observability home is retired
   ([ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md)).
-- **The months ahead (to 2027-02-28):** close the quarter, pay the debt, design the three community
-  tiers, rethink the stories, then take the owner's hands out of the posting loop and be visible and measured on every
-  network and in AI search ([ADR 0081](decisions/0081-dec-2026-feb-2027-mandate-hands-off-the-loop-community-tiers-first.md)).
+- **The months ahead (to 2027-02-28):** write down what the business is today and weigh the work by it, design the
+  three community tiers, connect and measure every channel, be found in AI search, then rebuild the website and take
+  the posting out of the owner's hands ([ADR 0102](decisions/0102-mandate-replanned-business-plan-first-website-rebuild-in-stories-paused.md)).
 
 The path from here to the dream is [ROADMAP.md](ROADMAP.md).
