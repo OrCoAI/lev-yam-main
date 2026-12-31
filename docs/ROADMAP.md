@@ -159,7 +159,7 @@ comes first and weighs everything after it, a website rebuild joins, the stories
 | Dates | Step |
 |---|---|
 | 2026-12-10 → 12-17 | 0 Close the quarter ✅ |
-| → 2026-12-31 | 1 Hygiene |
+| → 2026-12-31 | 1 Hygiene ✅ |
 | 2026-12-31 → 2027-01-15 | 10 Business plan |
 | 2026-12-31 → 2027-01-15 | 2 Community tiers, the design only |
 | 2026-12-31 → 2027-01-15 | 5 Every channel connected and measured |
@@ -200,14 +200,14 @@ comes first and weighs everything after it, a website rebuild joins, the stories
         week; 12.3% of homepage sessions went on to it vs 15%; the guard slightly broken. The baseline for steps 8
         and 9; `lev-yam-b2b` archived 2026-12-17.
   - [x] **Dependabot security alerts on** — enabled 2026-12-17 (the owner's instruction, through the API)
-- [ ] **1. Hygiene** *(2026-12-14 → 12-31 — all of it before 2027-01-01: that morning the quarterly and monthly jobs
+- [x] **1. Hygiene** *(2026-12-14 → 12-31 — all of it before 2027-01-01: that morning the quarterly and monthly jobs
       run, and `VIDEO_GUIDELINES_PAT`, set 2026-10-06, may end on 01-04)* —
       [ADR 0080](decisions/0080-early-review-architecture-invariants-hold-one-rolling-refresh-pr-hygiene-block.md) §3,
       [ADR 0079](decisions/0079-observability-home-retired-ga4-takes-the-events-deferred-items-into-the-hygiene-block.md) → *debt paid,
       nothing expiring*. **One PR, planned 2026-12-20:** the run sheet
       [plans/hygiene-2026-12.md](plans/hygiene-2026-12.md) (branch `step1-hygiene`, merge by 12-30;
       [ADR 0092](decisions/0092-the-dynatrace-only-site-events-move-to-ga4-whatsapp-click-source-becomes-cta.md),
-      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; left: the GA4 custom dimensions (owner). Follow-ups (ordinary, no block): the run sheet's close-out**
+      [ADR 0093](decisions/0093-bluebox-tracing-removed-until-the-2027-04-01-review-the-platform-has-no-telemetry.md)) — **PR [#246](https://github.com/OrCoAI/lev-yam-main/pull/246) merged 2026-12-21, live on staging and prod; closed 2026-12-31. Follow-ups (ordinary, no block): the run sheet's close-out**
   - [x] **Step zero:** reset the staging database password (the management API cannot log in to it — `28P01`, found
         2026-12-10), then re-run the staging grant audit (last run 2026-11-25) and re-test the users admin functions
         on staging ([modules/users.md](modules/users.md)). The quotes track's PR 2 waits for the same reset
@@ -243,7 +243,7 @@ comes first and weighs everything after it, a website rebuild joins, the stories
         failed on 2026-12-27 in the step of `agent-report.yml` that dumps the GitHub reads; the monthly and quarterly
         jobs share it. Fixed 2026-12-31 in two steps: #266 stopped the crash but left the merged-PR list empty; #268
         fills it, checked by a run with the job's own token ([#267](https://github.com/OrCoAI/lev-yam-main/issues/267))
-  - [ ] **Register the GA4 custom dimensions** *(owner, as soon as possible)* — `cta` and the parameters of the
+  - [x] **Register the GA4 custom dimensions** — done 2026-12-31, all 16 (owner) — `cta` and the parameters of the
         events ADR 0092 moved to GA4, as event-scoped custom dimensions (GA4 → Admin → Custom definitions → Create
         custom dimension). GA4 collects a dimension only from its registration on, so each day without it is a day the
         reports cannot group by it ([plans/hygiene-2026-12.md](plans/hygiene-2026-12.md), the owner's action 5)
